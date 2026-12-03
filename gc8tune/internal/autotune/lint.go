@@ -756,7 +756,12 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			continue
 		}
 		dm := cal.Defs.Describe(m)
-		entry := fmt.Sprintf("%s (%d cell(s), by up to %s)", dm.Name, n, strings.TrimSpace(fmt.Sprintf("%+.*f %s", dm.Dec, most, dm.Units)))
+		size := fmt.Sprintf("%+.*f", dm.Dec, most)
+		if !dm.Known {
+			// No description, so no number of decimals to go by.
+			size = fmt.Sprintf("%+g", most)
+		}
+		entry := fmt.Sprintf("%s (%d cell(s), by up to %s)", dm.Name, n, strings.TrimSpace(size+" "+dm.Units))
 		switch {
 		case odd:
 			entry = fmt.Sprintf("%s (%d cell(s), a number on one side and none on the other)", dm.Name, n)
