@@ -26,9 +26,11 @@ type KnockOptions struct {
 	MinECT      float64 `json:"minEct"`      // °C; running colder than this does not count as knock-free evidence
 }
 
-// DefaultKnockOptions only ever removes timing.
+// DefaultKnockOptions only ever removes timing. Changes are made in whole
+// degrees: every value in the published base maps is a whole degree, so a
+// whole-degree change is certain to survive the ECU's own resolution.
 func DefaultKnockOptions() KnockOptions {
-	return KnockOptions{MinEvents: 2, DeepEvent: 3.5, MaxChange: 3, Step: 0.5, Target: "auto", MirrorB: true, AdvanceStep: 0.5, AdvanceTime: 3, MinECT: 70}
+	return KnockOptions{MinEvents: 2, DeepEvent: 3.5, MaxChange: 3, Step: 1, Target: "auto", MirrorB: true, AdvanceStep: 1, AdvanceTime: 3, MinECT: 70}
 }
 
 // KnockEvent is one moment at which the ECU stepped its knock retard.
@@ -347,7 +349,10 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			}
 		}
 	}
-	p.Maps = []*MapChange{bm, lm}
+	p.Maps = []*MapChange{bm} // always present: it carries the evidence grid
+	if len(lm.Cells) > 0 {
+		p.Maps = append(p.Maps, lm)
+	}
 
 	// Keep map set B in step where it was identical.
 	if opt.MirrorB {

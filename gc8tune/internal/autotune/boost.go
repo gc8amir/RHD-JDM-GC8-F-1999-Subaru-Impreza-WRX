@@ -82,7 +82,8 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	overRows := make([]bool, rows)
 	var usedLogs, mismatch, mismatchN int
 	var maxMAP, maxMAPBaro, maxMAPRpm float64
-	var satSecs, satRPM, creepSecs, creepRPM float64
+	var satSecs, creepSecs, creepRPM float64
+	satLo, satHi := math.Inf(1), math.Inf(-1)
 	var targetFromTune int
 
 	for _, l := range logs {
@@ -190,7 +191,7 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			mx := cal.WGMaxDuty(rpm[i], tps[i])
 			if !nan(d) && !nan(mx) && d >= mx-0.5 && over < -opt.NearTarget {
 				satSecs += dt
-				satRPM += rpm[i] * dt
+				satLo, satHi = math.Min(satLo, rpm[i]), math.Max(satHi, rpm[i])
 			}
 			if !nan(d) && d <= 0.5 && over > opt.NearTarget {
 				creepSecs += dt
@@ -326,7 +327,7 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		p.find(Info, "Held at the maximum duty table", "%d cell(s) could not be raised further because the maximum duty table is lower. That table is a deliberate ceiling; this module does not change it.", capped)
 	}
 	if satSecs >= 0.5 {
-		p.find(Warn, "Target not reached at maximum duty", "For %.1f s (around %.0f rpm) the wastegate was at its maximum duty and boost was still more than %.0f kPa under target. The turbo may simply be out of breath there, there may be a boost leak, or the target is higher than this setup can make. Raising duty further will not help; lowering the target at that engine speed would.", satSecs, satRPM/satSecs, opt.NearTarget)
+		p.find(Info, "Target not reached at maximum duty", "For %.1f s (between %.0f and %.0f rpm) the wastegate was at its maximum duty and boost was still more than %.0f kPa under target. At low engine speed that is simply the turbo not yet up to speed. If it happens in the mid-range or at the top end, suspect a boost leak or a target this turbo cannot make; raising duty will not help there.", satSecs, satLo, satHi, opt.NearTarget)
 	}
 	if creepSecs >= 0.5 {
 		p.find(Warn, "Boost above target with the wastegate fully open", "For %.1f s (around %.0f rpm) duty was at zero and boost was still more than %.0f kPa over target. That is boost creep: a mechanical limit of the wastegate, not something a table can fix.", creepSecs, creepRPM/creepSecs, opt.NearTarget)
