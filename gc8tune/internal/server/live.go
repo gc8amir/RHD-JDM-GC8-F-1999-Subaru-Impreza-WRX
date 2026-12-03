@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -216,6 +218,20 @@ func (sv *Server) connect(req connectRequest) error {
 		}
 		var port ssm.Port
 		var err error
+		// This loop runs on its own, outside any request. A fault in it
+		// (an answer from the ECU the code does not expect, say) ends the
+		// link, not the program.
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			log.Printf("internal error on the live link: %v\n%s", v, debug.Stack())
+			if port != nil {
+				port.Close()
+			}
+			fail(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
+		}()
 		if req.Port == SimPort {
 			if cal == nil {
 				f, perr := tune.Parse(sim.Tune(sim.TuneOptions{}))
@@ -308,9 +324,13 @@ func (sv *Server) connect(req connectRequest) error {
 				return
 			default:
 			}
-			l.link.Lock()
-			vals, err := client.Poll(plan)
-			l.link.Unlock()
+			// The lock is released on the way out whatever happens inside,
+			// so a fault while reading cannot leave the link locked.
+			vals, err := func() ([]float64, error) {
+				l.link.Lock()
+				defer l.link.Unlock()
+				return client.Poll(plan)
+			}()
 			now := time.Now()
 			l.mu.Lock()
 			if err != nil {
@@ -344,7 +364,7 @@ func (sv *Server) connect(req connectRequest) error {
 			}
 			lastPoll = now
 			l.last, l.lastAt = vals, now
-			if l.rec != nil {
+			if l.rec != nil && len(vals) == len(l.rec.cols) {
 				l.rec.t = append(l.rec.t, now.Sub(l.rec.start).Seconds())
 				for i := range vals {
 					l.rec.cols[i] = append(l.rec.cols[i], vals[i])
@@ -364,8 +384,9 @@ func (sv *Server) connect(req connectRequest) error {
 	return nil
 }
 
-// disconnect stops reading and closes the port. Any recording in progress
-// is discarded by the caller before this is reached.
+// disconnect stops reading and closes the port. A recording that is still
+// running is kept: it is saved and opened as a log, as if it had been
+// stopped by hand. (One with fewer than two readings holds nothing to keep.)
 func (sv *Server) disconnect() {
 	l := sv.live
 	l.mu.Lock()
@@ -378,6 +399,12 @@ func (sv *Server) disconnect() {
 		case <-ended:
 		case <-time.After(5 * time.Second):
 		}
+	}
+	l.mu.Lock()
+	recording := l.rec != nil
+	l.mu.Unlock()
+	if recording {
+		sv.stopRecording()
 	}
 	l.mu.Lock()
 	l.st = liveStatus{State: "off"}
@@ -432,18 +459,33 @@ func (sv *Server) stopRecording() (*logEntry, string, error) {
 	if r == nil {
 		return nil, "", errors.New("not recording")
 	}
-	name := "live_" + r.start.Format("20060102-150405") + ".csv"
+	dir := filepath.Join(sv.cfg.DataDir, "logs")
+	mkErr := os.MkdirAll(dir, 0o755)
+	// One file per recording: a second recording begun within the same
+	// second gets a number after its name and replaces nothing.
+	stem := "live_" + r.start.Format("20060102-150405")
+	name := stem + ".csv"
+	for i := 2; i < 1000; i++ {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			break
+		}
+		name = fmt.Sprintf("%s-%d.csv", stem, i)
+	}
 	data, err := recordingLog(r, name)
 	if err != nil {
 		return nil, "", err
 	}
-	dir := filepath.Join(sv.cfg.DataDir, "logs")
 	path := filepath.Join(dir, name)
 	saved := path
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if mkErr != nil {
 		saved = ""
-	} else if err := os.WriteFile(path, data, 0o644); err != nil {
+	} else if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
 		saved = ""
+	} else {
+		_, werr := f.Write(data)
+		if cerr := f.Close(); werr != nil || cerr != nil {
+			saved = ""
+		}
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()

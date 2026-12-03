@@ -29,6 +29,8 @@ One rule holds the whole loop together: **a log belongs to the tune it was recor
 
 Start `gc8tune.exe`. A console window opens and stays open; the page opens in your browser. Closing the console window ends the program. If the browser does not open, copy the address printed in the console window into it.
 
+The draft is kept by the running program, not by the browser tab: you can close the tab and open the address again without losing anything. But a draft that has not been written to a file is gone when the program ends, so write it (Review & write) before you close the console window. A live recording that is still running is saved when you disconnect. Closing the console window is meant to save it too, in the few seconds Windows allows a program on the way out, but that path was not tested on Windows: stop a recording yourself before you close the window.
+
 Nothing on the page is saved until you write a draft or record a log. If you close the program, open tunes, logs and the unwritten draft are gone; written drafts and recordings stay in the data folder.
 
 The bar at the top shows the six screens, **Undo** and **Redo**, a summary of the draft, and the theme switch (light, dark, or following the system).
@@ -122,7 +124,7 @@ No log written by projectLAMBDA was available when this program was built, so th
 
 ## Auto-tune
 
-Four analyses. Each works from the **current** tune and the logs you tick, so running one again does not stack a correction on top of an earlier one. Each has settings with the defaults shown; **Back to the defaults** restores them.
+Four analyses. Each works from the **current** tune and the logs you tick, so running one again does not stack a correction on top of an earlier one. Each has settings with the defaults shown; **Back to the defaults** restores them. Every setting has a fixed range: a value outside it is moved to the nearest end of the range, the result carries a note that says so, and the settings then show the value that was used.
 
 After a run, the screen shows what was found, the evidence, and the suggested cells. Pick cells and choose **Accept the picked cells**, or **Accept all in this map**, or **Accept everything**. Accepting writes into the draft only. A suggestion for a cell that the draft has already changed to something else is a *conflict*; it is left alone unless you tick **Overwrite conflicting cells too**. If the tune changed underneath an analysis, accepting is refused and the analysis has to be run again.
 
@@ -133,7 +135,8 @@ After a run, the screen shows what was found, the evidence, and the suggested ce
 In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. The analysis collects short-term plus long-term trim per cell of the MAF curve, using only warm and steady running, and suggests a corrected curve.
 
 - Transients are left out: samples count only after the throttle and the airflow have been steady for a short time.
-- Cells with too little data are not changed. Short gaps between corrected cells are bridged, and an upward correction at the top of the logged range fades out over a few cells instead of ending in a step.
+- Cells with too little data are not changed, with two exceptions. A short run of such cells between two corrected cells is filled in from both sides. And an upward correction at either end of the logged range fades out over a few cells instead of ending in a step; a reduction is not faded into cells without data.
+- If the corrected curve would no longer rise with voltage, cells are moved until it does. That can touch a cell without data; a warning says how many cells were moved.
 - A cell never moves further than the limit per pass, and a total trim beyond a set size is treated as a fault, not as calibration error.
 - With a wideband lambda channel in the log, power-mode running can be used as well.
 - The analysis refuses a tune that blends in speed-density airflow or has the MAF disabled, and one with short-term trim switched off: the trims would not isolate the MAF curve.

@@ -27,7 +27,9 @@ Short version:
 **Suggestions from the analyses**
 
 - A suggestion is applied only while the cell still holds the value the analysis started from. If the tune changed in between, accepting is refused.
+- A suggested value passes the same range check as a typed one before it goes into the draft.
 - Accepting several suggestions is all or nothing.
+- Every setting of an analysis has a fixed range. A value outside it is moved to the nearest end of the range, and the result says so. A minus sign typed in front of a per-pass limit or of the share that is applied can therefore not turn a correction around, and no setting lets one pass move a cell without limit. The ranges are wider than the defaults: up to 25 % per pass on the MAF curve, 10 degrees of timing removed, 2 degrees restored, 6 % more or 20 % less wastegate duty, 10 % on the fuel table.
 - The analyses always work from the current tune, so a second run does not add a correction on top of the first.
 
 **Writing a draft**
@@ -96,7 +98,7 @@ All four share these assumptions:
 - *The live link on hardware.* The link was developed against a simulated ECU using facts from open-source projects (FreeSSM, RomRaider). It has not been run against the projectLAMBDA Bluetooth tuner or this ECU. The vendor states that the tuner works with other SSM2 logging software through its serial port; that statement is the basis for expecting it to work.
 - *The knock value on the live link.* The standard address the program reads is described by RomRaider as the advance the knock control adds, which is positive while the engine is quiet. What this ECU reports there is not confirmed. A live recording is used for knock analysis only if the value never goes above zero.
 - *Trouble code meanings.* The code table comes from open-source definitions for this ECU family and has not been checked against this ECU.
-- *Acceptance of drafts by projectLAMBDA.* Drafts keep the layout, map order and number formats of the file they were made from, and tests confirm exact round trips within this program. That projectLAMBDA loads a given draft without replacing anything is for the round-trip check to show, each time.
+- *Acceptance of drafts by projectLAMBDA.* Drafts keep the layout, map order and number formats of the file they were made from. This program reproduces 28 base maps from the vendor's site byte for byte (saved by versions 1.6.13.2 to 1.6.29.0, the current stable 1.6.19.0 among them), and tests confirm exact round trips within this program. That projectLAMBDA loads a given draft without replacing anything is for the round-trip check to show, each time. A file saved by the current beta, 1.7.2.1, has not been seen.
 - *Tunes saved by the beta.* The beta's definitions for this ECU contain five maps the stable version's do not (four for acceleration enrichment, one switch for a secondary wastegate output pin). A tune saved by the beta will therefore probably hold maps this program has no description for. They are kept exactly as they are, shown as plain numbers, locked unless expert mode is on, and left out of the analyses and checks. This case was tested with made-up extra maps, not with a file from the beta.
 
 **Outside the program's reach**

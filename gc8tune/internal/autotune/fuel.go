@@ -38,7 +38,9 @@ func DefaultFuelOptions() FuelOptions {
 // and (only when asked) a correction to the fuel load compensation map is
 // suggested.
 func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, error) {
+	lim := opt.limit()
 	p := &Proposal{Module: "fuel", Title: "Fuelling check", Options: opt}
+	lim.report(p)
 	if err := cal.Need(model.FuelBase); err != nil {
 		return nil, err
 	}

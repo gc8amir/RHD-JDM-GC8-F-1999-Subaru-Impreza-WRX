@@ -50,7 +50,9 @@ type BoostBin struct {
 // target without the ECU having to hunt for it. Boost targets themselves are
 // never changed by this module.
 func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, error) {
+	lim := opt.limit()
 	p := &Proposal{Module: "boost", Title: "Boost control (wastegate base duty)", Options: opt}
+	lim.report(p)
 	if err := cal.Need(model.WGBase, model.BoostTarget); err != nil {
 		return nil, err
 	}

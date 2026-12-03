@@ -55,12 +55,11 @@ type KnockEvent struct {
 // switched on, only where the logs show knock-free running, and never beyond
 // the reference tune.
 func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposal, error) {
+	lim := opt.limit()
 	p := &Proposal{Module: "knock", Title: "Ignition timing from knock activity", Options: opt}
+	lim.report(p)
 	if err := cal.Need(model.SparkBase, model.SparkLearned); err != nil {
 		return nil, err
-	}
-	if opt.Step <= 0 {
-		opt.Step = 0.5
 	}
 	base, learned := cal.Table(model.SparkBase), cal.Table(model.SparkLearned)
 	if base.X == nil || base.Y == nil {

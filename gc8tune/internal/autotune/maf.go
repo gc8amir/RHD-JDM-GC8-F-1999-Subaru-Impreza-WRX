@@ -41,7 +41,9 @@ func DefaultMAFOptions() MAFOptions {
 // airflow read at that voltage is about 5 % low. The correction is applied
 // to the final airflow (curve minus bias), which is what the ECU uses.
 func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error) {
+	lim := opt.limit()
 	p := &Proposal{Module: "maf", Title: "MAF sensor calibration", Options: opt}
+	lim.report(p)
 	if err := cal.Need(model.MAFScale); err != nil {
 		return nil, err
 	}
@@ -296,10 +298,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	type span struct{ from, to int } // cells from..to (inclusive) have no data
 	var gaps []span
-	// Only corrections that add airflow are carried into cells without data.
+	// Only corrections that add airflow are faded into cells without data.
 	// Reading less air means less fuel and, through the lower load, more
-	// ignition advance; a cell is never leaned out on the strength of its
-	// neighbour alone.
+	// ignition advance; a cell is never leaned out on the strength of one
+	// neighbour alone. (A short run of empty cells between two corrected
+	// cells is a different case: it is filled from both sides, below.)
 	fade := func(edge, dir, room int) {
 		if corr[edge] <= 0 {
 			return
@@ -401,7 +404,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		p.find(Warn, "No usable samples", "None of the %d log samples met the conditions for judging the MAF curve (warm engine, steady running, closed loop with active fuel trim). See the rejection counts.", p.Samples.Total)
 	}
 	if first >= 0 {
-		p.find(Info, "Coverage", "Cells with enough data span %.2f V to %.2f V (%d of %d cells). Outside that range the curve is unchanged, except that a correction which adds airflow is faded out over up to %d cells; reductions are never carried into cells without data.", tbl.X[first], tbl.X[last], count(have), n, opt.Taper)
+		p.find(Info, "Coverage", "Cells with enough data span %.2f V to %.2f V (%d of %d cells). Outside that range the curve is unchanged, except that a correction which adds airflow is faded out over up to %d cells; a reduction ends at the last cell with data. Inside the range, up to %d cells in a row without data are filled in from the corrected cells on both sides of them.", tbl.X[first], tbl.X[last], count(have), n, opt.Taper, opt.FillGap)
 	}
 	for _, g := range gaps {
 		p.find(Info, "Gap in the logged range", "No usable data between %.2f V and %.2f V (%d cells), so those cells keep their current values (apart from the fade-out of an upward correction next to them). This band is usually crossed only briefly on the way into boost; a steady part-throttle climb in a high gear fills it.", tbl.X[g.from], tbl.X[g.to], g.to-g.from+1)

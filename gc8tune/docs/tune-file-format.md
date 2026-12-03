@@ -2,7 +2,9 @@
 
 These are working notes on the tune file format as this program handles it. They describe the two base maps the vendor publishes for this car (saved by projectLAMBDA 1.6.13.2) and what the code in `internal/tune` and `internal/jsonx` does with such files. They are not a specification from the vendor, and no values from the vendor's files appear here.
 
-One thing to know first: the vendor's online guide describes tune files as XML. The published base maps for this car are **JSON**, and JSON is the only form this program reads. A file in another form is refused when you try to open it. That the current stable and beta versions save JSON as well was not observed, because the program was not run; the first tune you save from your own installation will show it.
+One thing to know first: the vendor's online guide describes tune files as XML. The published base maps are **JSON**, and JSON is the only form this program reads. A file in another form is refused when you try to open it.
+
+The reader was checked against 28 base maps from the vendor's site: the two for this car and 26 for other cars, saved by projectLAMBDA 1.6.13.2, 1.6.19.0 (the current stable), 1.6.28.0 and 1.6.29.0. All 28 are JSON in the layout described below, and this program writes each of them back byte for byte. What the current beta, 1.7.2.1, writes was not observed, because the program was not run. If you use the beta, the first tune you save from it will show whether it opens here.
 
 ## Structure
 
@@ -99,7 +101,7 @@ One thing to expect in a round trip: in the published base maps the comment line
 
 | What | Source |
 |---|---|
-| Structure, layout, map ids, sizes, units, decimals | The two published base maps for this car, read as text |
+| Structure, layout, map ids, sizes, units, decimals | The two published base maps for this car, read as text. The layout was checked against 26 published base maps for other cars as well |
 | The steps in which the ECU appears to store each map's values | Worked out from the values in those two files. An inference, used for rounding only where the pattern is firm |
 | Which axis belongs to which table; the labels and breakpoints of axes that are not stored in the file | What projectLAMBDA shows on screen for this calibration. Because the program was not run, these were read from the definition data embedded in it during the [review](vendor-software-scan.md#how-the-review-was-done) |
 | What each map does | My own descriptions, written from the ids, units and shapes and from general knowledge of this ECU family. projectLAMBDA's on-screen help texts were read to check that understanding; none of their wording is reproduced |

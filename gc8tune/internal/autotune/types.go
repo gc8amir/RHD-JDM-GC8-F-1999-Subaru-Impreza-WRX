@@ -237,29 +237,47 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 // active reports, for each sample, whether a channel is moving: its range
 // over a window of ±half seconds exceeds minRange. Short-term fuel trim that
 // sits perfectly still means the ECU is not correcting, i.e. open loop.
+//
+// The window's smallest and largest value are tracked with two queues, so
+// the work grows with the number of samples and not with the number of
+// samples times the window length. A log whose clock stands still puts every
+// sample into every window; counting through each window would then take
+// hours for a long recording.
 func active(l *logdata.Log, v []float64, half, minRange float64) []bool {
 	n := len(v)
 	out := make([]bool, n)
-	lo := 0
-	hi := 0
+	// maxQ holds sample numbers whose values fall from front to back, minQ
+	// ones whose values rise: the front of each is the window's extreme.
+	var maxQ, minQ []int
+	lo, hi := 0, -1 // the window is samples lo..hi
 	for i := 0; i < n; i++ {
-		for lo < i && (l.Time[i]-l.Time[lo] > half) {
-			lo++
-		}
-		if hi < i {
-			hi = i
-		}
-		for hi+1 < n && l.Time[hi+1]-l.Time[i] <= half {
+		for hi+1 < n && (hi < i || l.Time[hi+1]-l.Time[i] <= half) {
 			hi++
-		}
-		mn, mx := math.Inf(1), math.Inf(-1)
-		for j := lo; j <= hi; j++ {
-			if math.IsNaN(v[j]) {
+			x := v[hi]
+			if math.IsNaN(x) {
 				continue
 			}
-			mn, mx = math.Min(mn, v[j]), math.Max(mx, v[j])
+			for len(maxQ) > 0 && v[maxQ[len(maxQ)-1]] <= x {
+				maxQ = maxQ[:len(maxQ)-1]
+			}
+			maxQ = append(maxQ, hi)
+			for len(minQ) > 0 && v[minQ[len(minQ)-1]] >= x {
+				minQ = minQ[:len(minQ)-1]
+			}
+			minQ = append(minQ, hi)
 		}
-		out[i] = mx-mn > minRange
+		for lo < i && l.Time[i]-l.Time[lo] > half {
+			lo++
+		}
+		for len(maxQ) > 0 && maxQ[0] < lo {
+			maxQ = maxQ[1:]
+		}
+		for len(minQ) > 0 && minQ[0] < lo {
+			minQ = minQ[1:]
+		}
+		if len(maxQ) > 0 && len(minQ) > 0 {
+			out[i] = v[maxQ[0]]-v[minQ[0]] > minRange
+		}
 	}
 	return out
 }

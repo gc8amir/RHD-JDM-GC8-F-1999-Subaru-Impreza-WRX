@@ -262,6 +262,19 @@ func TestMAFKeepsCurveRising(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !hasFinding(p.Findings, "Curve adjusted to stay monotonic") {
+		t.Fatal("the log did not provoke the adjustment this test is about")
+	}
+	// Moving cells to keep the curve rising must not take any of them
+	// further than the limit per pass.
+	bias := cal.MAFBiasValue()
+	for _, c := range p.Maps[0].Cells {
+		flow := c.Old - bias
+		pc := ((c.New-bias)/flow - 1) * 100
+		if tol := math.Max(0.3, 100*0.02/flow); math.Abs(pc) > opt.MaxChange+tol {
+			t.Errorf("cell %d changes by %+.1f %%, beyond the limit of %v %% per pass (%s)", c.Col, pc, opt.MaxChange, c.Reason)
+		}
+	}
 	if _, err := Apply(f, p); err != nil {
 		t.Fatal(err)
 	}

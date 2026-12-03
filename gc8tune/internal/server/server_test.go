@@ -961,6 +961,78 @@ drain:
 	}
 }
 
+// A recording that is still running when the link is closed must be kept,
+// and two recordings begun in the same second must not share a file.
+func TestRecordingSurvivesDisconnect(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": "sim"}, nil)
+	type status struct {
+		State string `json:"state"`
+		Polls int    `json:"polls"`
+	}
+	var st status
+	deadline := time.Now().Add(15 * time.Second)
+	waitPolls := func(n int) {
+		t.Helper()
+		for time.Now().Before(deadline) {
+			a.must("GET", "/api/live/status", nil, &st)
+			if st.State == "on" && st.Polls >= n {
+				return
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+		t.Fatalf("live status: %+v", st)
+	}
+	waitPolls(2)
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	waitPolls(st.Polls + 4)
+	a.must("POST", "/api/live/disconnect", nil, &st)
+	if st.State != "off" {
+		t.Fatalf("after disconnect: %+v", st)
+	}
+	var state testState
+	a.must("GET", "/api/state", nil, &state)
+	if len(state.Logs) != 1 || !strings.HasPrefix(state.Logs[0].Name, "live_") {
+		t.Fatalf("the recording was not kept: %+v", state.Logs)
+	}
+	files, _ := filepath.Glob(filepath.Join(a.dir, "data", "logs", "live_*.csv"))
+	if len(files) != 1 {
+		t.Fatalf("recording files: %v", files)
+	}
+	first, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Two more recordings with the very same start time.
+	when, err := time.ParseInLocation("live_20060102-150405.csv", filepath.Base(files[0]), time.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		r := &recording{start: when, params: ssm.Params[:2], t: []float64{0, 0.2, 0.4}}
+		r.cols = [][]float64{{float64(i), 1, 2}, {3, 4, 5}}
+		a.sv.live.mu.Lock()
+		a.sv.live.rec = r
+		a.sv.live.mu.Unlock()
+		if _, saved, err := a.sv.stopRecording(); err != nil || saved == "" {
+			t.Fatalf("recording %d: saved %q, %v", i, saved, err)
+		}
+	}
+	files, _ = filepath.Glob(filepath.Join(a.dir, "data", "logs", "live_*.csv"))
+	if len(files) != 3 {
+		t.Errorf("recording files: %v", files)
+	}
+	if again, _ := os.ReadFile(filepath.Join(a.dir, "data", "logs", filepath.Base(when.Format("live_20060102-150405.csv")))); !bytes.Equal(again, first) {
+		t.Error("the first recording was replaced by a later one")
+	}
+	a.must("GET", "/api/state", nil, &state)
+	if len(state.Logs) != 3 {
+		t.Errorf("%d logs open, want 3", len(state.Logs))
+	}
+}
+
 func TestFolderWatch(t *testing.T) {
 	a := newApp(t)
 	watch := filepath.Join(a.dir, "vendor-logs")

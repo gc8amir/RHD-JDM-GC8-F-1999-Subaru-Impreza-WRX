@@ -81,6 +81,8 @@ export default {
     }
 
     async function disconnect() {
+      // A recording that is still running is stopped, saved and opened first.
+      if (st().recording) await record(false);
       const s = await app.run(() => api.post('/api/live/disconnect'));
       if (s) app.state.live = s;
       drawAll();

@@ -137,6 +137,9 @@ export default {
       if (dead) return;
       if (r) {
         view = r.view;
+        // Show the settings the analysis worked with: one outside its limits
+        // was moved, and the result has a note that says so.
+        if (view.proposal.options) mem.options[mem.module] = { ...opts(), ...view.proposal.options };
         picked().clear();
         await loadMaps();
         shownRev = r.state.draft.rev;

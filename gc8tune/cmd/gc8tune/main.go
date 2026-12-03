@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"gc8tune/internal/server"
@@ -80,6 +81,7 @@ func run(addr, dataDir, watchDir, token, webDir string, noBrowser bool) error {
 	fmt.Println()
 	fmt.Println("Drafts and recorded logs are saved in:", dataDir)
 	fmt.Println("Leave this window open while you work. Close it (or press Ctrl+C) to quit.")
+	fmt.Println("A draft that has not been written to a file is gone when the program ends.")
 	if !noBrowser {
 		if err := openBrowser(url); err != nil {
 			fmt.Println("(The browser could not be opened automatically:", err.Error()+")")
@@ -88,8 +90,12 @@ func run(addr, dataDir, watchDir, token, webDir string, noBrowser bool) error {
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
+	// Ctrl+C, and on Windows also closing the console window, logging off
+	// and shutting down, which arrive as a termination signal with a few
+	// seconds to finish in. Closing the link saves a recording that is
+	// still running.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	select {
 	case err := <-errc:
 		return err
