@@ -58,7 +58,7 @@ For each file the screen shows the calibration, ROM id and car id stored in it, 
 
 **The list on the left** groups the maps by subject. The search box filters by name. **Changed** shows the maps the draft has changed; **Differs** shows the maps where the draft differs from the reference. An orange mark with a number says how many cells of that map the draft changes.
 
-**The heading** gives the map's name, its id in the file, its size and unit, and a short description of what the ECU does with it. Maps this program has no description for are shown as stored and stay locked unless **Expert mode** is on; so do maps that hold the breakpoints of an axis, because changing a breakpoint moves every cell of the tables that use it.
+**The heading** gives the map's name, its id in the file, its size and unit, and a short description of what the ECU does with it. Maps this program has no description for are shown as stored and stay locked unless **Expert mode** is on; so do maps that hold the breakpoints of an axis, because changing a breakpoint moves every cell of the tables that use it. When the draft has other breakpoints for a map than the current tune or the reference, a notice above the table says that the cells no longer line up one to one: a cell that shows no change can still give the engine another value.
 
 **Show** chooses what the table displays: the draft, the current tune or the reference, or one of three differences (draft minus current, draft minus reference, current minus reference). Edits are made with the table showing the draft; the other views are for reading.
 
@@ -126,7 +126,7 @@ No log written by projectLAMBDA was available when this program was built, so th
 
 Four analyses. Each works from the **current** tune and the logs you tick, so running one again does not stack a correction on top of an earlier one. Each has settings with the defaults shown; **Back to the defaults** restores them. Every setting has a fixed range: a value outside it is moved to the nearest end of the range, the result carries a note that says so, and the settings then show the value that was used.
 
-After a run, the screen shows what was found, the evidence, and the suggested cells. Pick cells and choose **Accept the picked cells**, or **Accept all in this map**, or **Accept everything**. Accepting writes into the draft only. A suggestion for a cell that the draft has already changed to something else is a *conflict*; it is left alone unless you tick **Overwrite conflicting cells too**. If the tune changed underneath an analysis, accepting is refused and the analysis has to be run again.
+After a run, the screen shows what was found, the evidence, and the suggested cells. Pick cells and choose **Accept the picked cells**, or **Accept all in this map**, or **Accept everything**. Accepting writes into the draft only. A suggestion for a cell that the draft has already changed to something else is a *conflict*; it is left alone unless you tick **Overwrite conflicting cells too**. If the tune changed underneath an analysis, accepting is refused and the analysis has to be run again. Suggestions for a map are also refused while the draft has other axis breakpoints for it than the current tune: they were worked out for the cells of the tune that was in the car, and with moved breakpoints the same cells stand for other operating points. The map's card says so and offers no accept buttons until the axis change is undone.
 
 ### MAF sensor calibration
 
@@ -148,7 +148,7 @@ In closed loop the ECU trims fuel until the mixture is right, so a steady trim a
 Every time the ECU steps its knock correction, the operating point is noted. Where knock repeats on a cell, or a single event is deep, the analysis suggests taking that much timing out of the map so that the ECU does not have to.
 
 - By default it only removes timing.
-- **Restore timing towards the reference** is off by default. Switched on, it gives timing back only on cells with long knock-free warm running, in small steps, and never past the reference. It needs a reference tune.
+- **Restore timing towards the reference** is off by default. Switched on, it gives timing back only on cells with long knock-free warm running, in small steps, and never past the reference. It needs a reference tune with the same breakpoints on the spark map axes as the current tune; with other breakpoints nothing is restored and the result says why.
 - The timing is taken from the learned advance map first and from the base map after that, unless you choose otherwise.
 - Each change is repeated in the map copies where they held the same value.
 - The event list under the result shows every knock event with engine speed, load, advance multiplier and intake temperature, and **Show in the log** jumps to it.
@@ -176,6 +176,8 @@ With a wideband lambda channel in the log it compares measured with commanded la
 ![Review screen](img/review.png)
 
 **Checks on the draft.** Rules applied to the whole draft: switches that disable a protection, shapes that do not look like a real map, map copies left behind, and distance from the reference in the direction of more risk (more advance, leaner targets, more boost, higher limits). Each finding is a note, a warning or a serious warning, and most have a link to the map.
+
+Two findings are about what the checks cannot settle by looking at cells. **Axis breakpoints differ from the reference** appears when an axis was moved: the maps on it keep their numbers but apply them elsewhere, so the checks compare those maps at matching engine speed and load instead of cell by cell and count "operating points". **Other maps differ from the reference** names every map that differs from the reference and has no check of its own, with the largest difference in each. Nothing judges those; look at each one yourself.
 
 The checks tell the draft's own doing from what the current tune already had. Findings that were already true of the current tune, and that the draft does not make worse, are listed under **Already so in the current tune** and do not count as serious warnings of this draft. Checks that describe the file as a whole (learning switched off, for example) keep their level whoever introduced the setting.
 

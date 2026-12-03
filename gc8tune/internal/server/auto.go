@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gc8tune/internal/autotune"
 	"gc8tune/internal/logdata"
@@ -21,10 +22,11 @@ type proposalView struct {
 	Applied  int                          `json:"applied"`
 	Conflict int                          `json:"conflict"`
 	Primary  []string                     `json:"primary"` // maps that are not just a mirror of another map in the proposal
+	Blocked  map[string]string            `json:"blocked"` // map id → why its suggestions cannot be applied to this draft
 }
 
 func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
-	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}}
+	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}}
 	inProposal := map[string]bool{}
 	for _, mc := range p.Maps {
 		inProposal[mc.MapID] = true
@@ -35,6 +37,10 @@ func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
 			continue
 		}
 		v.Names[mc.MapID] = defSet.Describe(dm).Name
+		if moved := s.movedAxes(defSet.Describe(dm)); len(moved) > 0 {
+			why := axesMovedText(moved)
+			v.Blocked[mc.MapID] = strings.ToUpper(why[:1]) + why[1:] + "."
+		}
 		st := map[string]string{}
 		for _, c := range mc.Cells {
 			if c.Row < 0 || c.Row >= dm.Rows() || c.Col < 0 || c.Col >= dm.Cols() {

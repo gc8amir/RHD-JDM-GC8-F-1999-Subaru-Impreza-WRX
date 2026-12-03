@@ -179,6 +179,24 @@ func TestKnockQuietEngineAndRestore(t *testing.T) {
 	if p, err = Knock(cal, nil, []*logdata.Log{l}, opt); err != nil || p.Changes() != 0 {
 		t.Errorf("restore without a reference: %d changes, err %v", p.Changes(), err)
 	}
+	// A reference with other breakpoints on a spark axis: its cells are not
+	// the same engine speed and load as the cells of this tune, so "no
+	// further than the reference" has no meaning cell by cell. Nothing is
+	// restored, and the result says why.
+	for _, axis := range []string{"base_spark_map_index", "base_spark_rpm_index"} {
+		fr, _ := synth(t)
+		scaleAxis(t, fr, axis, 1.1)
+		p, err = Knock(cal, model.Bind(fr), []*logdata.Log{l}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Changes() != 0 {
+			t.Errorf("reference with another %s: %d cells restored towards cells that mean something else", axis, p.Changes())
+		}
+		if f := finding(p.Findings, "Nothing restored", ""); f == nil || !strings.Contains(f.Detail, "other breakpoints") {
+			t.Errorf("reference with another %s: nothing says why no timing was restored: %+v", axis, p.Findings)
+		}
+	}
 }
 
 func meanTrim(l *logdata.Log) float64 {

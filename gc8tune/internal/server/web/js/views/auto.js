@@ -418,14 +418,18 @@ export default {
       const pk = picked();
       const mine = mc.cells.filter((c) => pk.has(cellKey(mc.mapId, c.row, c.col)));
       const mirrors = mirrorsOf(mc);
+      // The draft moved an axis of this map: the suggestions were worked out
+      // for the old breakpoints and the program will not apply them.
+      const blocked = (view.blocked || {})[mc.mapId];
       const card = h('div', { class: 'card' },
         h('div', { class: 'row' }, h('h3', { text: name }),
           h('span', { class: 'chip', text: [pending.length ? `${pending.length} waiting` : '', applied ? `${applied} accepted` : '', conflict ? `${conflict} in conflict` : ''].filter(Boolean).join(' · ') || 'no suggestions' }),
           h('span', { class: 'spacer' }),
-          mine.length ? h('button', { class: 'primary', text: `Accept the ${plural(mine.length, 'picked cell')}`, on: { click: () => accept(withMirrors(mc, mine)) } }) : null,
-          pending.length ? h('button', { text: `Accept all ${pending.length} in this map`, on: { click: () => accept(withMirrors(mc, pending)) } }) : null,
+          mine.length && !blocked ? h('button', { class: 'primary', text: `Accept the ${plural(mine.length, 'picked cell')}`, on: { click: () => accept(withMirrors(mc, mine)) } }) : null,
+          pending.length && !blocked ? h('button', { text: `Accept all ${pending.length} in this map`, on: { click: () => accept(withMirrors(mc, pending)) } }) : null,
           h('button', { class: 'quiet', text: 'Open the map', on: { click: () => app.go('maps', mc.mapId) } })),
-        mirrors.length ? h('p', { class: 'small muted', text: `Accepting a cell here also changes the same cell in ${mirrors.map((m) => view.names[m.mapId] || m.mapId).join(' and ')}, where the copy held the same value.` }) : null);
+        blocked ? h('div', { class: 'notice' }, icon('warn'), h('div', { text: blocked })) : null,
+        mirrors.length && !blocked ? h('p', { class: 'small muted', text: `Accepting a cell here also changes the same cell in ${mirrors.map((m) => view.names[m.mapId] || m.mapId).join(' and ')}, where the copy held the same value.` }) : null);
       if (!mc.cells.length) {
         // Nothing suggested here: show the evidence once, not again for a
         // map that shares it with one that does have suggestions.
@@ -500,7 +504,7 @@ export default {
             h('span', { class: 'spacer' }),
             view.conflict ? h('label', { class: 'check small', title: 'A conflict is a cell the draft has already changed to something other than the suggestion.' }, h('input', { type: 'checkbox', checked: mem.force, on: { change: (e) => { mem.force = e.target.checked; } } }), 'Overwrite conflicting cells too') : null,
             pk.size ? h('button', { class: 'quiet', text: `Clear the ${plural(pk.size, 'pick')}`, on: { click: () => { pk.clear(); drawMain(); } } }) : null,
-            view.pending || (view.conflict && mem.force) ? h('button', { class: 'primary', text: 'Accept everything', on: { click: () => accept(null) } }) : null),
+            (view.pending || (view.conflict && mem.force)) && !Object.keys(view.blocked || {}).length ? h('button', { class: 'primary', text: 'Accept everything', on: { click: () => accept(null) } }) : null),
           h('p', { text: p.summary || '' }),
           sampleLine(p.samples),
           (p.findings || []).length ? h('div', { style: { marginTop: '6px' } }, p.findings.map(findingRow)) : null);

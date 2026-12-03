@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"gc8tune/internal/defs"
@@ -43,12 +44,28 @@ func LintDraft(draft, cur, ref *model.Cal) []Finding {
 	for _, f := range lint(cur, ref, nil) {
 		before[key{f.Title, f.MapID, f.Detail}] = true
 	}
-	same := func(id string) bool {
+	sameValues := func(id string) bool {
 		a, b := draft.Table(id), cur.Table(id)
 		if a == nil || b == nil {
 			return a == nil && b == nil
 		}
 		return sameShape(a.Z, b.Z) && diffCells(a.Z, b.Z, 0) == 0
+	}
+	// A map was left alone only if the maps that hold its axis breakpoints
+	// were left alone as well: with other breakpoints the same numbers apply
+	// at other engine speeds and loads.
+	same := func(id string) bool {
+		if !sameValues(id) {
+			return false
+		}
+		if dm := draft.Defs.Map(id); dm != nil {
+			for _, a := range []*defs.Axis{dm.X, dm.Y} {
+				if a != nil && a.Kind == defs.KindIndex && !sameValues(a.MapID) {
+					return false
+				}
+			}
+		}
+		return true
 	}
 	for i := range out {
 		f := &out[i]
@@ -89,6 +106,15 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		}
 		return t
 	}
+	// looked holds the maps that a check of their own has judged. Whatever
+	// else differs from the reference is named at the end, so that a change
+	// these checks have no opinion on does not pass in silence.
+	looked := map[string]bool{}
+	look := func(ids ...string) {
+		for _, id := range ids {
+			looked[id] = true
+		}
+	}
 	if cal == nil || cal.Tune == nil {
 		return out
 	}
@@ -113,13 +139,15 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		}
 	}
 	if len(noDef) > 0 {
-		add(Info, "", "Maps without a description", "%d map(s) in this file are not known to this program: %s. They are kept exactly as they are, shown as plain numbers and left out of the analyses and of these checks. A tune saved by a newer projectLAMBDA version can hold such maps.", len(noDef), idList(noDef))
+		add(Info, "", "Maps without a description", "%d map(s) in this file are not known to this program: %s. They are kept exactly as they are, shown as plain numbers and left out of the analyses. These checks cannot judge them; they only say when one of them differs from the reference. A tune saved by a newer projectLAMBDA version can hold such maps.", len(noDef), idList(noDef))
 	}
 	if len(absent) > 0 {
 		add(Info, "", "Maps missing from this file", "%d map(s) this program knows for this calibration are not in the file: %s. Analyses and checks that need them are skipped.", len(absent), idList(absent))
 	}
 
-	// Switches.
+	// Switches. Each of these is judged by the value it has, whatever the
+	// reference holds.
+	look("learning_enable", "stft_enable", model.WidebandOn, model.MAFDelete, model.SDBlend, model.BoostDoubler, "launch_enable", "wastegate_enable")
 	if cal.Table("learning_enable") != nil && !cal.Flag("learning_enable") {
 		add(Danger, "learning_enable", "Learning switched off", "Fuel and spark learning is disabled. The vendor's description of this switch says knock protection is disabled with it.")
 	}
@@ -233,11 +261,86 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 	}
 
 	// Comparisons with the reference.
-	// Ignition: total advance at full IAM, map set A.
-	if cal.Has(model.SparkBase, model.SparkLearned) && ref.Has(model.SparkBase, model.SparkLearned) {
-		cb, cl, rb, rl := cal.Table(model.SparkBase), cal.Table(model.SparkLearned), ref.Table(model.SparkBase), ref.Table(model.SparkLearned)
+	// Axis breakpoints first. A map keeps its numbers when its axis is moved,
+	// but every one of them then applies at another engine speed, load or
+	// throttle opening, so the map changes without one of its cells changing.
+	for _, dm := range cal.Defs.Maps {
+		if !dm.IsAxis {
+			continue
+		}
+		a, r := cal.Table(dm.ID), ref.Table(dm.ID)
+		if a == nil || r == nil || !sameShape(a.Z, r.Z) {
+			continue
+		}
+		look(dm.ID)
+		n, most := 0, 0.0
+		for j := range a.Z[0] {
+			if d := math.Abs(a.Z[0][j] - r.Z[0][j]); d > 1e-9 {
+				n++
+				most = math.Max(most, d)
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		// The maps read through this axis, and which of them the checks
+		// further down compare with the reference at the same operating
+		// point.
+		var users, compared []string
+		for _, om := range cal.Defs.Maps {
+			if cal.Table(om.ID) == nil {
+				continue
+			}
+			if (om.X != nil && om.X.Kind == defs.KindIndex && om.X.MapID == dm.ID) || (om.Y != nil && om.Y.Kind == defs.KindIndex && om.Y.MapID == dm.ID) {
+				users = append(users, om.Name)
+				switch om.ID {
+				case model.SparkBase, model.SparkLearned, model.SparkBaseB, model.SparkLearnedB, model.PEInitial, model.PEFinal, model.PESafe, model.FuelBase, model.BoostTarget, model.WGBase, model.WGMax:
+					compared = append(compared, om.Name)
+				}
+			}
+		}
+		part := ""
+		u := was(dm.ID, a)
+		mine := 0
+		if u != nil {
+			for j := range a.Z[0] {
+				if math.Abs(a.Z[0][j]-u.Z[0][j]) > 1e-9 {
+					mine++
+				}
+			}
+			if mine == 0 {
+				part = " The current tune already has these breakpoints; the draft does not move them."
+			} else {
+				part = fmt.Sprintf(" The draft itself moves %d of them.", mine)
+			}
+		}
+		use := " This program describes no map that is read through it."
+		if len(users) > 0 {
+			use = fmt.Sprintf(" It is the axis of: %s. Those maps keep their numbers, but a cell on a moved breakpoint now applies at another point of the axis, so the engine can get other values although no cell of those maps changed, and a cell-by-cell look at them against the reference no longer compares the same operating point.", strings.Join(users, ", "))
+			switch {
+			case len(compared) == 0:
+				use += " These checks do not compare those maps with the reference."
+			case len(compared) == len(users):
+				use += " The checks below compare them with the reference at the same operating point instead."
+			default:
+				use += fmt.Sprintf(" The checks below compare %s with the reference at the same operating point instead; the other maps on this axis are not compared with the reference.", strings.Join(compared, ", "))
+			}
+		}
+		add(Warn, dm.ID, "Axis breakpoints differ from the reference", "%s differs from the reference at %d of its %d breakpoint(s), by up to %s %s.%s%s", dm.Name, n, len(a.Z[0]), fmt.Sprintf("%.*f", dm.Dec, most), dm.Units, part, use)
+		out[len(out)-1].Inherited = u != nil && mine == 0
+	}
+	// Ignition: total advance at full IAM, for one set of spark maps.
+	sparkSet := func(baseID, learnedID, set string) {
+		if !cal.Has(baseID, learnedID) || !ref.Has(baseID, learnedID) {
+			return
+		}
+		cb, cl, rb, rl := cal.Table(baseID), cal.Table(learnedID), ref.Table(baseID), ref.Table(learnedID)
 		if sameShape(cb.Z, rb.Z) && sameShape(cl.Z, rl.Z) && sameShape(cb.Z, cl.Z) {
-			ub, ul := was(model.SparkBase, cb), was(model.SparkLearned, cl)
+			ub, ul := was(baseID, cb), was(learnedID, cl)
+			al, moved := onCommonAxes(cb, cl, rb, rl, ub, ul)
+			cb, cl, rb, rl, ub, ul = al[0], al[1], al[2], al[3], al[4], al[5]
+			look(baseID, learnedID)
+			what, how := counted(moved)
 			known := ub != nil && ul != nil
 			n, nHigh := 0, 0
 			worst, wr, wc := 0.0, 0, 0
@@ -303,8 +406,8 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 				} else if known {
 					part = fmt.Sprintf(" The draft itself raises %d of them (%d at 1.0 g/rev or more), by up to %.1f° over the current tune.", raised, raisedHigh, raisedBy)
 				}
-				add(sev, model.SparkBase, "More ignition advance than the reference", "%d cell(s) carry more total advance (base + learned) than the reference, %d of them at 1.0 g/rev or more. The largest increase is %.1f°%s.%s Added timing is only as safe as the fuel and the knock logs behind it.", n, nHigh, worst, where, part)
-				alsoFrom(model.SparkLearned)
+				add(sev, baseID, "More ignition advance than the reference"+set, "%d %s carry more total advance (base + learned) than the reference, %d of them at 1.0 g/rev or more. The largest increase is %.1f°%s.%s%s Added timing is only as safe as the fuel and the knock logs behind it.", n, what, nHigh, worst, where, part, how)
+				alsoFrom(learnedID)
 				out[len(out)-1].Inherited = known && raised == 0
 			}
 			if baseUp > 0 {
@@ -314,9 +417,22 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 				} else if ub != nil {
 					part = fmt.Sprintf(" The draft itself raises %d of them.", baseUpMine)
 				}
-				add(Info, model.SparkBase, "Base spark raised", "%d cell(s) of the base spark map are higher than the reference.%s The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp, part)
+				add(Info, baseID, "Base spark raised"+set, "%d %s of the base spark map are higher than the reference.%s%s The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp, what, part, how)
 				out[len(out)-1].Inherited = ub != nil && baseUpMine == 0
 			}
+		}
+	}
+	sparkSet(model.SparkBase, model.SparkLearned, "")
+	// Map set B is judged the same way, unless that would be the same
+	// statement a second time: B a copy of A in this tune and in the
+	// reference.
+	{
+		copyOf := func(c *model.Cal) bool {
+			a, b, la, lb := c.Table(model.SparkBase), c.Table(model.SparkBaseB), c.Table(model.SparkLearned), c.Table(model.SparkLearnedB)
+			return a != nil && b != nil && la != nil && lb != nil && sameAxes(a, b) && sameAxes(la, lb) && diffCells(a.Z, b.Z, 0) == 0 && diffCells(la.Z, lb.Z, 0) == 0
+		}
+		if !(copyOf(cal) && copyOf(ref)) {
+			sparkSet(model.SparkBaseB, model.SparkLearnedB, ", map set B")
 		}
 	}
 	// Map set B and other variants left behind.
@@ -328,6 +444,7 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		if diffCells(ra.Z, rb.Z, 0) > 0 {
 			continue // they were not twins in the reference either
 		}
+		look(pair[1])
 		more := 0
 		for r := range a.Z {
 			for c := range a.Z[r] {
@@ -347,7 +464,7 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			if pair[0] == model.FuelBase {
 				what = "less fuel"
 			}
-			add(Warn, pair[1], "Variant map left behind", "%s was identical to %s in the reference but now asks for %s in %d cell(s). If the ECU ever uses that variant it will run the old values.", name(cal, pair[1]), name(cal, pair[0]), what, more)
+			add(Warn, pair[1], "Variant map left behind", "%s was identical to %s in the reference but now asks for %s in %d cell(s). Whichever of the two was changed, they no longer match; if the ECU ever uses that variant, the engine gets its values and not those of the main map.", name(cal, pair[1]), name(cal, pair[0]), what, more)
 			alsoFrom(pair[0])
 		}
 	}
@@ -358,6 +475,10 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			continue
 		}
 		u := was(id, a)
+		al, moved := onCommonAxes(a, r, u)
+		a, r, u = al[0], al[1], al[2]
+		what, how := counted(moved)
+		look(id)
 		n, leaned := 0, 0
 		worst, wr, wc := 0.0, 0, 0
 		// The serious level looks only at cells the draft itself made
@@ -402,7 +523,7 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			} else if u != nil {
 				part = fmt.Sprintf(" The draft itself leans %d of them, by up to %.3f lambda against the current tune.", leaned, leanedBy)
 			}
-			add(sev, id, "Leaner power-mode target than the reference", "%d cell(s) of %s are leaner than the reference, by up to %.3f lambda%s.%s A leaner mixture under boost runs hotter and knocks sooner.", n, name(cal, id), worst, where, part)
+			add(sev, id, "Leaner power-mode target than the reference", "%d %s of %s are leaner than the reference, by up to %.3f lambda%s.%s%s A leaner mixture under boost runs hotter and knocks sooner.", n, what, name(cal, id), worst, where, part, how)
 			out[len(out)-1].Inherited = u != nil && leaned == 0
 		}
 	}
@@ -412,6 +533,7 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		if a == nil || r == nil || !sameShape(a.Z, r.Z) {
 			continue
 		}
+		look(id)
 		n := 0
 		for j := range a.Z[0] {
 			if a.Z[0][j] > r.Z[0][j]+1e-9 {
@@ -424,6 +546,10 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 	}
 	// Fuel compensation reduced under load.
 	if a, r := cal.Table(model.FuelBase), ref.Table(model.FuelBase); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		al, moved := onCommonAxes(a, r)
+		a, r = al[0], al[1]
+		what, how := counted(moved)
+		look(model.FuelBase)
 		n, worst := 0, 0.0
 		for i := range a.Z {
 			for j := range a.Z[i] {
@@ -437,11 +563,12 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			}
 		}
 		if n > 0 {
-			add(Warn, model.FuelBase, "Less fuel under load than the reference", "%d cell(s) of the fuel load compensation at 1.0 g/rev or more are lower than the reference, by up to %.1f %%.", n, worst)
+			add(Warn, model.FuelBase, "Less fuel under load than the reference", "%d %s of the fuel load compensation at 1.0 g/rev or more are lower than the reference, by up to %.1f %%.%s", n, what, worst, how)
 		}
 	}
 	// MAF curve moved a long way.
 	if a, r := cal.Table(model.MAFScale), ref.Table(model.MAFScale); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		look(model.MAFScale, model.MAFBias)
 		ba, br := cal.MAFBiasValue(), ref.MAFBiasValue()
 		lo, hi := 0.0, 0.0
 		for j := range a.Z[0] {
@@ -467,6 +594,10 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 	// Boost.
 	if a, r := cal.Table(model.BoostTarget), ref.Table(model.BoostTarget); a != nil && r != nil && sameShape(a.Z, r.Z) {
 		u := was(model.BoostTarget, a)
+		al, moved := onCommonAxes(a, r, u)
+		a, r, u = al[0], al[1], al[2]
+		what, how := counted(moved)
+		look(model.BoostTarget)
 		n, worst := 0, 0.0
 		// As above: only cells the draft itself raised can make this serious.
 		lifted, worstMine, liftedBy := 0, 0.0, 0.0
@@ -503,11 +634,12 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			} else if u != nil {
 				part = fmt.Sprintf(" The draft itself raises %d of them, by up to %.0f kPa over the current tune.", lifted, liftedBy)
 			}
-			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d cell(s) of the boost target are higher than the reference, by up to %.0f kPa.%s More boost needs matching fuel and less timing.", n, worst, part)
+			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d %s of the boost target are higher than the reference, by up to %.0f kPa.%s%s More boost needs matching fuel and less timing.", n, what, worst, part, how)
 			out[len(out)-1].Inherited = u != nil && lifted == 0
 		}
 	}
 	if a, r := cal.Table(model.BoostLimit), ref.Table(model.BoostLimit); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		look(model.BoostLimit)
 		worst := 0.0
 		for j := range a.Z[0] {
 			worst = math.Max(worst, a.Z[0][j]-r.Z[0][j])
@@ -517,19 +649,60 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		}
 	}
 	if a, r := cal.Table(model.WGMax), ref.Table(model.WGMax); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		al, moved := onCommonAxes(a, r)
+		a, r = al[0], al[1]
+		what, how := counted(moved)
+		look(model.WGMax)
 		if n := diffCellsUp(a.Z, r.Z, 0.5); n > 0 {
-			add(Info, model.WGMax, "Maximum wastegate duty raised", "%d cell(s) of the maximum wastegate duty are higher than the reference. The table caps how hard the ECU may drive boost up.", n)
+			add(Info, model.WGMax, "Maximum wastegate duty raised", "%d %s of the maximum wastegate duty are higher than the reference.%s The table caps how hard the ECU may drive boost up.", n, what, how)
+		}
+	}
+	if a, r := cal.Table(model.WGBase), ref.Table(model.WGBase); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		u := was(model.WGBase, a)
+		al, moved := onCommonAxes(a, r, u)
+		a, r, u = al[0], al[1], al[2]
+		what, how := counted(moved)
+		look(model.WGBase)
+		n, mine, worst := 0, 0, 0.0
+		for i := range a.Z {
+			for j := range a.Z[i] {
+				d := a.Z[i][j] - r.Z[i][j]
+				if d <= 0.5 {
+					continue
+				}
+				n++
+				worst = math.Max(worst, d)
+				if u != nil && a.Z[i][j]-u.Z[i][j] > 0.5 {
+					mine++
+				}
+			}
+		}
+		if n > 0 {
+			part := ""
+			if u != nil && mine == 0 {
+				part = " The current tune already has all of it; the draft raises none of them."
+			} else if u != nil {
+				part = fmt.Sprintf(" The draft itself raises %d of them.", mine)
+			}
+			add(Info, model.WGBase, "Base wastegate duty raised", "%d %s of the base wastegate duty are higher than the reference, by up to %.1f %% duty.%s%s More duty holds the wastegate shut harder, so boost builds faster and can overshoot before the ECU's own correction takes it back. Look at the boost trace of the next log.", n, what, worst, part, how)
+			out[len(out)-1].Inherited = u != nil && mine == 0
 		}
 	}
 	// Limiters and knock control.
 	if a, okA := cal.RevCut(); okA {
 		if r, okR := ref.RevCut(); okR && a > r+1 {
 			add(Warn, model.RevLimit, "Rev limit raised", "Fuel cut starts at %.0f rpm; the reference cuts at %.0f rpm.", a, r)
+			// Only the start of the fuel cut is judged here. When that is
+			// not raised, any other difference in the map is named below.
+			look(model.RevLimit)
 		}
 	}
 	scalarCmp := func(id, title, detail string, worse func(a, r float64) bool, sev string) {
 		a, okA := cal.Scalar(id)
 		r, okR := ref.Scalar(id)
+		if okA && okR {
+			look(id)
+		}
 		if okA && okR && worse(a, r) {
 			add(sev, id, title, detail, a, r)
 		}
@@ -541,22 +714,251 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 	scalarCmp(model.MAFLimit, "MAF limit changed", "The airflow limit is %.0f g/s; the reference has %.0f g/s.", func(a, r float64) bool { return math.Abs(a-r) > 0.5 }, Info)
 	for _, id := range []string{"knock_sensitivity", "knock_sensitivity_low_load", "knock_sensitivity_low_load_factor", "knock_average_tolerance", "knock_rpm_min", "knock_sampling_start", "knock_sampling_duration"} {
 		a, r := cal.Table(id), ref.Table(id)
+		if a != nil && r != nil && sameShape(a.Z, r.Z) {
+			look(id)
+		}
 		if a != nil && r != nil && sameShape(a.Z, r.Z) && diffCells(a.Z, r.Z, 1e-9) > 0 {
 			add(Warn, id, "Knock detection changed", "%s differs from the reference. These settings decide what the ECU hears as knock; change them only with a way to verify knock independently.", name(cal, id))
 		}
 	}
 	for _, id := range []string{"inj_latency_offset", "inj_latency_slope", "engine_disp", "map_offset", "map_slope", "baro_offset", "baro_slope", "ect_scale", "iat_scale"} {
 		a, r := cal.Table(id), ref.Table(id)
+		if a != nil && r != nil && sameShape(a.Z, r.Z) {
+			look(id)
+		}
 		if a != nil && r != nil && sameShape(a.Z, r.Z) && diffCells(a.Z, r.Z, 1e-9) > 0 {
 			add(Info, id, "Hardware constant changed", "%s differs from the reference. It describes the hardware fitted to the car and normally only changes when the part does.", name(cal, id))
 		}
 	}
 	if a, r := cal.Table(model.LoadMax), ref.Table(model.LoadMax); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		look(model.LoadMax)
 		if n := diffCellsUp(a.Z, r.Z, 0.005); n > 0 {
 			add(Info, model.LoadMax, "Load limit raised", "The engine load limit is higher than the reference at %d engine speed(s). Above the old limit the fuel and spark maps are now read at loads they were never read at before; check the cells at the right-hand edge of those maps.", n)
 		}
 	}
+
+	// Everything else. A map that differs from the reference and that none
+	// of the checks above has judged is named here. The checks have no
+	// opinion on it, and saying so is better than a silence that reads as
+	// "nothing found".
+	var names, mineNames []string
+	weighty, mineWeighty := false, false
+	for _, m := range cal.Tune.Maps {
+		if looked[m.ID] {
+			continue
+		}
+		rm := ref.Tune.Map(m.ID)
+		if rm == nil || rm.Rows() != m.Rows() || rm.Cols() != m.Cols() {
+			continue // named above: the reference cannot be compared here
+		}
+		n, most, odd := valueDiff(m.Values(), rm.Values())
+		if n == 0 {
+			continue
+		}
+		dm := cal.Defs.Describe(m)
+		entry := fmt.Sprintf("%s (%d cell(s), by up to %s)", dm.Name, n, strings.TrimSpace(fmt.Sprintf("%+.*f %s", dm.Dec, most, dm.Units)))
+		switch {
+		case odd:
+			entry = fmt.Sprintf("%s (%d cell(s), a number on one side and none on the other)", dm.Name, n)
+		case dm.Flag && m.Rows() == 1 && m.Cols() == 1 && m.Value(0, 0) != 0:
+			entry = fmt.Sprintf("%s (now on)", dm.Name)
+		case dm.Flag && m.Rows() == 1 && m.Cols() == 1:
+			entry = fmt.Sprintf("%s (now off)", dm.Name)
+		}
+		heavy := weightyMap(dm)
+		names = append(names, entry)
+		weighty = weighty || heavy
+		if cur != nil && cur.Tune != nil {
+			cm := cur.Tune.Map(m.ID)
+			if cm != nil && cm.Rows() == m.Rows() && cm.Cols() == m.Cols() {
+				if k, _, _ := valueDiff(m.Values(), cm.Values()); k == 0 {
+					continue // the current tune holds the same values
+				}
+			}
+			mineNames = append(mineNames, dm.Name)
+			mineWeighty = mineWeighty || heavy
+		}
+	}
+	if len(names) > 0 {
+		known := cur != nil && cur.Tune != nil
+		sev := Info
+		if (known && mineWeighty) || (!known && weighty) || (known && len(mineNames) == 0 && weighty) {
+			sev = Warn
+		}
+		part := ""
+		if known && len(mineNames) == 0 {
+			part = " The current tune already holds all of these differences; the draft changes none of these maps."
+		} else if known {
+			part = fmt.Sprintf(" The draft itself changes %d of them: %s.", len(mineNames), nameList(mineNames, 12))
+		}
+		add(sev, "", "Other maps differ from the reference", "%d map(s) differ from the reference without a check of their own: %s.%s Nothing here says whether these changes are sound. Open each one in the map view with the reference shown and make sure the change is one you intend.", len(names), nameList(names, 12), part)
+		out[len(out)-1].Inherited = known && len(mineNames) == 0
+	}
 	return out
+}
+
+// valueDiff counts the cells in which two maps of the same size hold another
+// value and returns the difference of largest size (a − b). odd reports a
+// cell that holds a number on one side and "inf" or nothing usable on the
+// other, for which a difference means nothing.
+func valueDiff(a, b [][]float64) (n int, most float64, odd bool) {
+	for i := range a {
+		for j := range a[i] {
+			x, y := a[i][j], b[i][j]
+			if x == y || (math.IsNaN(x) && math.IsNaN(y)) {
+				continue
+			}
+			d := x - y
+			if math.IsNaN(d) || math.IsInf(d, 0) {
+				n, odd = n+1, true
+				continue
+			}
+			if math.Abs(d) <= 1e-9 {
+				continue
+			}
+			n++
+			if math.Abs(d) > math.Abs(most) {
+				most = d
+			}
+		}
+	}
+	return n, most, odd
+}
+
+// weightyMap reports whether a change to a map that no check has judged is
+// worth a warning rather than a note: the maps that decide air, fuel, spark,
+// boost, the limiters and the sensor readings, the radiator fan
+// temperatures, and every map this program has no description of.
+func weightyMap(dm *defs.Map) bool {
+	if !dm.Known || dm.ID == "fan_temp" {
+		return true
+	}
+	switch dm.Cat {
+	case "airflow", "fuel", "power", "spark", "knock", "boost", "limits", "sensors", "sd":
+		return true
+	}
+	return false
+}
+
+// nameList writes names as a list, naming at most max of them.
+func nameList(names []string, max int) string {
+	if len(names) <= max {
+		return strings.Join(names, "; ")
+	}
+	return fmt.Sprintf("%s; and %d more", strings.Join(names[:max], "; "), len(names)-max)
+}
+
+// sameAxes reports whether two tables have the same size and are read at the
+// same breakpoints, which is what makes their cells comparable one to one.
+func sameAxes(a, b *model.Table) bool {
+	return a != nil && b != nil && sameShape(a.Z, b.Z) && sameBreaks(a.X, b.X) && sameBreaks(a.Y, b.Y)
+}
+
+// sameBreaks reports whether two axes hold the same breakpoints.
+func sameBreaks(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if math.Abs(a[i]-b[i]) > 1e-9 {
+			return false
+		}
+	}
+	return true
+}
+
+// allPoints merges the breakpoints of several axes into one rising list.
+func allPoints(axes [][]float64) []float64 {
+	var out []float64
+	for _, a := range axes {
+		out = append(out, a...)
+	}
+	sort.Float64s(out)
+	k := 0
+	for _, v := range out {
+		if k == 0 || v-out[k-1] > 1e-9 {
+			out[k] = v
+			k++
+		}
+	}
+	return out[:k]
+}
+
+// onCommonAxes prepares the same map of several tunes for a comparison.
+//
+// Maps with their axes in the file (the spark, fuel, boost target and
+// wastegate maps) can have other breakpoints in one tune than in another.
+// Cell 5,7 of one is then not the same engine speed and load as cell 5,7 of
+// the other, and a cell-by-cell comparison says nothing about what the
+// engine gets.
+//
+// When all the tables are read at the same breakpoints they come back as
+// they are, with false. Otherwise each one is read, the way the model reads
+// a table (straight lines between breakpoints, the end values beyond the
+// ends), at every breakpoint of any of them, and the results come back as
+// tables on that shared grid, with true. Between two neighbouring points of
+// the shared grid every one of the tables is a straight line, so the largest
+// difference between two of them lies on a grid point: comparing the grid
+// points misses nothing in between.
+//
+// Entries that are nil stay nil.
+func onCommonAxes(ts ...*model.Table) ([]*model.Table, bool) {
+	var first *model.Table
+	same := true
+	for _, t := range ts {
+		switch {
+		case t == nil:
+		case first == nil:
+			first = t
+		case (t.X == nil) != (first.X == nil) || (t.Y == nil) != (first.Y == nil):
+			return ts, false // not the same kind of table
+		case !sameBreaks(t.X, first.X) || !sameBreaks(t.Y, first.Y):
+			same = false
+		}
+	}
+	if first == nil || same || first.X == nil {
+		return ts, false
+	}
+	var xa, ya [][]float64
+	for _, t := range ts {
+		if t != nil {
+			xa, ya = append(xa, t.X), append(ya, t.Y)
+		}
+	}
+	xs := allPoints(xa)
+	var ys []float64
+	if first.Y != nil {
+		ys = allPoints(ya)
+	}
+	out := make([]*model.Table, len(ts))
+	for i, t := range ts {
+		if t == nil {
+			continue
+		}
+		nt := &model.Table{ID: t.ID, X: xs, Y: ys, Z: make([][]float64, max(1, len(ys)))}
+		for r := range nt.Z {
+			nt.Z[r] = make([]float64, len(xs))
+			y := 0.0
+			if ys != nil {
+				y = ys[r]
+			}
+			for c, x := range xs {
+				nt.Z[r][c] = t.At(y, x)
+			}
+		}
+		out[i] = nt
+	}
+	return out, true
+}
+
+// counted returns the noun for what a comparison counted and, when the
+// comparison was made on shared operating points instead of cell by cell,
+// the sentence that says so.
+func counted(moved bool) (what, how string) {
+	if !moved {
+		return "cell(s)", ""
+	}
+	return "operating point(s)", " The axis breakpoints of this map are not the same in the tunes compared, so the comparison was made at matching operating points instead of cell by cell: at every breakpoint of any of the tunes, with each tune's map read with straight lines between its own breakpoints."
 }
 
 // idList writes map ids as a short list, naming at most eight.

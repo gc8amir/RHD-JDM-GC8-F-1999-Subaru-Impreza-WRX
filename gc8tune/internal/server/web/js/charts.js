@@ -127,7 +127,7 @@ export class XYChart {
       this.head.append(h('span', { class: 'legend' }, o.series.map((s) => h('span', { class: 'key' }, seriesKey(s.color, s.shape || 'circle', s.type !== 'points' && s.type !== 'bars'), s.name))));
     }
     if (o.table) {
-      this.head.append(h('span', { class: 'spacer' }), h('button', { class: 'quiet small', text: this.showTable ? 'Hide table' : 'Table', on: { click: () => { this.showTable = !this.showTable; this.renderHead(); this.renderTable(); } } }));
+      add(this.head, [h('span', { class: 'spacer' }), h('button', { class: 'quiet small', text: this.showTable ? 'Hide table' : 'Table', on: { click: () => { this.showTable = !this.showTable; this.renderHead(); this.renderTable(); } } })]);
     }
     const names = o.series.map((s) => s.name).join(', ');
     this.canvas.setAttribute('role', 'img');

@@ -37,7 +37,7 @@ export function clear(el) {
 export function svg(tag, attrs, ...kids) {
   const el = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
-  for (const k of kids) el.append(k);
+  add(el, kids);
   return el;
 }
 

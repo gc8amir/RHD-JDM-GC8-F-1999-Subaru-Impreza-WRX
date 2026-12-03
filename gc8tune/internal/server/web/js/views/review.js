@@ -239,7 +239,9 @@ export default {
         note.value = mem.note;
         const comments = h('textarea', { rows: 3, disabled: !mem.editComments, on: { input: (e) => { mem.comments = e.target.value; } } });
         comments.value = mem.comments !== null ? mem.comments : d.comments;
-        card.append(
+        // add(), not append(): the browser's own append() prints a missing
+        // part as the word "null".
+        add(card, [
           h('p', { class: 'small muted', text: `The file goes to ${st.dataDir}${st.dataDir.includes('\\') ? '\\' : '/'}drafts. Nothing is overwritten: the tune you opened stays as it is, and an existing draft of the same name is refused.` }),
           h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' } },
             h('label', { class: 'field' }, h('span', { text: 'File name' }), name),
@@ -251,7 +253,7 @@ export default {
           serious ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('danger'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mem.ack, on: { change: (e) => { mem.ack = e.target.checked; draw(); } } }), `I have read the ${serious === 1 ? 'serious warning' : serious + ' serious warnings'} in the checks above and want to write this draft anyway.`)) : null,
           h('div', { class: 'row', style: { marginTop: '12px' } },
             h('button', { class: 'primary', disabled: writing || (serious > 0 && !mem.ack), text: writing ? 'Writing…' : 'Write and verify the draft', on: { click: write } }),
-            h('span', { class: 'small muted', text: 'The program then reads the file back and checks that it differs from the current tune in exactly the changed cells.' })));
+            h('span', { class: 'small muted', text: 'The program then reads the file back and checks that it differs from the current tune in exactly the changed cells.' }))]);
       }
       const last = mem.last;
       if (last && st.written[last.index] && st.written[last.index].sha256 === last.draft.sha256) {

@@ -126,8 +126,8 @@ export default {
       const hasRef = !!app.state.reference;
       if (mem.filter === 'ref' && !hasRef) mem.filter = 'all';
       const fb = (id, label, title, disabled) => h('button', { 'aria-pressed': String(mem.filter === id), title, disabled, text: label, on: { click: () => { mem.filter = id; drawSide(); } } });
-      side.append(h('div', { class: 'tools' }, search,
-        h('div', { class: 'seg' }, fb('all', 'All', 'Every map in the tune'), fb('changed', `Changed ${changed}`, 'Maps the draft changes'), fb('ref', `Differs ${hasRef ? ref : ''}`, hasRef ? 'Maps in which the draft differs from the reference' : 'Open a reference tune to use this', !hasRef))), listBox);
+      add(side, [h('div', { class: 'tools' }, search,
+        h('div', { class: 'seg' }, fb('all', 'All', 'Every map in the tune'), fb('changed', `Changed ${changed}`, 'Maps the draft changes'), fb('ref', `Differs ${hasRef ? ref : ''}`, hasRef ? 'Maps in which the draft differs from the reference' : 'Open a reference tune to use this', !hasRef))), listBox]);
       drawList();
     }
 
@@ -667,8 +667,8 @@ export default {
         return h('tr', null, h('td', null, tuneKey(which)), h('td', { class: 'num', style: { fontWeight: 600 }, text: txt(which, r, c) + u }),
           h('td', { class: 'num muted', text: which === 'draft' ? (changedCell(r, c) && Number.isFinite(d) ? signed(d, mv.dec) + ' from current' : 'unchanged') : which === 'reference' && mv.reference ? (refDiffers(r, c) ? `draft is ${signed(val('draft', r, c) - val('reference', r, c), mv.dec)} from it` : 'same as the draft') : '' }));
       };
-      details.append(h('h3', { text: where(r, c) }),
-        h('table', { class: 'data left' }, h('tbody', null, line('current'), line('draft'), line('reference'))));
+      add(details, [h('h3', { text: where(r, c) }),
+        h('table', { class: 'data left' }, h('tbody', null, line('current'), line('draft'), line('reference')))]);
       if (sel.length > 1) {
         const vs = sel.map((s) => val('draft', s.r, s.c)).filter(Number.isFinite);
         const changedN = sel.filter((s) => changedCell(s.r, s.c)).length;
@@ -746,6 +746,7 @@ export default {
       if (mv.info.isAxis) note('warn', `These are the breakpoints of an axis${(mv.usedBy || []).length ? ', used by: ' + mv.usedBy.join(', ') : ''}. Changing a breakpoint moves every cell of those tables to a different operating point, so it is locked unless expert mode is on.`);
       else if (!mv.info.known) note('warn', 'The program has no description of this map: its meaning, limits and units are unknown here. It is shown as stored and locked unless expert mode is on.');
       for (const a of [mv.x, mv.y]) if (a && a.problem) note('warn', `${a.name} axis: ${a.problem}`);
+      if (mv.curNote) note('warn', mv.curNote);
       if (mv.refNote) note('warn', mv.refNote);
       return out;
     }
@@ -758,7 +759,9 @@ export default {
       clear(main);
       if (!mv) { main.append(h('div', { class: 'empty', text: 'Choose a map on the left.' })); return; }
       const info = mv.info;
-      main.append(
+      // add(), not append(): the notices are a list, and the browser's own
+      // append() would print a list as text.
+      add(main, [
         h('div', { class: 'map-head' },
           h('div', { class: 'row' }, h('h2', { text: info.name }), h('code', { class: 'muted', text: info.id }),
             h('span', { class: 'chip', text: dims(info) + (info.units ? ' · ' + info.units : '') }),
@@ -767,7 +770,7 @@ export default {
           mv.desc ? h('div', { class: 'desc', text: mv.desc }) : null),
         notices(),
         toolbar(),
-        h('div', { class: 'row small', id: 'map-legend' }));
+        h('div', { class: 'row small', id: 'map-legend' })]);
       const single = info.rows * info.cols === 1;
       const hint = h('div', { class: 'small muted', text: 'Click or drag to select, Shift+arrows to extend. Typing a number sets every selected cell; Enter confirms. Shift+Plus and Shift+Minus move the selection one step. Ctrl+C and Ctrl+V copy and paste, Ctrl+Z undoes.' });
       const chartCard = single ? null : h('div', { class: 'card' }, chartHost, h('div', { class: 'small muted', style: { marginTop: '4px' }, text: 'Where tunes hold the same value their lines lie on top of each other, the draft uppermost. Hover or use the arrow keys on the chart to read all of them.' }));
@@ -775,7 +778,7 @@ export default {
         // a curve reads best with its values beside its chart
         main.append(h('div', { class: 'map-split' }, h('div', null, gridWrap), h('div', { class: 'map-split-side' }, chartCard, details, hint)));
       } else {
-        main.append(gridWrap, hint, h('div', { class: 'map-foot' }, chartCard, details));
+        add(main, [gridWrap, hint, h('div', { class: 'map-foot' }, chartCard, details)]);
       }
       drawTable();
       drawChart();

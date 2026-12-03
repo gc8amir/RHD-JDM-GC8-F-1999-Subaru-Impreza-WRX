@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"math"
 	"net/http"
@@ -498,10 +499,11 @@ type testProposal struct {
 				Title    string `json:"title"`
 			} `json:"findings"`
 		} `json:"proposal"`
-		Pending  int      `json:"pending"`
-		Applied  int      `json:"applied"`
-		Conflict int      `json:"conflict"`
-		Primary  []string `json:"primary"`
+		Pending  int               `json:"pending"`
+		Applied  int               `json:"applied"`
+		Conflict int               `json:"conflict"`
+		Primary  []string          `json:"primary"`
+		Blocked  map[string]string `json:"blocked"`
 	} `json:"view"`
 	Result struct {
 		Changes   []json.RawMessage `json:"changes"`
@@ -1563,4 +1565,255 @@ func TestSuggestionsPassTheRangeCheck(t *testing.T) {
 	if p.View.Pending != 0 {
 		t.Errorf("after restoring the suggestion %d cells are still pending", p.View.Pending)
 	}
+}
+
+// Suggestions are worked out on the cells of the tune that was in the car.
+// A draft that has moved an axis of the map gives those cells another
+// meaning, so the suggestions must not go into it, and the views must say
+// why.
+func TestSuggestionsStopAtAMovedAxis(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/demo", nil, nil)
+	var p testProposal
+	a.must("POST", "/api/autotune/run", map[string]any{"module": "knock"}, &p)
+	if p.View.Pending == 0 {
+		t.Fatal("the knock analysis suggests nothing on the demonstration data")
+	}
+	if len(p.View.Blocked) != 0 {
+		t.Fatalf("nothing was moved, but the suggestions are blocked: %v", p.View.Blocked)
+	}
+	maps := p.View.Proposal.Maps
+	pending := p.View.Pending
+
+	// Move one breakpoint of the load axis of the spark maps.
+	var ax testMap
+	a.must("GET", "/api/map?id=base_spark_map_index", nil, &ax)
+	old := ax.Draft.Value[0][5]
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_map_index", "expert": true, "cells": []map[string]any{{"r": 0, "c": 5, "v": *old + 0.03}}}, nil)
+
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	before := st.Draft.Changes
+	code, msg := a.errorOf("POST", "/api/autotune/apply", map[string]any{"module": "knock"})
+	if code != 422 || !strings.Contains(msg, "other breakpoints") || !strings.Contains(msg, "Nothing was changed") {
+		t.Fatalf("suggestions for a map whose axis the draft moved: %d %q", code, msg)
+	}
+	// Forcing does not get past it either, and neither does a single cell.
+	if code, _ := a.errorOf("POST", "/api/autotune/apply", map[string]any{"module": "knock", "force": true}); code != 422 {
+		t.Errorf("forced: %d", code)
+	}
+	one := false
+	for _, mc := range maps {
+		if len(mc.Cells) == 0 || one {
+			continue
+		}
+		one = true
+		c := mc.Cells[0]
+		if code, _ := a.errorOf("POST", "/api/autotune/apply", map[string]any{"module": "knock", "cells": []map[string]any{{"mapId": mc.MapID, "row": c.Row, "col": c.Col}}}); code != 422 {
+			t.Errorf("one cell: %d", code)
+		}
+	}
+	if !one {
+		t.Fatal("no map of the proposal holds a cell")
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != before {
+		t.Errorf("a refused step changed the draft: %d changes before, %d after", before, st.Draft.Changes)
+	}
+	// The suggestion view names every map of the proposal as blocked, and
+	// the map view says that the current tune no longer lines up.
+	// (Each answer is read into a fresh value: decoding into a used one
+	// keeps what the new answer leaves out.)
+	var blocked testProposal
+	a.must("GET", "/api/autotune/proposal?module=knock", nil, &blocked)
+	for _, mc := range maps {
+		if !strings.Contains(blocked.View.Blocked[mc.MapID], "other breakpoints") {
+			t.Errorf("%s is not shown as blocked: %q", mc.MapID, blocked.View.Blocked[mc.MapID])
+		}
+	}
+	type noted struct {
+		CurNote string `json:"curNote"`
+	}
+	var mv, fixed noted
+	a.must("GET", "/api/map?id="+maps[0].MapID, nil, &mv)
+	if !strings.Contains(mv.CurNote, "do not line up") {
+		t.Errorf("the map view does not say that the current tune's cells mean something else: %q", mv.CurNote)
+	}
+	a.must("GET", "/api/map?id=maf_scale", nil, &fixed)
+	if fixed.CurNote != "" {
+		t.Errorf("a map on a fixed axis got the note: %q", fixed.CurNote)
+	}
+	// The checks name the moved axis.
+	var lint testFindings
+	a.must("GET", "/api/lint", nil, &lint)
+	if _, _, ok := lint.find("Axis breakpoints differ from the reference"); !ok && st.Reference != nil {
+		t.Errorf("the checks do not name the moved axis: %+v", lint.Findings)
+	}
+
+	// With the axis back where it was the suggestions go in.
+	a.must("POST", "/api/undo", nil, nil)
+	var done testProposal
+	a.must("POST", "/api/autotune/apply", map[string]any{"module": "knock"}, &done)
+	if len(done.View.Blocked) != 0 || done.View.Applied != pending {
+		t.Errorf("after undoing the axis change: %d of %d applied, blocked %v", done.View.Applied, pending, done.View.Blocked)
+	}
+}
+
+// The page builds its screens with a helper, add(), that takes lists apart
+// and leaves out parts that are missing. The browser's own append() does
+// neither: handed a list it prints "[object HTMLDivElement]", handed a
+// missing part it prints the word "null". Both have happened (the notices
+// above a map, the write box on the Review screen). So the page's code may
+// call append() only with one thing that is certainly an element.
+func TestPageNeverPrintsAListOrNothing(t *testing.T) {
+	var files []string
+	err := filepath.WalkDir(filepath.Join("web", "js"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".js") {
+			files = append(files, p)
+		}
+		return err
+	})
+	if err != nil || len(files) < 8 {
+		t.Fatalf("the page's scripts were not found: %v (%d files)", err, len(files))
+	}
+	calls := 0
+	for _, p := range files {
+		src, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(src)
+		for at := 0; ; {
+			i := strings.Index(s[at:], ".append(")
+			if i < 0 {
+				break
+			}
+			start := at + i + len(".append(")
+			at = start
+			arg, commas, cond, ok := jsArgument(s[start:])
+			line := 1 + strings.Count(s[:start], "\n")
+			if !ok {
+				t.Errorf("%s:%d: the end of this append() call was not found", p, line)
+				continue
+			}
+			calls++
+			arg = strings.TrimSpace(arg)
+			if arg == "k instanceof Node ? k : document.createTextNode(String(k))" {
+				continue // add() itself: the one place that sorts the parts out
+			}
+			switch {
+			case commas > 0:
+				t.Errorf("%s:%d: append() with several parts; use add(el, [...]) so that a missing part or a list is not printed as text", p, line)
+			case cond:
+				t.Errorf("%s:%d: append() with a part that may be missing (%s); use add(el, [...])", p, line, short(arg))
+			case strings.HasSuffix(arg, "s()") || strings.HasPrefix(arg, "[") || strings.Contains(arg, ".map("):
+				// h(...) may hold lists inside; only a list handed to
+				// append() itself is the problem.
+				if !strings.HasPrefix(arg, "h(") && !strings.HasPrefix(arg, "svg(") {
+					t.Errorf("%s:%d: append() of what looks like a list (%s); use add(el, [...])", p, line, short(arg))
+				}
+			}
+		}
+	}
+	if calls < 40 {
+		t.Errorf("only %d append() calls were examined; the scan no longer sees the page's code", calls)
+	}
+	// The scan itself, on the two shapes that went wrong and on sound ones.
+	for src, want := range map[string][3]any{
+		"h('p', { text: `a${b ? ')' : \"(\"}` }), notices(), x)": {2, false, true},
+		"a, ok ? h('div') : null)":                               {1, true, true},
+		"h('i', null, c ? 'x' : null))":                          {0, false, true},
+		"t || h('p', { text: 'a, b' }))":                         {0, false, true},
+		"'unfinished":                                            {0, false, false},
+	} {
+		_, commas, cond, ok := jsArgument(src)
+		if commas != want[0] || cond != want[1] || ok != want[2] {
+			t.Errorf("scan of %q: %d commas, conditional %v, ok %v; want %v", src, commas, cond, ok, want)
+		}
+	}
+}
+
+func short(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 60 {
+		return s[:60] + "…"
+	}
+	return s
+}
+
+// jsArgument reads the arguments of a JavaScript call from just after its
+// opening bracket to the bracket that closes it. It returns the text, the
+// number of commas and whether there is a "?" that are not inside brackets,
+// strings or comments, and whether the closing bracket was found.
+func jsArgument(s string) (arg string, commas int, cond, ok bool) {
+	depth := 0
+	// tmpl holds, for each template string that is open, the bracket depth
+	// at which its current ${ ... } part began (-1 while in its text).
+	var tmpl []int
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if n := len(tmpl); n > 0 && tmpl[n-1] < 0 {
+			switch {
+			case c == '\\':
+				i++
+			case c == '`':
+				tmpl = tmpl[:n-1]
+			case c == '$' && i+1 < len(s) && s[i+1] == '{':
+				tmpl[n-1] = depth
+				depth++
+				i++
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			j := i + 1
+			for j < len(s) && s[j] != c && s[j] != '\n' {
+				if s[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(s) || s[j] != c {
+				return "", 0, false, false
+			}
+			i = j
+		case '`':
+			tmpl = append(tmpl, -1)
+		case '/':
+			if i+1 < len(s) && s[i+1] == '/' {
+				for i < len(s) && s[i] != '\n' {
+					i++
+				}
+			} else if i+1 < len(s) && s[i+1] == '*' {
+				j := strings.Index(s[i+2:], "*/")
+				if j < 0 {
+					return "", 0, false, false
+				}
+				i += j + 3
+			}
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				if c != ')' {
+					return "", 0, false, false
+				}
+				return s[:i], commas, cond, true
+			}
+			depth--
+			if n := len(tmpl); n > 0 && c == '}' && tmpl[n-1] == depth {
+				tmpl[n-1] = -1
+			}
+		case ',':
+			if depth == 0 {
+				commas++
+			}
+		case '?':
+			if depth == 0 && !(i+1 < len(s) && (s[i+1] == '.' || s[i+1] == '?')) {
+				cond = true
+			}
+		}
+	}
+	return "", 0, false, false
 }

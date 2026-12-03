@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"gc8tune/internal/defs"
 	"gc8tune/internal/grid"
@@ -85,6 +86,7 @@ type mapView struct {
 	Draft     *layer         `json:"draft"`
 	Reference *layer         `json:"reference"`
 	RefNote   string         `json:"refNote,omitempty"`
+	CurNote   string         `json:"curNote,omitempty"`
 	Rev       int            `json:"rev"`
 }
 
@@ -179,6 +181,9 @@ func (s *session) mapView(id string) (*mapView, error) {
 	}
 	v.Draft = layerOf(m)
 	v.Current = layerOf(s.current.File.Map(id))
+	if moved := s.movedAxes(d); len(moved) > 0 {
+		v.CurNote = fmt.Sprintf("The draft has other breakpoints in %s than the current tune, so the cells of the current tune do not line up one to one with the draft's: the same cell stands for another operating point. A cell that shows no change can still give the engine another value.", strings.Join(moved, " and "))
+	}
 	if s.reference != nil {
 		if rm := s.reference.File.Map(id); rm != nil && rm.Rows() == m.Rows() && rm.Cols() == m.Cols() {
 			v.Reference = layerOf(rm)

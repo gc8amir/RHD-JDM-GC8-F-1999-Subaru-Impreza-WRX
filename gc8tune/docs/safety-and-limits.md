@@ -22,12 +22,15 @@ Short version:
 - A cell is replaced by a number written with the same number of decimals as the one it replaces. The size of a table never changes.
 - Every value is checked against a range for its map. Where the program has no specific range, a wide one by unit applies (for example −60 to 90 for timing in degrees, 0.5 to 1.5 for lambda). These ranges catch typing mistakes; they are not tuning advice.
 - Axis breakpoints and maps without a description are locked unless expert mode is on. Breakpoints must stay in order.
+- A moved breakpoint changes what every map on that axis gives the engine without changing one cell of those maps. The map view says so when the draft has other breakpoints than the current tune or the reference, and the checks on the draft then compare at matching operating points (see below).
 - An edit is applied completely or not at all.
 
 **Suggestions from the analyses**
 
 - A suggestion is applied only while the cell still holds the value the analysis started from. If the tune changed in between, accepting is refused.
 - A suggested value passes the same range check as a typed one before it goes into the draft.
+- A suggestion is refused for a map whose axis breakpoints the draft has moved away from those of the current tune. The analysis placed the logged driving on the cells of the tune that was in the car; in such a draft the same cells stand for other operating points.
+- Timing is restored towards the reference only when the reference has the same breakpoints on the spark map axes as the current tune. "Never past the reference" is a cell-by-cell limit and means nothing otherwise.
 - Accepting several suggestions is all or nothing.
 - Every setting of an analysis has a fixed range. A value outside it is moved to the nearest end of the range, and the result says so. A minus sign typed in front of a per-pass limit or of the share that is applied can therefore not turn a correction around, and no setting lets one pass move a cell without limit. The ranges are wider than the defaults: up to 25 % per pass on the MAF curve, 10 degrees of timing removed, 2 degrees restored, 6 % more or 20 % less wastegate duty, 10 % on the fuel table.
 - The analyses always work from the current tune, so a second run does not add a correction on top of the first.
@@ -58,11 +61,15 @@ The Review screen runs these on the whole draft. They are rules of thumb.
 | The file | Demonstration data; not an AE481 tune; an unexpected car or ROM id; maps whose size, units or axes are not the expected ones |
 | Switches | Learning off; short-term trim off; wideband input on; MAF sensor disabled; speed density blended in; boost scale doubled; launch mode on; wastegate control off |
 | Shape | MAF curve that goes backwards; base wastegate duty above the maximum duty; boost target at or close to the boost limit |
-| Against the reference | More ignition advance; base spark raised; leaner power-mode target; power mode starting later; less fuel under load; MAF calibration changed or far away; higher boost target; boost limit, rev limit, load limit or maximum wastegate duty raised; knock detection settings changed; hardware constants changed |
+| Against the reference | Axis breakpoints that differ; more ignition advance, for each of the two sets of spark maps; base spark raised; leaner power-mode target; power mode starting later; less fuel under load; MAF calibration changed or far away; higher boost target; boost limit, rev limit, load limit, base or maximum wastegate duty raised; knock detection settings changed; hardware constants changed |
 | Consistency | A map copy left behind when its twin was changed |
-| Coverage | Maps in the file that this program has no description for; maps it expects that are missing; maps that could not be compared because the reference does not hold them in the same size |
+| Coverage | Maps in the file that this program has no description for; maps it expects that are missing; maps that could not be compared because the reference does not hold them in the same size; every other map that differs from the reference without a check of its own, by name |
 
-Three of them turn serious at a fixed distance from the reference: 3 degrees more advance at 1.0 g/rev or more, 0.04 leaner in lambda in power mode, and 20 kPa more boost target. Those numbers are this program's choice of where to ask for a second look. They are not limits of the engine.
+Three of them turn serious at a fixed distance from the reference: 3 degrees more advance at 1.0 g/rev or more (in either set of spark maps), 0.04 leaner in lambda in power mode, and 20 kPa more boost target. Those numbers are this program's choice of where to ask for a second look. They are not limits of the engine.
+
+**When axis breakpoints differ.** The spark, fuel, boost target and wastegate maps have their axes in the tune file. If the draft, the current tune and the reference do not all hold the same breakpoints for a map, cell 5,7 of one is not the same engine speed and load as cell 5,7 of another. The comparisons of ignition advance, power-mode mixture, fuel under load, boost target and wastegate duty are then made at matching operating points: each tune's map is read at every breakpoint of any of them, with straight lines between its own breakpoints. That is how this program models a table lookup; how the ECU interpolates has not been confirmed, and the comparison is off by whatever the difference is. The other maps on a moved axis are not compared with the reference; the finding about the axis names them.
+
+**Maps without a check of their own.** More than half of the 183 maps have none: idle, warm-up, deceleration fuel cut, the temperature compensations of spark and boost, the boost control steps, coil dwell, the speed limiters, the radiator fan temperatures and others. When one of them differs from the reference, the checks name it, give the size of the largest difference and say that nothing judges it. That is a warning for the maps that decide air, fuel, spark, boost, the limiters and the sensor readings, for the radiator fan temperatures and for maps without a description. It is a note for the rest. Either way the judgement is yours.
 
 Without a reference tune, the comparisons cannot run and the program says so.
 
@@ -99,7 +106,7 @@ All four share these assumptions:
 - *The knock value on the live link.* The standard address the program reads is described by RomRaider as the advance the knock control adds, which is positive while the engine is quiet. What this ECU reports there is not confirmed. A live recording is used for knock analysis only if the value never goes above zero.
 - *Trouble code meanings.* The code table comes from open-source definitions for this ECU family and has not been checked against this ECU.
 - *Acceptance of drafts by projectLAMBDA.* Drafts keep the layout, map order and number formats of the file they were made from. This program reproduces 28 base maps from the vendor's site byte for byte (saved by versions 1.6.13.2 to 1.6.29.0, the current stable 1.6.19.0 among them), and tests confirm exact round trips within this program. That projectLAMBDA loads a given draft without replacing anything is for the round-trip check to show, each time. A file saved by the current beta, 1.7.2.1, has not been seen.
-- *Tunes saved by the beta.* The beta's definitions for this ECU contain five maps the stable version's do not (four for acceleration enrichment, one switch for a secondary wastegate output pin). A tune saved by the beta will therefore probably hold maps this program has no description for. They are kept exactly as they are, shown as plain numbers, locked unless expert mode is on, and left out of the analyses and checks. This case was tested with made-up extra maps, not with a file from the beta.
+- *Tunes saved by the beta.* The beta's definitions for this ECU contain five maps the stable version's do not (four for acceleration enrichment, one switch for a secondary wastegate output pin). A tune saved by the beta will therefore probably hold maps this program has no description for. They are kept exactly as they are, shown as plain numbers, locked unless expert mode is on, and left out of the analyses. The checks cannot judge them; they only say when one differs from the reference. This case was tested with made-up extra maps, not with a file from the beta.
 
 **Outside the program's reach**
 

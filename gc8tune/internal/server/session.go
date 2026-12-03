@@ -600,12 +600,19 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 		// The analyses keep to them; this is the last gate before the draft.
 		dd := defSet.Describe(dm)
 		lo, hi := dd.Bounds()
+		moved := s.movedAxes(dd)
 		for _, c := range mc.Cells {
 			if c.Row < 0 || c.Row >= dm.Rows() || c.Col < 0 || c.Col >= dm.Cols() {
 				return nil, fmt.Errorf("%s: a suggested cell is outside the map", mc.MapID)
 			}
 			if !selected(mc.MapID, c.Row, c.Col) {
 				continue
+			}
+			// The analysis placed the logged driving on the cells of the
+			// tune that was in the car. With other breakpoints in the draft
+			// the same cells are other operating points.
+			if len(moved) > 0 {
+				return nil, fmt.Errorf("%s: %s. Nothing was changed", dd.Name, axesMovedText(moved))
 			}
 			if !isNumberToken(dm.Text(c.Row, c.Col)) {
 				return nil, fmt.Errorf("%s: cell %d,%d holds %q, which is not a number this tool will replace", dd.Name, c.Row+1, c.Col+1, dm.Text(c.Row, c.Col))
@@ -642,6 +649,43 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 	}
 	res.Changes = ch
 	return res, nil
+}
+
+// movedAxes names the axis maps of a map whose breakpoints the draft holds
+// differently from the current tune.
+func (s *session) movedAxes(d *defs.Map) []string {
+	if s.current == nil || s.draft == nil || d == nil {
+		return nil
+	}
+	var out []string
+	for _, a := range []*defs.Axis{d.X, d.Y} {
+		if a == nil || a.Kind != defs.KindIndex {
+			continue
+		}
+		dm, cm := s.draft.Map(a.MapID), s.current.File.Map(a.MapID)
+		if dm == nil || cm == nil {
+			continue
+		}
+		same := dm.Rows() == cm.Rows() && dm.Cols() == cm.Cols()
+		for r := 0; same && r < dm.Rows(); r++ {
+			for c := 0; c < dm.Cols(); c++ {
+				if dm.Text(r, c) != cm.Text(r, c) {
+					same = false
+					break
+				}
+			}
+		}
+		if !same {
+			out = append(out, defSet.Describe(dm).Name)
+		}
+	}
+	return out
+}
+
+// axesMovedText says why suggestions cannot go into a map whose axis the
+// draft has moved.
+func axesMovedText(names []string) string {
+	return fmt.Sprintf("the draft has other breakpoints in %s than the tune the logs were recorded with. The suggestions were worked out for the old breakpoints; in this draft the same cells stand for other operating points, so they cannot be applied. Undo the change to the axis to use them, or flash a tune with the new axis, record new logs with it, open it as the current tune and run the analysis again", strings.Join(names, " and "))
 }
 
 // logsByID returns the listed logs, or all of them when ids is empty.

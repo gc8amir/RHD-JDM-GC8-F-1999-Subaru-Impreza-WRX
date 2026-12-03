@@ -244,6 +244,11 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			p.find(Warn, "Nothing restored", "Restoring timing needs a reference tune to restore towards; none is loaded.")
 		case noIAM > 0 || minIAM < 0.999:
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log shows the ignition advance multiplier at its maximum throughout; that is not the case here.")
+		case !sameAxes(ref.Table(model.SparkBase), base) || !sameAxes(ref.Table(model.SparkLearned), learned):
+			// "No further than the reference" is a cell-by-cell limit. With
+			// other breakpoints a cell of the reference is another engine
+			// speed and load than the same cell of this tune.
+			p.find(Warn, "Nothing restored", "The reference has other breakpoints on the spark map axes than the current tune, so a cell of the reference does not stand for the same engine speed and load as the same cell of this tune. Timing is only restored towards a reference with the same axes.")
 		default:
 			rb, rl := ref.Table(model.SparkBase), ref.Table(model.SparkLearned)
 			for r := 0; r < rows; r++ {

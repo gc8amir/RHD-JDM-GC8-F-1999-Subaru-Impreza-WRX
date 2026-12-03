@@ -115,11 +115,11 @@ function renderTop() {
   }
   if (st && st.draft) {
     const d = st.draft;
-    right.append(
+    add(right, [
       h('button', { class: 'quiet', title: d.canUndo ? `Undo: ${d.undoLabel} (Ctrl+Z)` : 'Nothing to undo', disabled: !d.canUndo, text: 'Undo', on: { click: () => app.undo() } }),
       h('button', { class: 'quiet', title: d.canRedo ? `Redo: ${d.redoLabel} (Ctrl+Y)` : 'Nothing to redo', disabled: !d.canRedo, text: 'Redo', on: { click: () => app.redo() } }),
       h('button', { class: d.changes ? '' : 'quiet', title: 'Review the draft and write it to a new file', on: { click: () => app.go('review') } },
-        d.changes ? `Draft: ${plural(d.changes, 'cell')} changed in ${plural(d.maps, 'map')}` : 'Draft: no changes'));
+        d.changes ? `Draft: ${plural(d.changes, 'cell')} changed in ${plural(d.maps, 'map')}` : 'Draft: no changes')]);
   }
   const theme = currentTheme();
   right.append(h('button', { class: 'quiet', title: 'Colour theme: follow the system, light or dark', text: 'Theme: ' + theme[0].toUpperCase() + theme.slice(1), on: { click: () => { applyTheme(THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length]); renderTop(); } } }));
