@@ -149,7 +149,9 @@ export class XYChart {
 
   draw() {
     const o = this.o;
-    const w = this.host.clientWidth;
+    // The heading is a block inside the host, so its width is the room the
+    // canvas really has; the host's own width would include its padding.
+    const w = this.head.clientWidth || this.host.clientWidth;
     if (!w) return;
     const H = o.height;
     const ctx = setup(this.canvas, w, H);
@@ -446,7 +448,10 @@ export class TimePanels {
   }
 
   draw() {
-    const w = this.host.clientWidth;
+    // Measured on the inner block: the host may be a padded card, and a
+    // width that includes the padding would stretch the cursor layer past
+    // the plot underneath it.
+    const w = this.body.clientWidth || this.host.clientWidth;
     if (!w || !this.view) return;
     const full = this.time.length ? [this.time[0], this.time[this.time.length - 1]] : [0, 1];
     const zoomed = this.range[0] > full[0] + 1e-9 || this.range[1] < full[1] - 1e-9;
@@ -563,7 +568,7 @@ export class TimePanels {
     for (const v of this.view) {
       const g = v.geom;
       if (!g) continue;
-      const w = v.over.clientWidth || this.host.clientWidth;
+      const w = v.over.clientWidth || this.body.clientWidth || this.host.clientWidth;
       const H = parseFloat(v.over.style.height) || this.o.panelHeight;
       const ctx = setup(v.over, w, H);
       if (this.drag && this.drag.x1 !== null) {

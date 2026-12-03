@@ -193,7 +193,10 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); if (app.state && app.state.draft && app.state.draft.canRedo) app.redo(); }
 });
 
-window.addEventListener('hashchange', route);
+// An address change that arrives while the page is still asking the program
+// for its state is left alone: boot() routes to the address that is current
+// once the state is there, and no screen can be drawn without it.
+window.addEventListener('hashchange', () => { if (app.state) route(); });
 
 // Dropping a file outside a drop zone must not make the browser leave the page.
 window.addEventListener('dragover', (e) => e.preventDefault());

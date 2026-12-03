@@ -26,7 +26,7 @@ export function statsTable(proj, onPick, pickTitle) {
       const quiet = !(s.changed > 0);
       const place = `${fmtTime(at)} · ${Math.round(s.maxRpm)} rpm, ${fmtSig(s.maxLoad, 3)} g/rev`;
       return h('tr', { class: quiet ? 'muted' : '' },
-        h('td', null, qn[s.key].name, qn[s.key].units ? h('span', { class: 'muted', text: ' ' + qn[s.key].units }) : null),
+        h('td', null, qn[s.key].name, qn[s.key].units ? h('span', { class: 'muted', text: '\u00a0' + qn[s.key].units }) : null),
         h('td', null, tuneKey(s.against)),
         h('td', { text: quiet ? 'no difference' : signed(s.mean, dec(s)) }),
         h('td', { text: quiet ? '' : signed(s.min, dec(s)) }),
