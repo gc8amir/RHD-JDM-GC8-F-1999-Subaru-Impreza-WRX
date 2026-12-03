@@ -17,6 +17,7 @@ import (
 
 	"gc8tune/internal/logdata"
 	"gc8tune/internal/sim"
+	"gc8tune/internal/ssm"
 	"gc8tune/internal/tune"
 )
 
@@ -906,5 +907,81 @@ func TestFolderWatch(t *testing.T) {
 		if code, _ := a.errorOf("POST", "/api/watch/import", map[string]any{"name": bad}); code != 422 {
 			t.Errorf("import of %q accepted", bad)
 		}
+	}
+}
+
+// A value recorded over the diagnostic link must come back from the log
+// importer under the same channel and with the same numbers, and a value the
+// program has no channel for must not be adopted as one because of its name.
+func TestRecordingKeepsChannelMeaning(t *testing.T) {
+	r := &recording{start: time.Now(), params: ssm.Params, t: []float64{0, 0.2, 0.4, 0.6}}
+	r.cols = make([][]float64, len(r.params))
+	for i, p := range r.params {
+		switch {
+		case p.Key == logdata.Knock:
+			r.cols[i] = []float64{0, -2, -1, 0}
+		case p.Bit > 0:
+			r.cols[i] = []float64{0, 1, 1, 0}
+		default:
+			r.cols[i] = []float64{1, 2, 1.5, 1.25}
+		}
+	}
+	data, err := recordingLog(r, "live_test.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := logdata.ParseCSV("live_test.csv", data, logdata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range l.Warnings {
+		t.Errorf("the importer warns about a recording made by this program: %s", w)
+	}
+	byName := map[string]*logdata.Channel{}
+	for _, c := range l.Channels {
+		byName[c.Name] = c
+	}
+	seen := map[string]string{}
+	for i, p := range r.params {
+		if p.Unverified && p.Key != "" {
+			t.Errorf("%s: a value from an unconfirmed address is given the channel %q", p.ID, p.Key)
+		}
+		if p.Key == "" {
+			if k := logdata.KeyFor(p.Name); k != "" {
+				t.Errorf("%s: the name %q is taken for channel %q on import", p.ID, p.Name, k)
+			}
+			c := byName[p.Name]
+			if c == nil {
+				t.Errorf("%s: column %q is missing from the recording", p.ID, p.Name)
+			} else if c.Key != "" {
+				t.Errorf("%s: imported as channel %q", p.ID, c.Key)
+			}
+			continue
+		}
+		if other, dup := seen[p.Key]; dup {
+			t.Errorf("%s and %s both claim channel %q", p.ID, other, p.Key)
+		}
+		seen[p.Key] = p.ID
+		info, ok := logdata.InfoFor(p.Key)
+		if !ok {
+			t.Errorf("%s: unknown channel %q", p.ID, p.Key)
+			continue
+		}
+		got := l.Get(p.Key)
+		if got == nil {
+			t.Errorf("%s: channel %q (%s) did not survive the import", p.ID, p.Key, info.Name)
+			continue
+		}
+		for j, v := range r.cols[i] {
+			if got[j] != v {
+				t.Errorf("%s: sample %d came back as %v, recorded %v (units %q against %q)", p.ID, j, got[j], v, p.Units, info.Units)
+				break
+			}
+		}
+	}
+	// Load is not read from the ECU; it is worked out from airflow and
+	// engine speed, in g/rev.
+	if ld := l.Get(logdata.Load); ld == nil || ld[0] != 60 {
+		t.Errorf("load should be derived as airflow × 60 / engine speed, got %v", ld)
 	}
 }

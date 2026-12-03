@@ -2,6 +2,7 @@ package logdata
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -276,5 +277,103 @@ func TestWriteCSVRoundTrip(t *testing.T) {
 	}
 	if len(l2.Warnings) != 0 {
 		t.Errorf("round trip warnings: %v", l2.Warnings)
+	}
+}
+
+// Columns whose name sounds like a channel but whose content is a different
+// quantity must not reach the analysis under that channel.
+func TestLookalikeColumnsAreNotAdopted(t *testing.T) {
+	for _, name := range []string{
+		"Engine Load (Calculated)", // a percentage in the standard diagnostic list, not g/rev
+		"Calculated Load",
+		"Knock Correction Advance", // the whole knock-controlled advance
+		"Learned Ignition Timing",
+		"Ignition Learning",
+		"Knock signal switch",
+		"Ignition advance multiplier (unverified address)",
+	} {
+		if got := KeyFor(name); got != "" {
+			t.Errorf("KeyFor(%q) = %q; this name must not be taken for a channel", name, got)
+		}
+	}
+
+	parse := func(csv string) *Log {
+		t.Helper()
+		l, err := ParseCSV("x.csv", []byte(csv), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	warned := func(l *Log, part string) bool {
+		for _, w := range l.Warnings {
+			if strings.Contains(w, part) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// "Knock correction" as standard loggers report it: positive while the
+	// engine is quiet, falling when it knocks. Read as retard it would hide
+	// the knock, so it is kept but not used.
+	l := parse("Time (s),Engine Speed (rpm),Mass Airflow (g/s),Knock Correction (deg)\r\n" +
+		"0,3000,60,8\r\n0.1,3100,62,8\r\n0.2,3200,64,6\r\n0.3,3300,66,4\r\n0.4,3400,68,-1\r\n")
+	if l.Get(Knock) != nil {
+		t.Error("a knock correction column with positive values was adopted as knock retard")
+	}
+	if !warned(l, "above zero") {
+		t.Errorf("no warning explains why the column is not used: %v", l.Warnings)
+	}
+	kept := false
+	for _, c := range l.Channels {
+		if c.Name == "Knock Correction" && c.Key == "" && c.Data[0] == 8 {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Error("the column should stay available under its own name, unchanged")
+	}
+
+	// The same name with values that never go positive is retard.
+	l = parse("Time (s),Engine Speed (rpm),Knock Correction (deg)\r\n0,3000,0\r\n0.1,3100,-2\r\n0.2,3200,-4\r\n0.3,3300,0\r\n")
+	if k := l.Get(Knock); k == nil || k[2] != -4 {
+		t.Errorf("a knock correction column without positive values should be used as it is, got %v", k)
+	}
+	// A "retard" column written with positive numbers is turned round, not rejected.
+	l = parse("Time (s),Engine Speed (rpm),Knock Retard (deg)\r\n0,3000,0\r\n0.1,3100,2\r\n0.2,3200,4\r\n0.3,3300,0\r\n")
+	if k := l.Get(Knock); k == nil || k[2] != -4 {
+		t.Errorf("positive retard values should become negative, got %v", k)
+	}
+	// A single stray positive reading in a long log is tolerated.
+	var b strings.Builder
+	b.WriteString("Time (s),Engine Speed (rpm),Knock Correction (deg)\r\n")
+	for i := 0; i < 400; i++ {
+		v := "0"
+		if i == 200 {
+			v = "0.5"
+		}
+		fmt.Fprintf(&b, "%.1f,3000,%s\r\n", float64(i)*0.1, v)
+	}
+	if l = parse(b.String()); l.Get(Knock) == nil {
+		t.Errorf("one positive reading in 400 should not disqualify the column: %v", l.Warnings)
+	}
+
+	// A load column without units that runs to 100 is a percentage.
+	l = parse("Time (s),Engine Speed (rpm),Engine Load\r\n0,3000,20\r\n0.1,3100,60\r\n0.2,3200,95\r\n")
+	if l.Get(Load) != nil {
+		t.Error("a load column with values up to 95 was adopted as g/rev")
+	}
+	if !warned(l, "do not look like g/rev") {
+		t.Errorf("no warning about the load column: %v", l.Warnings)
+	}
+	// With units it is checked by the units, and plausible g/rev is used.
+	l = parse("Time (s),Engine Speed (rpm),Engine Load (%)\r\n0,3000,20\r\n0.1,3100,60\r\n")
+	if l.Get(Load) != nil {
+		t.Error("a load column in % was adopted as g/rev")
+	}
+	l = parse("Time (s),Engine Speed (rpm),Engine Load\r\n0,3000,0.6\r\n0.1,3100,1.8\r\n")
+	if ld := l.Get(Load); ld == nil || ld[1] != 1.8 {
+		t.Errorf("a plausible g/rev column should be used, got %v", ld)
 	}
 }

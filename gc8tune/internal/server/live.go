@@ -448,8 +448,17 @@ func (sv *Server) stopRecording() (*logEntry, string, error) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	e, err := sv.s.importLog(name, "live", path, data)
+	if err == nil && e != nil && e.Log != nil {
+		e.Log.Warnings = append(e.Log.Warnings, liveLogNote)
+	}
 	return e, saved, err
 }
+
+// liveLogNote is attached to every log recorded over the diagnostic link.
+const liveLogNote = "Recorded over the diagnostic link, which reads a few values several times a second. " +
+	"Knock correction is the single value the tuner reports at the standard address; what it holds on this ECU is not confirmed, " +
+	"and the advance multiplier and the fine learning value are not part of the recording. " +
+	"For knock work, prefer a projectLAMBDA log of the same drive."
 
 // readCodes reads the trouble code memory between two polls.
 func (l *live) readCodes() ([]ssm.Code, error) {

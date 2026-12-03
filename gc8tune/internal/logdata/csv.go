@@ -282,6 +282,34 @@ func canonicalise(ch *Channel, key string) error {
 		if strings.Contains(strings.ToLower(ch.Name), "retard") && maxOf(ch.Data) > 0 && minOf(ch.Data) >= 0 {
 			conv, note = scale(-1), "positive retard values; sign flipped so that negative means retard"
 		}
+		// Feedback knock retard is never positive. A "knock correction"
+		// column that is, holds the whole advance the knock control adds
+		// (base map advance included, positive while there is no knock).
+		// Read as retard it would make a knocking engine look quiet, so it
+		// is not accepted as this channel.
+		if key == Knock {
+			n, pos := 0, 0
+			for _, v := range ch.Data {
+				if math.IsNaN(v) {
+					continue
+				}
+				n++
+				if conv(v) > 0.25 {
+					pos++
+				}
+			}
+			if n > 0 && float64(pos) > 0.01*float64(n) {
+				return fmt.Errorf("it is above zero in %.0f %% of the samples, which feedback knock retard never is; it looks like the total knock-controlled advance, which is a different quantity", 100*float64(pos)/float64(n))
+			}
+		}
+	case Load:
+		// Load in g/rev stays in single digits on this engine. Larger
+		// numbers without a unit are a percentage load.
+		if normUnit(ch.SrcUnits) == "" {
+			if mx := maxOf(ch.Data); mx > 8 {
+				return fmt.Errorf("values up to %.0f do not look like g/rev (a calculated load in %% is a different quantity)", mx)
+			}
+		}
 	}
 	out := make([]float64, len(ch.Data))
 	for i, v := range ch.Data {

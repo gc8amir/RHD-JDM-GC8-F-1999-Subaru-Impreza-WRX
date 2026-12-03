@@ -47,6 +47,10 @@ var Params = []Param{
 	{ID: "boost", Name: "Manifold relative pressure", Key: logdata.Boost, Units: "kPa", Addr: 0x24, Size: 1, CapByte: 4, CapBit: 8, Conv: func(v float64) float64 { return (v - 128) * 37 / 255 * psiToKPa }},
 	{ID: "baro", Name: "Atmospheric pressure", Key: logdata.Baro, Units: "kPa", Addr: 0x23, Size: 1, CapByte: 3, CapBit: 1, Conv: func(v float64) float64 { return v * 37 / 255 * psiToKPa }},
 	{ID: "ign", Name: "Ignition timing", Key: logdata.Ignition, Units: "°", Addr: 0x11, Size: 1, CapByte: 2, CapBit: 7, Conv: func(v float64) float64 { return (v - 128) / 2 }, Core: true},
+	// Knock correction: negative is retard. The open-source definition says
+	// positive values are advance added by the knock control, so a recording
+	// only counts as knock retard when the value never goes positive (the
+	// log importer checks that).
 	{ID: "knock", Name: "Knock correction", Key: logdata.Knock, Units: "°", Addr: 0x22, Size: 1, CapByte: 3, CapBit: 2, Conv: func(v float64) float64 { return (v - 128) / 2 }, Core: true},
 	{ID: "ign_learned", Name: "Learned ignition timing", Units: "°", Addr: 0x28, Size: 1, CapByte: 4, CapBit: 4, Conv: func(v float64) float64 { return (v - 128) / 2 }},
 	{ID: "o2", Name: "Front oxygen sensor", Key: logdata.O2Front, Units: "V", Addr: 0x16, Size: 2, CapByte: 2, CapBit: 3, Conv: func(v float64) float64 { return v * 0.005 }, Core: true},
@@ -62,11 +66,13 @@ var Params = []Param{
 	{ID: "gear", Name: "Gear position", Key: logdata.Gear, Units: "", Addr: 0x4A, Size: 1, CapByte: 9, CapBit: 6, Conv: func(v float64) float64 { return v + 1 }},
 	{ID: "sw_idle", Name: "Idle switch", Key: logdata.IdleSwitch, Units: "", Addr: 0x62, Size: 1, CapByte: 13, CapBit: 7, Bit: 7},
 	{ID: "sw_neutral", Name: "Neutral switch", Key: logdata.NeutralSw, Units: "", Addr: 0x62, Size: 1, CapByte: 13, CapBit: 8, Bit: 8},
-	{ID: "sw_knock", Name: "Knock signal", Units: "", Addr: 0x63, Size: 1, CapByte: 14, CapBit: 3, Bit: 3},
+	{ID: "sw_knock", Name: "Knock signal switch", Units: "", Addr: 0x63, Size: 1, CapByte: 14, CapBit: 3, Bit: 3},
 	{ID: "sw_o2_rich", Name: "Front oxygen sensor rich", Units: "", Addr: 0x63, Size: 1, CapByte: 14, CapBit: 6, Bit: 6},
 	// Generic 16-bit-ECU RAM locations from the same open-source definition.
 	// They are not confirmed for this ECU and are off unless selected.
-	{ID: "iam", Name: "Ignition advance multiplier (unverified address)", Key: logdata.IAM, Units: "", Addr: 0x20124, Size: 1, Conv: func(v float64) float64 { return v / 16 }, Unverified: true},
+	// No log channel: a value from an unconfirmed address must not reach the
+	// analysis as if it were the multiplier.
+	{ID: "iam", Name: "Ignition advance multiplier (unverified address)", Units: "", Addr: 0x20124, Size: 1, Conv: func(v float64) float64 { return v / 16 }, Unverified: true},
 }
 
 // ParamByID finds a parameter.

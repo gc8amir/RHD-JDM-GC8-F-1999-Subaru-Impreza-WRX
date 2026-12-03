@@ -114,7 +114,10 @@ func init() {
 		alias(k.Key, k.Key, k.Name)
 	}
 	alias(RPM, "rpm", "engine speed", "engine rpm", "eng speed", "revs")
-	alias(Load, "load", "engine load", "engine load calculated", "calculated load", "engine load g/rev", "load g/rev", "g/rev", "airflow per rev", "mass airflow per rev")
+	// "Engine load (calculated)" of the standard diagnostic parameter list is
+	// a percentage, a different quantity from load in g/rev; it is not an
+	// alias on purpose.
+	alias(Load, "load", "engine load", "engine load g/rev", "load g/rev", "g/rev", "airflow per rev", "mass airflow per rev")
 	alias(MAF, "maf", "mass airflow", "mass air flow", "air flow", "airflow", "maf g/s", "mass airflow rate")
 	alias(MAFVolts, "maf voltage", "maf sensor voltage", "mass airflow sensor voltage", "mass air flow sensor voltage", "maf v", "maf volts", "air flow sensor voltage", "airflow sensor voltage")
 	alias(MAP, "map", "manifold absolute pressure", "manifold pressure", "manifold pressure absolute", "intake manifold absolute pressure", "manifold abs pressure")
@@ -127,8 +130,12 @@ func init() {
 	alias(Speed, "vehicle speed", "speed", "vss", "road speed")
 	alias(Gear, "gear", "gear position", "gear calculated", "current gear")
 	alias(Ignition, "ignition timing", "ignition total timing", "ignition advance", "total timing", "spark advance", "timing", "ignition", "spark timing", "final ignition timing", "ignition timing total")
-	alias(Knock, "knock correction", "feedback knock correction", "knock retard", "knock correction advance", "fbkc", "knock feedback", "knock correction feedback", "knock feedback correction")
-	alias(FineKnock, "fine learning knock correction", "fine knock learn", "flkc", "fine learning", "learned knock correction", "knock learning", "fine learn knock correction", "learned ignition timing", "ignition learning", "knock learned correction")
+	// Not aliases on purpose: "knock correction advance" and "learned
+	// ignition timing". Loggers use those names for the whole advance the
+	// knock control is adding (positive when there is no knock), which is
+	// neither the feedback retard nor the fine learning value.
+	alias(Knock, "knock correction", "feedback knock correction", "knock retard", "fbkc", "knock feedback", "knock correction feedback", "knock feedback correction")
+	alias(FineKnock, "fine learning knock correction", "fine knock learn", "flkc", "fine learning", "learned knock correction", "knock learning", "fine learn knock correction", "knock learned correction")
 	alias(IAM, "iam", "ignition advance multiplier", "advance multiplier", "ignition advance multiplier 4 byte", "ignition advance multiplier 1 byte", "dynamic advance multiplier", "dam")
 	alias(STFT, "stft", "a/f correction #1", "af correction 1", "a/f correction 1", "a/f correction", "af correction", "short term fuel trim", "short term fuel trim b1", "fuel trim short term", "fuel correction", "air fuel correction 1", "air/fuel correction #1")
 	alias(LTFT, "ltft", "a/f learning #1", "af learning 1", "a/f learning 1", "a/f learning", "af learning", "long term fuel trim", "long term fuel trim b1", "fuel trim long term", "fuel learning", "air fuel learning 1", "air/fuel learning #1")
@@ -160,7 +167,7 @@ func init() {
 	alias(Battery, "system voltage")
 	alias(TPS, "throttle position")
 	alias(MAF, "mass air flow")
-	alias(KnockLevel, "knock level", "knock signal", "knock sensor level", "knock sensitivity", "knock sensor", "knock sum", "knock signal level")
+	alias(KnockLevel, "knock level", "knock sensor level", "knock sensor", "knock sum", "knock signal level")
 }
 
 // Normalize reduces a column name to lower-case letters, digits and the
