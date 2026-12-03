@@ -10,6 +10,32 @@ const SPAN = { lambda: 0.05, fuel: 2, spark: 2, stft: 4, ltft: 4, knock: 2, iam:
 
 const chanId = (c) => (c.key ? c.key : 'col:' + c.column);
 
+export const PROJECTION_NOTE = 'This replays the recorded engine speed, airflow and temperatures through each tune\'s tables. It shows where on the maps the drive went and how the looked-up numbers differ there. It is not an engine simulation: with different fuel, timing or boost the engine itself would have behaved differently, and the log cannot show that.';
+
+// statsTable lists, per looked-up quantity, how the draft differs from the
+// other tunes along one logged drive. onPick is called with a log time.
+export function statsTable(proj, onPick, pickTitle) {
+  const qn = Object.fromEntries(proj.quantities.map((q) => [q.key, q]));
+  const stats = (proj.stats || []).filter((s) => qn[s.key]);
+  if (!stats.length) return null;
+  const dec = (s) => (qn[s.key].units === 'λ' ? 3 : 2);
+  return h('table', { class: 'data' },
+    h('thead', null, h('tr', null, h('th', { text: 'Looked-up value' }), h('th', { text: 'Draft compared with' }), h('th', { text: 'Mean difference' }), h('th', { text: 'Lowest' }), h('th', { text: 'Highest' }), h('th', { text: 'Largest difference at' }), h('th', { text: 'Share of the drive that differs' }))),
+    h('tbody', null, stats.map((s) => {
+      const at = Math.abs(s.max) >= Math.abs(s.min) ? s.maxAt : s.minAt;
+      const quiet = !(s.changed > 0);
+      const place = `${fmtTime(at)} · ${Math.round(s.maxRpm)} rpm, ${fmtSig(s.maxLoad, 3)} g/rev`;
+      return h('tr', { class: quiet ? 'muted' : '' },
+        h('td', null, qn[s.key].name, qn[s.key].units ? h('span', { class: 'muted', text: ' ' + qn[s.key].units }) : null),
+        h('td', null, tuneKey(s.against)),
+        h('td', { text: quiet ? 'no difference' : signed(s.mean, dec(s)) }),
+        h('td', { text: quiet ? '' : signed(s.min, dec(s)) }),
+        h('td', { text: quiet ? '' : signed(s.max, dec(s)) }),
+        h('td', null, quiet ? '' : onPick ? h('button', { class: 'small quiet', title: pickTitle || 'Show this moment in the charts', text: place, on: { click: () => onPick(at) } }) : place),
+        h('td', { text: quiet ? '' : (100 * s.changed).toFixed(s.changed < 0.1 ? 1 : 0) + ' %' }));
+    })));
+}
+
 export default {
   id: 'logs',
   title: 'Logs',
@@ -151,31 +177,16 @@ export default {
       if (!app.state.current) return;
       if (!proj) { statsHost.append(h('div', { class: 'card muted', text: 'Working out what each tune would look up along this drive…' })); return; }
       if (proj.error) { statsHost.append(h('div', { class: 'card' }, h('div', { class: 'notice' }, icon('warn'), h('div', { text: 'The tunes could not be replayed along this log: ' + proj.error })))); return; }
-      const qn = Object.fromEntries(proj.quantities.map((q) => [q.key, q]));
-      const stats = (proj.stats || []).filter((s) => qn[s.key]);
       const card = h('div', { class: 'card' }, h('h3', { text: 'What the draft changes along this drive' }));
-      if (!app.state.draft.changes && !stats.some((s) => s.against === 'reference')) {
+      const table = statsTable(proj, (at) => { if (tp) { tp.focusAt(at, 8); main.scrollTop = 0; } });
+      if (!app.state.draft.changes && !(proj.stats || []).some((s) => s.against === 'reference')) {
         card.append(h('p', { class: 'muted', text: 'The draft is still identical to the current tune, so it would have looked up the same values everywhere on this drive.' }));
-      } else if (!stats.length) {
+      } else if (!table) {
         card.append(h('p', { class: 'muted', text: 'Nothing the draft changes was reached on this drive.' }));
       } else {
-        const dec = (s) => (qn[s.key].units === 'λ' ? 3 : 2);
-        card.append(h('table', { class: 'data' },
-          h('thead', null, h('tr', null, h('th', { text: 'Looked-up value' }), h('th', { text: 'Draft compared with' }), h('th', { text: 'Mean difference' }), h('th', { text: 'Lowest' }), h('th', { text: 'Highest' }), h('th', { text: 'Largest difference at' }), h('th', { text: 'Share of the drive that differs' }))),
-          h('tbody', null, stats.map((s) => {
-            const at = Math.abs(s.max) >= Math.abs(s.min) ? s.maxAt : s.minAt;
-            const quiet = !(s.changed > 0);
-            return h('tr', { class: quiet ? 'muted' : '' },
-              h('td', null, qn[s.key].name, qn[s.key].units ? h('span', { class: 'muted', text: ' ' + qn[s.key].units }) : null),
-              h('td', null, tuneKey(s.against)),
-              h('td', { text: quiet ? 'no difference' : signed(s.mean, dec(s)) }),
-              h('td', { text: quiet ? '' : signed(s.min, dec(s)) }),
-              h('td', { text: quiet ? '' : signed(s.max, dec(s)) }),
-              h('td', null, quiet ? '' : h('button', { class: 'small quiet', title: 'Show this moment in the charts', text: `${fmtTime(at)} · ${Math.round(s.maxRpm)} rpm, ${fmtSig(s.maxLoad, 3)} g/rev`, on: { click: () => { if (tp) { tp.focusAt(at, 8); main.scrollTop = 0; } } } })),
-              h('td', { text: quiet ? '' : (100 * s.changed).toFixed(s.changed < 0.1 ? 1 : 0) + ' %' }));
-          }))));
+        card.append(table);
       }
-      card.append(h('p', { class: 'small muted', style: { marginTop: '8px' }, text: 'This replays the recorded engine speed, airflow and temperatures through each tune\'s tables. It shows where on the maps the drive went and how the looked-up numbers differ there. It is not an engine simulation: with different fuel, timing or boost the engine itself would have behaved differently, and the log cannot show that.' }));
+      card.append(h('p', { class: 'small muted', style: { marginTop: '8px' }, text: PROJECTION_NOTE }));
       for (const n of proj.notes || []) card.append(h('p', { class: 'small muted', text: n }));
       statsHost.append(card);
     }

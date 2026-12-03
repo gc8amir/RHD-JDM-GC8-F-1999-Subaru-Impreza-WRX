@@ -1,2 +1,242 @@
-import { h } from '../util.js';
-export default { id: 'live', title: 'Live', mount(host) { host.append(h('div', { class: 'empty', text: 'Live' })); return {}; } };
+// Live: read-only link to the ECU through the tuner's Bluetooth serial port.
+// Shows live values, records them as a log, and reads trouble codes.
+import * as api from '../api.js';
+import { h, clear, add, icon, fmtSig, fmtDuration, plural } from '../util.js';
+import { sparkline } from '../charts.js';
+
+const HISTORY = 240;
+const hist = new Map();   // parameter id → recent values; kept while the page is open
+let histFor = '';
+let collecting = false;
+
+function collect(app) {
+  if (collecting) return;
+  collecting = true;
+  app.onLive((kind, msg) => {
+    const st = app.state && app.state.live;
+    if (kind !== 'sample' || !st || !st.params) return;
+    const sig = st.params.map((p) => p.id).join();
+    if (sig !== histFor) { hist.clear(); histFor = sig; }
+    st.params.forEach((p, i) => {
+      let a = hist.get(p.id);
+      if (!a) { a = []; hist.set(p.id, a); }
+      const v = msg.v[i];
+      a.push(v === null || v === undefined ? NaN : v);
+      if (a.length > HISTORY) a.shift();
+    });
+  });
+}
+
+function show(p, v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return '–';
+  if (p.switch) return v ? 'on' : 'off';
+  const a = Math.abs(v);
+  if (a >= 1000) return Math.round(v).toLocaleString('en-US');
+  if (a >= 100) return v.toFixed(0);
+  if (a >= 10) return v.toFixed(1);
+  return v.toFixed(2);
+}
+
+export default {
+  id: 'live',
+  title: 'Live',
+  mount(host, app) {
+    collect(app);
+    const mem = app.memory.live || (app.memory.live = { port: '', unverified: false, params: null, codes: null });
+    const page = h('div', { class: 'page' });
+    host.append(page);
+    const connectCard = h('div', { class: 'card' });
+    const tilesHost = h('div');
+    const recordCard = h('div', { class: 'card' });
+    const codesCard = h('div', { class: 'card' });
+    let ports = [];
+    let tiles = [];
+    let tilesFor = '';
+    let dead = false;
+    let busy = false;
+
+    const st = () => app.state.live || { state: 'off', params: [] };
+
+    async function loadPorts() {
+      try {
+        const r = await api.get('/api/live/ports');
+        if (dead) return;
+        ports = r.ports || [];
+        if (!mem.port || !ports.some((p) => p.name === mem.port)) {
+          const real = ports.filter((p) => !p.sim);
+          mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
+        }
+      } catch (e) { app.toast('danger', e.message); }
+      drawConnect();
+    }
+
+    async function connect(params) {
+      if (!mem.port) { app.toast('info', 'Choose a port first.'); return; }
+      busy = true;
+      drawConnect();
+      const s = await app.run(() => api.post('/api/live/connect', { port: mem.port, params: params || mem.params || [], unverified: mem.unverified }));
+      busy = false;
+      if (s) { app.state.live = s; }
+      drawAll();
+    }
+
+    async function disconnect() {
+      const s = await app.run(() => api.post('/api/live/disconnect'));
+      if (s) app.state.live = s;
+      drawAll();
+    }
+
+    async function record(on) {
+      const r = await app.run(() => api.post('/api/live/record', { on }));
+      if (!r) return;
+      if (on) { app.state.live = r.live; drawRecord(); return; }
+      app.setState(r.state);
+      app.toast('ok', `Recording saved: ${r.log.samples.toLocaleString('en-US')} samples, ${fmtDuration(r.log.duration)}. ${r.saved ? 'File: ' + r.saved : ''}`, { label: 'Open the log', run: () => app.go('logs', String(r.log.id)) });
+      drawRecord();
+    }
+
+    async function readCodes() {
+      const r = await app.run(() => api.get('/api/live/codes'));
+      if (r) { mem.codes = r; drawCodes(); }
+    }
+
+    function drawConnect() {
+      const s = st();
+      const on = s.state === 'on' || s.state === 'silent';
+      clear(connectCard);
+      const select = h('select', { 'aria-label': 'Serial port', disabled: on || s.state === 'connecting', on: { change: (e) => { mem.port = e.target.value; } } },
+        h('option', { value: '', text: 'Choose a port…', selected: !mem.port }),
+        ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === mem.port })));
+      const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
+      const label = { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', silent: 'Connected, but the ECU is not answering' }[s.state] || s.state;
+      add(connectCard, [
+        h('div', { class: 'row' }, h('h2', { text: 'Live link to the ECU' }), h('span', { class: 'status' }, dot, label), s.sim && on ? h('span', { class: 'chip', text: 'simulated car: made-up values' }) : null),
+        h('div', { class: 'row', style: { marginTop: '10px' } }, select,
+          h('button', { class: 'quiet small', text: 'Look again', disabled: on, title: 'List the serial ports again', on: { click: loadPorts } }),
+          on || s.state === 'connecting' ? h('button', { text: 'Disconnect', on: { click: disconnect } }) : h('button', { class: 'primary', disabled: busy || !mem.port, text: 'Connect', on: { click: () => connect() } }),
+          h('label', { class: 'check small', title: 'A few values are read from addresses taken from open-source definitions for related ECUs that could not be confirmed for this one. They may show nonsense.' },
+            h('input', { type: 'checkbox', checked: mem.unverified, disabled: on, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too')),
+        s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: s.error })) : null,
+        on ? h('dl', { class: 'kv small' },
+          h('dt', { text: 'ECU firmware id' }), h('dd', null, h('code', { text: s.romId || '–' }), ' ', s.romCheck === 'match' ? h('span', { class: 'status' }, icon('ok'), s.romNote) : s.romCheck === 'mismatch' ? h('span', { class: 'status' }, icon('danger'), s.romNote) : h('span', { class: 'muted', text: s.romNote || '' })),
+          h('dt', { text: 'Reading' }), h('dd', { id: 'live-rate', text: rateText(s) })) : null,
+        on ? chooser(s) : null,
+        h('details', { class: 'acc', open: !on, style: { marginTop: '10px' } },
+          h('summary', null, h('b', { text: 'Connecting through the projectLAMBDA Bluetooth tuner' })),
+          h('ol', { class: 'steps small' },
+            h('li', { text: 'Plug the tuner into the car\'s diagnostic connector, switch the ignition on, and pair the tuner in the Windows Bluetooth settings.' }),
+            h('li', { text: 'Windows creates two COM ports for it. Use the one listed as "Outgoing" (Bluetooth settings → More Bluetooth settings → COM Ports). If one port does not answer, try the other.' }),
+            h('li', { text: 'Close projectLAMBDA first. Only one program can hold the port at a time; flashing and live tuning stay in projectLAMBDA.' }),
+            h('li', { text: 'Choose the port above and connect.' })),
+          h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
+          h('p', { class: 'small muted', text: 'At this speed about four or five complete readings arrive per second. Logs recorded by projectLAMBDA itself are faster and carry more channels, so prefer those for the analyses.' }))]);
+    }
+
+    function rateText(s) {
+      return `${plural((s.params || []).length, 'value')} at ${fmtSig(s.rate || 0, 2)} readings per second · ${(s.polls || 0).toLocaleString('en-US')} readings, ${plural(s.errors || 0, 'missed answer')}`;
+    }
+
+    function chooser(s) {
+      const reading = new Set((s.params || []).map((p) => p.id));
+      const chosen = new Set(reading);
+      const avail = (s.available || []).filter((p) => mem.unverified || !p.unverified || reading.has(p.id));
+      return h('details', { class: 'acc', style: { marginTop: '10px' } },
+        h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} the ECU offers; every extra value slows the readings down` })),
+        h('div', { class: 'opts' }, avail.map((p) => h('label', { class: 'check small' },
+          h('input', { type: 'checkbox', checked: reading.has(p.id), on: { change: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); } } }),
+          h('span', null, p.name, p.units ? h('span', { class: 'muted', text: ' ' + p.units }) : null, p.unverified ? h('span', { class: 'muted', text: ' (unconfirmed)' }) : null)))),
+        h('div', { class: 'row', style: { marginTop: '8px' } },
+          h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } mem.params = [...chosen]; connect(mem.params); } } }),
+          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => { mem.params = null; connect([]); } } })));
+    }
+
+    function drawTiles() {
+      const s = st();
+      const on = s.state === 'on' || s.state === 'silent';
+      const sig = on ? (s.params || []).map((p) => p.id).join() : '';
+      if (sig === tilesFor && tiles.length) return;
+      tilesFor = sig;
+      clear(tilesHost);
+      tiles = [];
+      if (!on) return;
+      const grid = h('div', { class: 'tiles' });
+      for (const p of s.params) {
+        const val = h('span', { text: '–' });
+        const canvas = p.switch ? null : h('canvas', { 'aria-hidden': 'true' });
+        grid.append(h('div', { class: 'tile' }, h('div', { class: 'lab', text: p.name + (p.unverified ? ' (unconfirmed)' : '') }),
+          h('div', { class: 'val num' }, val, p.units && !p.switch ? h('span', { class: 'u', text: p.units }) : null), canvas));
+        tiles.push({ p, val, canvas });
+      }
+      tilesHost.append(grid);
+      paintTiles();
+    }
+
+    function paintTiles() {
+      const sample = app.liveSample;
+      const s = st();
+      if (!sample || !tiles.length || !s.params) return;
+      tiles.forEach((t, i) => {
+        t.val.textContent = show(t.p, sample.v[i]);
+        if (t.canvas) sparkline(t.canvas, hist.get(t.p.id) || []);
+      });
+      const rate = document.getElementById('live-rate');
+      if (rate) rate.textContent = `${plural(s.params.length, 'value')} at ${fmtSig(sample.rate || 0, 2)} readings per second · ${(sample.n || 0).toLocaleString('en-US')} readings, ${plural(s.errors || 0, 'missed answer')}`;
+      const rec = document.getElementById('live-rec');
+      if (rec && sample.rec) rec.textContent = `${sample.rec.toLocaleString('en-US')} samples`;
+    }
+
+    function drawRecord() {
+      const s = st();
+      const on = s.state === 'on' || s.state === 'silent';
+      clear(recordCard);
+      recordCard.hidden = !on;
+      if (!on) return;
+      add(recordCard, [
+        h('div', { class: 'row' }, h('h3', { text: 'Record a log' }),
+          s.recording ? [h('span', { class: 'status' }, h('span', { class: 'dot rec' }), 'Recording'), h('span', { id: 'live-rec', class: 'num', text: `${(s.recSamples || 0).toLocaleString('en-US')} samples` })] : null,
+          h('span', { class: 'spacer' }),
+          s.recording ? h('button', { class: 'primary', text: 'Stop and open as a log', on: { click: () => record(false) } }) : h('button', { text: 'Start recording', on: { click: () => record(true) } })),
+        h('p', { class: 'small muted', text: 'The recording is saved as a CSV file in the data folder and opened under Logs, where the analyses can use it like any other log. Record with the tune that is currently in the car open here.' })]);
+    }
+
+    function drawCodes() {
+      const s = st();
+      const on = s.state === 'on' || s.state === 'silent';
+      clear(codesCard);
+      codesCard.hidden = !on;
+      if (!on) return;
+      const r = mem.codes;
+      add(codesCard, [
+        h('div', { class: 'row' }, h('h3', { text: 'Trouble codes' }), h('span', { class: 'spacer' }), h('button', { text: r ? 'Read again' : 'Read the trouble codes', disabled: !s.codeFormat, on: { click: readCodes } })),
+        !s.codeFormat ? h('div', { class: 'notice' }, icon('warn'), h('div', { text: 'This ECU does not say it uses the two-digit Subaru code layout this program can decode, so the codes are not read. Use projectLAMBDA for them.' })) : null,
+        r ? (r.codes.length ? h('table', { class: 'data left' },
+          h('thead', null, h('tr', null, h('th', { text: 'Code' }), h('th', { text: 'Meaning' }), h('th', { text: 'Present now' }), h('th', { text: 'Stored' }))),
+          h('tbody', null, r.codes.map((c) => h('tr', null, h('td', { style: { fontWeight: 600 }, text: c.code }), h('td', { text: c.text || 'not described in this program' }),
+            h('td', null, c.current ? h('span', { class: 'status' }, icon('warn'), 'yes') : 'no'), h('td', { text: c.stored ? 'yes' : 'no' }))))) : h('div', { class: 'status' }, icon('ok'), 'No trouble codes, present or stored.')) : null,
+        r ? h('div', { class: 'small muted', style: { marginTop: '6px' }, text: `Read at ${new Date(r.read).toLocaleTimeString()}.` }) : null,
+        h('p', { class: 'small muted', style: { marginTop: '6px' }, text: 'The meanings are this program\'s own wording for the usual two-digit Subaru codes of this generation and may not match the vendor\'s list word for word; check anything unexpected in projectLAMBDA. Clearing codes resets what the ECU has learned and is a write, so it stays in projectLAMBDA.' })]);
+    }
+
+    function drawAll() {
+      drawConnect();
+      drawTiles();
+      drawRecord();
+      drawCodes();
+    }
+
+    add(page, [connectCard, tilesHost, recordCard, codesCard]);
+    drawAll();
+    loadPorts();
+
+    const off = app.onLive((kind) => {
+      if (kind === 'sample') paintTiles();
+      else { if (st().state === 'off') mem.codes = null; drawAll(); }
+    });
+
+    return {
+      update() { drawRecord(); },
+      retheme() { paintTiles(); },
+      destroy() { dead = true; off(); },
+    };
+  },
+};

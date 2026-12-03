@@ -662,7 +662,11 @@ export function sparkline(canvas, values, color) {
   let hi = -Infinity;
   for (const v of values) if (finite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   if (!Number.isFinite(lo)) return;
-  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  // A reading that only flickers by its last digit should look steady, so
+  // the scale never zooms in further than a few percent of the value.
+  const mid = (lo + hi) / 2;
+  const span = Math.max(hi - lo, Math.abs(mid) * 0.08, 1e-6);
+  if (span > hi - lo) { lo = mid - span / 2; hi = mid + span / 2; }
   ctx.beginPath();
   let pen = false;
   const n = values.length;

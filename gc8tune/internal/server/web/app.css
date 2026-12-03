@@ -145,6 +145,8 @@ button, .btn {
   padding: 5px 12px; cursor: pointer; white-space: nowrap;
 }
 button:hover:not(:disabled) { background: var(--surface-2); }
+a.btn { display: inline-block; text-decoration: none; }
+a.btn:hover { background: var(--surface-2); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
