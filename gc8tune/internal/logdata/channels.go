@@ -156,6 +156,11 @@ func init() {
 	alias(LTFT, "fuel trim - long term", "fuel trim - long term #1")
 	alias(O2Front, "oxygen sensor voltage - front", "oxygen sensor voltage - front #1")
 	alias(Lambda, "air/fuel sensor #1", "air/fuel sensor 1")
+	// A wideband controller logged beside the ECU through that program's
+	// auxiliary input. With several sensors on one controller only the
+	// first is taken; the others stay available under their own names.
+	alias(Lambda, "lambda ratio", "oxygen sensor lambda", "aem lambda ratio", "aem lambda ratio (lambda mode)",
+		"innovate lambda ratio 1", "innovate lambda ratio", "plx lambda ratio", "zt-2 lambda ratio")
 	alias(LambdaTarget, "power mode - fuel ratio target", "fuel ratio target")
 	alias(WGDuty, "wastegate duty cycle")
 	alias(WGMaxDuty, "wastegate duty cycle - max", "wastegate duty max")

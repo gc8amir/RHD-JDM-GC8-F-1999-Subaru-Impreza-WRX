@@ -15,6 +15,15 @@ const VIEWS = {
 
 const num = (v) => (v === null || v === undefined ? NaN : v);
 
+// What a pasted number does to the value already in the cell.
+const PASTE = {
+  set: { name: 'replaces', fn: (cur, v) => v },
+  add: { name: 'is added', fn: (cur, v) => cur + v },
+  sub: { name: 'is subtracted', fn: (cur, v) => cur - v },
+  mul: { name: 'multiplies', fn: (cur, v) => cur * v },
+  div: { name: 'divides', fn: (cur, v) => cur / v },
+};
+
 function dims(m) {
   if (m.flag) return 'switch';
   if (m.rows === 1 && m.cols === 1) return 'value';
@@ -218,8 +227,23 @@ export default {
       set: (v) => send(selected().map(({ r, c }) => ({ r, c, v })), `Set ${mv.info.name} to ${v}`),
       add: (v) => send(selected().map(({ r, c }) => ({ r, c, v: val('draft', r, c) + v })), `Add ${v} in ${mv.info.name}`),
       mul: (v) => send(selected().map(({ r, c }) => ({ r, c, v: val('draft', r, c) * v })), `Multiply ${mv.info.name} by ${v}`),
+      div: (v) => (v === 0 ? app.toast('info', 'Dividing by zero gives no number.') : send(selected().map(({ r, c }) => ({ r, c, v: val('draft', r, c) / v })), `Divide ${mv.info.name} by ${v}`)),
       pct: (v) => send(selected().map(({ r, c }) => ({ r, c, v: val('draft', r, c) * (1 + v / 100) })), `Change ${mv.info.name} by ${v} %`),
     };
+
+    // One of the smallest steps up or down. The program works the step out
+    // (the ECU's value grid where it is known), so no values are sent.
+    async function nudge(n) {
+      const why = editable();
+      if (why) { app.toast('info', why); return; }
+      const sel = selected();
+      if (!sel.length) return;
+      const res = await app.run(() => api.post('/api/edit', { mapId, cells: sel.map(({ r, c }) => ({ r, c, v: 0 })), nudge: n, mirror: mem.mirror, expert: mem.expert, label: `${n > 0 ? 'Step up' : 'Step down'} in ${mv.info.name}` }));
+      if (!res) return;
+      report(res.result);
+      app.setState(res.state);
+      gridWrap.focus({ preventScroll: true });
+    }
 
     function interpolate(mode) {
       const q = rect();
@@ -389,6 +413,9 @@ export default {
         e.preventDefault(); beginEdit();
       } else if (e.key === 'Escape') {
         anchor = { ...focus }; selectionChanged(false);
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '_' || (e.shiftKey && e.key === '-'))) {
+        // Shift with plus or minus: one of the smallest steps up or down
+        e.preventDefault(); nudge(e.key === '+' ? 1 : -1);
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9.,-]$/.test(e.key)) {
         e.preventDefault(); beginEdit(e.key);
       }
@@ -419,7 +446,12 @@ export default {
       let block = raw.split('\n').map((line) => line.split('\t').map((s) => Number(s.trim().replace(',', '.'))));
       if (block.some((row) => row.some((v) => !Number.isFinite(v)))) { app.toast('danger', 'The clipboard holds something other than numbers, so nothing was pasted.'); return; }
       const sel = selected();
-      if (block.length === 1 && block[0].length === 1) { send(sel.map(({ r, c }) => ({ r, c, v: block[0][0] })), `Paste into ${mv.info.name}`); return; }
+      // What a pasted number does to the cell it lands on.
+      const how = PASTE[mem.paste] ? mem.paste : 'set';
+      const mix = (r, c, v) => PASTE[how].fn(val('draft', r, c), v);
+      const label = how === 'set' ? `Paste into ${mv.info.name}` : `Paste into ${mv.info.name} (${PASTE[how].name})`;
+      if (how === 'div' && block.some((row) => row.some((v) => v === 0))) { app.toast('danger', 'The clipboard holds a zero, and dividing by it gives no number. Nothing was pasted.'); return; }
+      if (block.length === 1 && block[0].length === 1) { send(sel.map(({ r, c }) => ({ r, c, v: mix(r, c, block[0][0]) })), label); return; }
       if (isList() && mv.info.rows === 1 && block.every((row) => row.length === 1)) block = [block.map((row) => row[0])];
       const q = rect();
       const out = [];
@@ -427,10 +459,10 @@ export default {
       block.forEach((row, i) => row.forEach((v, j) => {
         const r = q.r0 + i;
         const c = q.c0 + j;
-        if (r < mv.info.rows && c < mv.info.cols) out.push({ r, c, v }); else clipped++;
+        if (r < mv.info.rows && c < mv.info.cols) out.push({ r, c, v: mix(r, c, v) }); else clipped++;
       }));
       if (clipped) app.toast('warn', `${plural(clipped, 'pasted value')} fell outside the map and were left out.`);
-      send(out, `Paste into ${mv.info.name}`);
+      send(out, label);
     });
 
     // ---------- drawing ----------
@@ -651,7 +683,7 @@ export default {
       const facts = [];
       if (mv.lo !== null || mv.hi !== null) facts.push(`Accepted range: ${mv.lo !== null ? mv.lo : 'no lower limit'} to ${mv.hi !== null ? mv.hi : 'no upper limit'}${u}.`);
       if (mv.step) facts.push(mv.snap ? `The ECU stores this in steps of ${mv.step}; typed values move to the nearest step.` : `Values in the published maps sit on steps of ${mv.step}; the program warns when a value does not.`);
-      if (mv.grid) facts.push(mv.grid);
+      if (mv.grid === 'recip256') facts.push(mv.snap ? 'The ECU stores this as 256 ÷ (256 + n) for a whole number n from 0 to 255, so only those values exist; typed values move to the nearest one.' : 'Values in the published maps all have the form 256 ÷ (256 + n) for a whole number n from 0 to 255; the program warns when a value does not.');
       for (const sp of mv.special || []) facts.push(`${sp.v} has a meaning of its own: ${sp.note}`);
       if (facts.length) details.append(h('ul', { class: 'plain small muted', style: { marginTop: '8px' } }, facts.map((f) => h('li', { style: { margin: '3px 0' }, text: f }))));
     }
@@ -660,6 +692,7 @@ export default {
       const list1 = isList();
       const mode = viewMode();
       const why = editable();
+      const stepNote = () => (mv.step ? `: ${mv.step}${mv.info.units ? ' ' + mv.info.units : ''}, the step the ECU stores` : mv.grid ? ': the next value the ECU can store' : ': the last decimal shown');
       const off = !!why;
       const showBtn = (id) => h('button', { 'aria-pressed': String(mode === id), disabled: VIEWS[id].needsRef && !mv.reference, title: VIEWS[id].needsRef && !mv.reference ? 'Open a reference tune on the Start page' : `Show the ${VIEWS[id].name.toLowerCase()} values`, on: { click: () => { mem.show = id; drawMain(); } } }, seriesKey(TUNES[id].color, TUNES[id].shape, false), VIEWS[id].name);
       const compare = h('select', { 'aria-label': 'Show differences', on: { change: (e) => { mem.show = e.target.value || 'draft'; drawMain(); } } },
@@ -681,7 +714,14 @@ export default {
           op('Set', 'Set every selected cell to the number', withAmount(ops.set)),
           op('Add', 'Add the number (negative to subtract)', withAmount(ops.add)),
           op('Multiply', 'Multiply by the number', withAmount(ops.mul)),
+          op('Divide', 'Divide by the number', withAmount(ops.div)),
           op('± %', 'Change by this many percent', withAmount(ops.pct))),
+        h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Paste' }),
+          h('select', { 'aria-label': 'What pasted numbers do', title: 'What Ctrl+V does with the numbers on the clipboard', disabled: off, on: { change: (e) => { mem.paste = e.target.value; } } },
+            Object.entries(PASTE).map(([id, p]) => h('option', { value: id, text: p.name, selected: (mem.paste || 'set') === id })))),
+        h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Step' }),
+          op('−', `One step down${stepNote()} (Shift+Minus)`, () => nudge(-1)),
+          op('+', `One step up${stepNote()} (Shift+Plus)`, () => nudge(1))),
         mv.info.rows * mv.info.cols < 3 ? null : h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Interpolate' }),
           list1 ? op('between the ends', 'Keep the first and last selected values and fill in the cells between', () => interpolate(mv.info.rows === 1 ? 'x' : 'y')) : [
             op('across', 'Along each selected row, between its first and last cell', () => interpolate('x')),
@@ -711,6 +751,10 @@ export default {
     }
 
     function drawMain() {
+      // Redrawing takes the grid out of the page and puts it back, which
+      // drops the keyboard focus; an edit made from the keyboard must leave
+      // the keys working for the next one.
+      const hadFocus = gridWrap.contains(document.activeElement);
       clear(main);
       if (!mv) { main.append(h('div', { class: 'empty', text: 'Choose a map on the left.' })); return; }
       const info = mv.info;
@@ -725,7 +769,7 @@ export default {
         toolbar(),
         h('div', { class: 'row small', id: 'map-legend' }));
       const single = info.rows * info.cols === 1;
-      const hint = h('div', { class: 'small muted', text: 'Click or drag to select, Shift+arrows to extend. Typing a number sets every selected cell; Enter confirms. Ctrl+C and Ctrl+V copy and paste, Ctrl+Z undoes.' });
+      const hint = h('div', { class: 'small muted', text: 'Click or drag to select, Shift+arrows to extend. Typing a number sets every selected cell; Enter confirms. Shift+Plus and Shift+Minus move the selection one step. Ctrl+C and Ctrl+V copy and paste, Ctrl+Z undoes.' });
       const chartCard = single ? null : h('div', { class: 'card' }, chartHost, h('div', { class: 'small muted', style: { marginTop: '4px' }, text: 'Where tunes hold the same value their lines lie on top of each other, the draft uppermost. Hover or use the arrow keys on the chart to read all of them.' }));
       if (isList()) {
         // a curve reads best with its values beside its chart
@@ -736,6 +780,7 @@ export default {
       drawTable();
       drawChart();
       drawDetails();
+      if (hadFocus) gridWrap.focus({ preventScroll: true });
     }
 
     // ---------- live position ----------

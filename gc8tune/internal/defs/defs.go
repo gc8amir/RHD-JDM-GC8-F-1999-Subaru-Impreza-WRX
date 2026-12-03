@@ -99,6 +99,31 @@ func (m *Map) OnGrid(v float64) (float64, bool) {
 	return v, false
 }
 
+// StepFrom returns the value n steps above (n > 0) or below (n < 0) v on the
+// grid the ECU appears to store for this map, and whether such a grid is
+// known. The result always lies on the grid, so stepping from a value between
+// two grid points first moves to the nearest one.
+func (m *Map) StepFrom(v float64, n int) (float64, bool) {
+	switch {
+	case m.Grid == "recip256":
+		if !(v > 0) {
+			return v, false
+		}
+		// A larger value is a smaller k.
+		k := math.Round(256/v-256) - float64(n)
+		if k < 0 {
+			k = 0
+		}
+		if k > 255 {
+			k = 255
+		}
+		return 256 / (256 + k), true
+	case m.Step > 0:
+		return (math.Round(v/m.Step) + float64(n)) * m.Step, true
+	}
+	return v, false
+}
+
 // SpecialNote returns the note for a stored value that has a meaning of its
 // own (for example "limiter switched off"), or "".
 func (m *Map) SpecialNote(v float64) string {

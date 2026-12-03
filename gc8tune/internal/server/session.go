@@ -426,6 +426,46 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 	return res, nil
 }
 
+// nudged returns the listed cells with the value each would hold after moving
+// n of the smallest steps up (n > 0) or down from what the draft holds now.
+// Where the ECU's value grid is known a step is one grid point; elsewhere it
+// is one unit of the last decimal the file shows for that cell. The result
+// goes through edit like any typed value, so every rule there still applies.
+func (s *session) nudged(mapID string, cells []cellValue, n int) ([]cellValue, error) {
+	if s.draft == nil {
+		return nil, errors.New("no tune is open")
+	}
+	m := s.draft.Map(mapID)
+	if m == nil {
+		return nil, fmt.Errorf("the tune has no map %q", mapID)
+	}
+	if n < -100 || n > 100 {
+		return nil, errors.New("at most 100 steps at a time")
+	}
+	d := defSet.Describe(m)
+	out := make([]cellValue, 0, len(cells))
+	for _, c := range cells {
+		if c.R < 0 || c.R >= m.Rows() || c.C < 0 || c.C >= m.Cols() {
+			return nil, fmt.Errorf("cell %d,%d is outside the map", c.R+1, c.C+1)
+		}
+		old := m.Text(c.R, c.C)
+		if !isNumberToken(old) {
+			return nil, fmt.Errorf("cell %d,%d holds %q, which is not a number this tool will replace", c.R+1, c.C+1, old)
+		}
+		cur := parseFloat(old)
+		v, ok := d.StepFrom(cur, n)
+		if !ok {
+			dec := 0
+			if i := strings.IndexByte(old, '.'); i >= 0 && !strings.ContainsAny(old, "eE") {
+				dec = len(old) - i - 1
+			}
+			v = cur + float64(n)*math.Pow(10, -float64(dec))
+		}
+		out = append(out, cellValue{R: c.R, C: c.C, V: v})
+	}
+	return out, nil
+}
+
 func stepText(d *defs.Map) string {
 	if d.Grid == "recip256" {
 		return "256/(256+n)"

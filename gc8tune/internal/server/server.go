@@ -534,6 +534,10 @@ type editRequest struct {
 	Mirror *bool       `json:"mirror"`
 	Expert bool        `json:"expert"`
 	Label  string      `json:"label"`
+	// Nudge, when not zero, moves the listed cells that many of the smallest
+	// steps up or down from the value they hold; the values sent with the
+	// cells are then ignored.
+	Nudge int `json:"nudge"`
 }
 
 func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
@@ -547,6 +551,14 @@ func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if req.Nudge != 0 {
+		cells, err := sv.s.nudged(req.MapID, req.Cells, req.Nudge)
+		if err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		req.Cells = cells
+	}
 	res, err := sv.s.edit(req.MapID, req.Cells, mirror, req.Expert, req.Label)
 	if err != nil {
 		fail(w, 422, err.Error())

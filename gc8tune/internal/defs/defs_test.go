@@ -72,6 +72,38 @@ func TestEmbeddedDefinitions(t *testing.T) {
 	if _, ok := s.Map("maf_scale").OnGrid(12.34); ok {
 		t.Error("maf_scale should have no grid")
 	}
+	// One step up or down stays on the grid.
+	wg := s.Map("wg_base")
+	if v, ok := wg.StepFrom(35.15625, 1); !ok || math.Abs(v-35.546875) > 1e-9 {
+		t.Errorf("wg_base one step up from 35.15625 = %v, %v", v, ok)
+	}
+	if v, ok := wg.StepFrom(35.0, -2); !ok || math.Abs(v-34.375) > 1e-9 {
+		t.Errorf("wg_base two steps down from 35.0 (nearest grid point 35.15625) = %v, %v", v, ok)
+	}
+	// On the reciprocal scale a larger value is one count less.
+	pe := s.Map("pe_initial")
+	if v, ok := pe.StepFrom(256.0/320, 1); !ok || math.Abs(v-256.0/319) > 1e-12 {
+		t.Errorf("pe_initial one step up from 0.8 = %v, %v", v, ok)
+	}
+	if v, ok := pe.StepFrom(256.0/320, -1); !ok || math.Abs(v-256.0/321) > 1e-12 {
+		t.Errorf("pe_initial one step down from 0.8 = %v, %v", v, ok)
+	}
+	if v, ok := pe.StepFrom(1, 5); !ok || v != 1 {
+		t.Errorf("pe_initial cannot go above 1.0: %v, %v", v, ok)
+	}
+	for _, v := range []float64{0.75, 0.801, 0.9, 1} {
+		up, _ := pe.StepFrom(v, 1)
+		down, _ := pe.StepFrom(v, -1)
+		if g, _ := pe.OnGrid(up); g != up {
+			t.Errorf("pe_initial step up from %v = %v is off the grid", v, up)
+		}
+		if g, _ := pe.OnGrid(down); g != down || down >= up && v < 1 {
+			t.Errorf("pe_initial step down from %v = %v (up = %v)", v, down, up)
+		}
+	}
+	if _, ok := s.Map("maf_scale").StepFrom(12.34, 1); ok {
+		t.Error("maf_scale has no grid to step on")
+	}
 	if n := s.Map("speed_limit").SpecialNote(510); n == "" {
 		t.Error("speed_limit 510 should be a special value")
 	}

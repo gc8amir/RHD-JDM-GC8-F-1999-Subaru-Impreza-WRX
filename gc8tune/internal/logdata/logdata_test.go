@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -375,5 +376,107 @@ func TestLookalikeColumnsAreNotAdopted(t *testing.T) {
 	l = parse("Time (s),Engine Speed (rpm),Engine Load\r\n0,3000,0.6\r\n0.1,3100,1.8\r\n")
 	if ld := l.Get(Load); ld == nil || ld[1] != 1.8 {
 		t.Errorf("a plausible g/rev column should be used, got %v", ld)
+	}
+}
+
+// The names the projectLAMBDA logger uses for this car's channels must all be
+// recognised without the user mapping anything: its logs are the main input of
+// every analysis. The file layout is tested both ways this importer accepts
+// (units in the header, units in a row of their own), because no log written
+// by that program was available to check the layout against.
+func TestVendorLoggerNames(t *testing.T) {
+	cols := []struct {
+		name, units, key string
+		in, want         float64
+	}{
+		{"Time Stamp", "s", "", 0, 0},
+		{"Engine Speed", "rpm", RPM, 3000, 3000},
+		{"Engine Load", "g/rev", Load, 1.25, 1.25},
+		{"Mass Air Flow", "g/s", MAF, 62.5, 62.5},
+		{"Mass Air Flow Voltage", "V", MAFVolts, 2.5, 2.5},
+		{"Manifold Absolute Pressure", "kPa", MAP, 150, 150},
+		{"Manifold Relative Pressure", "kPa", Boost, 50, 50},
+		{"Atmospheric Pressure", "kPa", Baro, 100, 100},
+		{"Throttle Position", "%", TPS, 80, 80},
+		{"Coolant Temperature", "°C", ECT, 88, 88},
+		{"Intake Air Temperature", "°C", IAT, 30, 30},
+		{"System Voltage", "V", Battery, 13.9, 13.9},
+		{"Vehicle Speed", "km/h", Speed, 90, 90},
+		{"Ignition Advance", "°", Ignition, 21, 21},
+		{"Ignition Advance - Base", "°BTDC", IgnBase, 23, 23},
+		{"Knock Retard", "°", Knock, 2, -2},
+		{"Ignition Advance - Fine Learn", "°", FineKnock, -1, -1},
+		{"Ignition Advance Multiplier", "", IAM, 1, 1},
+		{"Fuel Trim - Short Term", "%", STFT, 3, 3},
+		{"Fuel Trim - Long Term", "%", LTFT, -2, -2},
+		{"Oxygen Sensor Voltage - Front", "mV", O2Front, 800, 0.8},
+		{"Injector Pulse Width", "ms", InjPW, 9.5, 9.5},
+		{"Wastegate Duty Cycle", "%", WGDuty, 45, 45},
+		{"Wastegate Duty Cycle - Max", "%", WGMaxDuty, 60, 60},
+		{"Wastegate Duty Integral", "%", WGIntegral, 5, 5},
+		{"Boost Target", "kPa", BoostTarget, 180, 180},
+		{"Power Mode - Fuel Ratio Target", "λ", LambdaTarget, 0.78, 0.78},
+		{"Innovate Lambda Ratio 1", "λ", Lambda, 0.8, 0.8},
+		{"Idle Duty Cycle", "%", IdleDuty, 30, 30},
+		{"Idle Switch", "", IdleSwitch, 0, 0},
+		{"Neutral Switch", "", NeutralSw, 0, 0},
+		{"Knock Cumulative Noise - Bank 1", "", KnockLevel, 12, 12},
+	}
+	build := func(unitRow bool) string {
+		var head, units, row []string
+		for _, c := range cols {
+			h := c.name
+			if !unitRow && c.units != "" {
+				h += " (" + c.units + ")"
+			}
+			head = append(head, h)
+			units = append(units, c.units)
+			row = append(row, strconv.FormatFloat(c.in, 'f', -1, 64))
+		}
+		var b strings.Builder
+		b.WriteString(strings.Join(head, ",") + "\n")
+		if unitRow {
+			b.WriteString(strings.Join(units, ",") + "\n")
+		}
+		for i := 0; i < 4; i++ {
+			row[0] = strconv.FormatFloat(float64(i)*0.05, 'f', 2, 64)
+			b.WriteString(strings.Join(row, ",") + "\n")
+		}
+		return b.String()
+	}
+	for _, unitRow := range []bool{false, true} {
+		l, err := ParseCSV("tuner_log_26-07-04_1530.csv", []byte(build(unitRow)), Options{})
+		if err != nil {
+			t.Fatalf("units in a row of their own = %v: %v", unitRow, err)
+		}
+		if l.Len() != 4 || !near(l.Time[3], 0.15, 1e-9) {
+			t.Errorf("units row %v: time = %v", unitRow, l.Time)
+		}
+		for _, c := range cols[1:] {
+			got := l.Get(c.key)
+			if got == nil {
+				t.Errorf("units row %v: %q was not recognised as %s", unitRow, c.name, c.key)
+				continue
+			}
+			if !near(got[1], c.want, 1e-9) {
+				t.Errorf("units row %v: %q = %v, want %v", unitRow, c.name, got[1], c.want)
+			}
+			if ch := l.Channel(c.key); ch == nil || ch.Name != c.name {
+				t.Errorf("units row %v: %s was taken from %q, want %q", unitRow, c.key, ch.Name, c.name)
+			}
+		}
+		for _, w := range l.Warnings {
+			t.Logf("units row %v: note: %s", unitRow, w)
+		}
+	}
+	// The wideband names of the other supported controllers.
+	for _, n := range []string{"AEM Lambda Ratio", "AEM Lambda Ratio (Lambda Mode)", "PLX Lambda Ratio", "ZT-2 Lambda Ratio", "Air/Fuel Sensor #1"} {
+		if KeyFor(n) != Lambda {
+			t.Errorf("%q is not recognised as a wideband reading", n)
+		}
+	}
+	// Further sensors of one controller are not silently taken as the first.
+	if k := KeyFor("Innovate Lambda Ratio 2"); k != "" {
+		t.Errorf("a second wideband sensor was adopted as %s", k)
 	}
 }

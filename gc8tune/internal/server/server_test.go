@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -258,6 +259,116 @@ type testEdit struct {
 		Mirrored int      `json:"mirrored"`
 	} `json:"result"`
 	State testState `json:"state"`
+}
+
+// One step up or down moves a cell to the next value the ECU can store, goes
+// through the same rules as a typed value, and is one undoable edit.
+func TestStepEdit(t *testing.T) {
+	a := newApp(t)
+	var st testState
+	a.must("POST", "/api/demo", nil, &st)
+	num := func(mapID string, r, c int) float64 {
+		t.Helper()
+		var mv testMap
+		a.must("GET", "/api/map?id="+mapID, nil, &mv)
+		v, err := strconv.ParseFloat(mv.Draft.Text[r][c], 64)
+		if err != nil {
+			t.Fatalf("%s[%d][%d] = %q", mapID, r, c, mv.Draft.Text[r][c])
+		}
+		return v
+	}
+	step := func(mapID string, n int, cells ...[2]int) testEdit {
+		t.Helper()
+		var list []map[string]any
+		for _, c := range cells {
+			// The values sent along are ignored for a step.
+			list = append(list, map[string]any{"r": c[0], "c": c[1], "v": 999.0})
+		}
+		var ed testEdit
+		a.must("POST", "/api/edit", map[string]any{"mapId": mapID, "cells": list, "nudge": n, "mirror": false}, &ed)
+		return ed
+	}
+
+	// Wastegate duty is stored in steps of 100/256 %. The first step also
+	// moves a value that sat between two steps onto the grid.
+	before := num("wg_base", 1, 1)
+	ed := step("wg_base", 1, [2]int{1, 1})
+	if len(ed.Result.Changes) != 1 {
+		t.Fatalf("one step up: %+v", ed.Result)
+	}
+	on := num("wg_base", 1, 1)
+	if d := on - before; d <= 0 || d > 0.6 {
+		t.Errorf("wg_base stepped from %v to %v, want the next step up (0.39 apart)", before, on)
+	}
+	step("wg_base", 1, [2]int{1, 1})
+	if up := num("wg_base", 1, 1); up-on < 0.3 || up-on > 0.5 {
+		t.Errorf("wg_base stepped from %v to %v, want one step of about 0.39", on, up)
+	}
+	step("wg_base", -1, [2]int{1, 1})
+	if back := num("wg_base", 1, 1); back != on {
+		t.Errorf("a step up and a step down gave %v, started at %v", back, on)
+	}
+	steps := 3
+
+	// The power-mode target is stored as 256/(256+n): a step up is one count
+	// less, and the result is the exact stored value, not a rounded one.
+	var pm testMap
+	a.must("GET", "/api/map?id=pe_initial", nil, &pm)
+	pr, pc := -1, -1
+	for r := range pm.Draft.Text {
+		for c := range pm.Draft.Text[r] {
+			if v, _ := strconv.ParseFloat(pm.Draft.Text[r][c], 64); v > 0.7 && v < 0.95 && pr < 0 {
+				pr, pc = r, c
+			}
+		}
+	}
+	if pr < 0 {
+		t.Fatal("the demonstration tune has no enriched power-mode cell")
+	}
+	lam := num("pe_initial", pr, pc)
+	k := math.Round(256/lam - 256)
+	step("pe_initial", 1, [2]int{pr, pc})
+	steps++
+	if got, want := num("pe_initial", pr, pc), 256/(256+k-1); math.Abs(got-want) > 0.0006 {
+		t.Errorf("pe_initial stepped up from %v to %v, want %v", lam, got, want)
+	}
+
+	// A map without a known grid moves by the last decimal the file shows.
+	var mv testMap
+	a.must("GET", "/api/map?id=maf_scale", nil, &mv)
+	tok := mv.Draft.Text[0][20]
+	dec := 0
+	if i := strings.IndexByte(tok, '.'); i >= 0 {
+		dec = len(tok) - i - 1
+	}
+	mb := num("maf_scale", 0, 20)
+	step("maf_scale", 3, [2]int{0, 20})
+	steps++
+	if got, want := num("maf_scale", 0, 20), mb+3*math.Pow(10, -float64(dec)); math.Abs(got-want) > 1e-9 {
+		t.Errorf("maf_scale stepped three times from %v (%q) to %v, want %v", mb, tok, got, want)
+	}
+
+	// The rules of a typed edit still apply: range, axis lock, cell bounds.
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "wg_base", "nudge": 1, "cells": []map[string]any{{"r": 99, "c": 0}}}); code != 422 || !strings.Contains(msg, "outside the map") {
+		t.Errorf("step outside the map: %d %s", code, msg)
+	}
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "wg_base", "nudge": 1000, "cells": []map[string]any{{"r": 0, "c": 0}}}); code != 422 || !strings.Contains(msg, "at most 100") {
+		t.Errorf("too many steps: %d %s", code, msg)
+	}
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "wg_tps_index", "nudge": 1, "cells": []map[string]any{{"r": 0, "c": 1}}}); code != 422 || !strings.Contains(msg, "expert") {
+		t.Errorf("stepping an axis without expert mode: %d %s", code, msg)
+	}
+
+	// Each step is one edit that undo takes back.
+	var un struct {
+		State testState `json:"state"`
+	}
+	for i := 0; i < steps; i++ {
+		a.must("POST", "/api/undo", nil, &un)
+	}
+	if un.State.Draft.Changes != 0 {
+		t.Errorf("after undoing every step the draft still has %d changes", un.State.Draft.Changes)
+	}
 }
 
 func TestEditingRules(t *testing.T) {
