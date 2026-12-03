@@ -1,0 +1,1018 @@
+// Package server is the local web application: it holds the open tunes and
+// logs, applies the editing and safety rules, and serves the user interface
+// to a browser on the same machine. It listens on the loopback address only.
+package server
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"gc8tune/internal/autotune"
+	"gc8tune/internal/defs"
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
+	"gc8tune/internal/sim"
+	"gc8tune/internal/ssm"
+	"gc8tune/internal/tune"
+)
+
+// Version of the application.
+const Version = "0.1.0"
+
+//go:embed web
+var webFS embed.FS
+
+// Config sets up a Server.
+type Config struct {
+	DataDir       string                              // drafts and recorded logs are written below this folder
+	WatchDir      string                              // folder to look for the vendor program's logs in
+	Token         string                              // secret the browser must present; generated when empty
+	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
+	WatchInterval time.Duration                       // how often the log folder is looked at
+}
+
+// Server is the application.
+type Server struct {
+	cfg   Config
+	mu    sync.Mutex // guards s and watch
+	s     *session
+	watch *watcher
+	live  *live
+	done  chan struct{}
+	mux   *http.ServeMux
+}
+
+// New prepares a server. Call Close when done.
+func New(cfg Config) (*Server, error) {
+	if cfg.DataDir == "" {
+		return nil, errors.New("server: no data folder")
+	}
+	if cfg.Token == "" {
+		b := make([]byte, 24)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		cfg.Token = hex.EncodeToString(b)
+	}
+	if cfg.OpenPort == nil {
+		cfg.OpenPort = openSerial
+	}
+	if cfg.WatchInterval <= 0 {
+		cfg.WatchInterval = 3 * time.Second
+	}
+	sv := &Server{cfg: cfg, s: newSession(), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
+	sv.watch = &watcher{Dir: cfg.WatchDir, stamps: map[string]fileStamp{}, done: map[string]fileStamp{}}
+	sv.routes()
+	go sv.watchLoop()
+	return sv, nil
+}
+
+// Token returns the secret the browser has to present.
+func (sv *Server) Token() string { return sv.cfg.Token }
+
+// Close stops background work and releases the serial port.
+func (sv *Server) Close() {
+	select {
+	case <-sv.done:
+	default:
+		close(sv.done)
+	}
+	sv.disconnect()
+}
+
+// Handler returns the HTTP handler, with the access checks applied.
+func (sv *Server) Handler() http.Handler { return sv.guard(sv.mux) }
+
+// guard lets through only what a browser on this machine, showing this
+// application's own page, would send.
+//
+//   - The Host header must name the loopback address. A web page elsewhere
+//     that tricks the browser into resolving its own name to 127.0.0.1 still
+//     sends its own name here and is refused.
+//   - A request carrying an Origin header must come from this application's
+//     own page, so another site open in the same browser cannot post to it.
+//   - Every /api/ request must carry the secret token, which only the page
+//     opened by the launcher knows.
+func (sv *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if host != "127.0.0.1" && host != "localhost" && host != "[::1]" && host != "::1" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" {
+			u, err := url.Parse(o)
+			if err != nil || u.Host != r.Host {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			tok := r.Header.Get("X-GC8-Token")
+			if tok == "" && r.Method == http.MethodGet {
+				tok = r.URL.Query().Get("t")
+			}
+			if subtle.ConstantTimeCompare([]byte(tok), []byte(sv.cfg.Token)) != 1 {
+				fail(w, http.StatusUnauthorized, "This page is not connected to the running program. Open the address shown in the gc8tune window.")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (sv *Server) routes() {
+	sub, err := fs.Sub(webFS, "web")
+	if err != nil {
+		panic(err)
+	}
+	sv.mux.Handle("/", http.FileServer(http.FS(sub)))
+
+	get := func(path string, h func(w http.ResponseWriter, r *http.Request)) {
+		sv.mux.HandleFunc("GET "+path, h)
+	}
+	post := func(path string, h func(w http.ResponseWriter, r *http.Request)) {
+		sv.mux.HandleFunc("POST "+path, h)
+	}
+	get("/api/state", sv.hState)
+	post("/api/tune", sv.hTune)
+	post("/api/reference/close", sv.hCloseReference)
+	post("/api/demo", sv.hDemo)
+	get("/api/maps", sv.hMaps)
+	get("/api/map", sv.hMap)
+	post("/api/edit", sv.hEdit)
+	post("/api/undo", sv.hUndo)
+	post("/api/redo", sv.hRedo)
+	post("/api/revert", sv.hRevert)
+	post("/api/logs", sv.hLogUpload)
+	post("/api/logs/remove", sv.hLogRemove)
+	get("/api/log", sv.hLog)
+	get("/api/trace", sv.hTrace)
+	get("/api/autotune/options", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, defaultOptions()) })
+	post("/api/autotune/run", sv.hRun)
+	get("/api/autotune/proposal", sv.hProposal)
+	post("/api/autotune/apply", sv.hApply)
+	get("/api/lint", sv.hLint)
+	get("/api/project", sv.hProject)
+	get("/api/diff", sv.hDiff)
+	post("/api/draft/write", sv.hWrite)
+	get("/api/draft/download", sv.hDownload)
+	post("/api/roundtrip", sv.hRoundTrip)
+	get("/api/watch", sv.hWatchGet)
+	post("/api/watch", sv.hWatchSet)
+	post("/api/watch/import", sv.hWatchImport)
+	get("/api/live/ports", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ports": listPorts(), "params": allParams()})
+	})
+	get("/api/live/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, sv.live.status()) })
+	post("/api/live/connect", sv.hConnect)
+	post("/api/live/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		sv.disconnect()
+		writeJSON(w, 200, sv.live.status())
+	})
+	post("/api/live/record", sv.hRecord)
+	get("/api/live/codes", sv.hCodes)
+	get("/api/live/stream", sv.hStream)
+}
+
+func allParams() []liveParam {
+	out := make([]liveParam, 0, len(ssm.Params))
+	for _, p := range ssm.Params {
+		out = append(out, paramView(p))
+	}
+	return out
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		fail(w, http.StatusRequestEntityTooLarge, "the file is too large or could not be read")
+		return nil, false
+	}
+	return data, true
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	data, ok := readBody(w, r, 4<<20)
+	if !ok {
+		return false
+	}
+	if len(data) == 0 {
+		return true
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		fail(w, http.StatusBadRequest, "the request could not be read")
+		return false
+	}
+	return true
+}
+
+// fileName returns the name the browser sent for an uploaded file, reduced
+// to its last path element.
+func fileName(r *http.Request, fallback string) string {
+	n, err := url.QueryUnescape(r.Header.Get("X-Filename"))
+	if err != nil || n == "" {
+		return fallback
+	}
+	n = strings.ReplaceAll(n, "\\", "/")
+	if i := strings.LastIndex(n, "/"); i >= 0 {
+		n = n[i+1:]
+	}
+	n = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, n)
+	if n == "" {
+		return fallback
+	}
+	if len(n) > 200 {
+		n = n[:200]
+	}
+	return n
+}
+
+type kv struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type slotView struct {
+	Name    string       `json:"name"`
+	SHA     string       `json:"sha256"`
+	CalID   string       `json:"calId"`
+	CarID   string       `json:"carId"`
+	RomID   string       `json:"romId"`
+	Version string       `json:"version"`
+	Meta    []kv         `json:"meta"`
+	Demo    bool         `json:"demo"`
+	Maps    int          `json:"maps"`
+	Cells   int          `json:"cells"`
+	Issues  []defs.Issue `json:"issues"`
+	Loaded  time.Time    `json:"loaded"`
+}
+
+func viewSlot(sl *slot) *slotView {
+	if sl == nil {
+		return nil
+	}
+	v := &slotView{Name: sl.Name, SHA: sl.SHA, CalID: sl.File.CalID(), CarID: sl.File.CarID(), RomID: sl.File.RomID(),
+		Version: sl.File.Version(), Demo: sl.Demo, Maps: len(sl.File.Maps), Issues: sl.Cal.Report.Issues, Loaded: sl.Loaded}
+	for _, k := range sl.File.MetaKeys() {
+		v.Meta = append(v.Meta, kv{k, sl.File.Meta(k)})
+	}
+	for _, m := range sl.File.Maps {
+		v.Cells += m.Rows() * m.Cols()
+	}
+	return v
+}
+
+type groupView struct {
+	ID     int       `json:"id"`
+	Label  string    `json:"label"`
+	Source string    `json:"source"`
+	Time   time.Time `json:"time"`
+	Cells  int       `json:"cells"`
+}
+
+type draftView struct {
+	Rev       int         `json:"rev"`
+	Changes   int         `json:"changes"`
+	Maps      int         `json:"maps"`
+	VsRef     int         `json:"vsRef"`
+	CanUndo   bool        `json:"canUndo"`
+	CanRedo   bool        `json:"canRedo"`
+	UndoLabel string      `json:"undoLabel,omitempty"`
+	RedoLabel string      `json:"redoLabel,omitempty"`
+	History   []groupView `json:"history"`
+	Comments  string      `json:"comments"`
+	Name      string      `json:"suggestedName"`
+}
+
+type proposalSummary struct {
+	Title    string `json:"title"`
+	Summary  string `json:"summary"`
+	Pending  int    `json:"pending"`
+	Applied  int    `json:"applied"`
+	Conflict int    `json:"conflict"`
+	Danger   int    `json:"danger"`
+	Warn     int    `json:"warn"`
+}
+
+type stateView struct {
+	Version     string                     `json:"version"`
+	Calibration string                     `json:"calibration"`
+	Current     *slotView                  `json:"current"`
+	Reference   *slotView                  `json:"reference"`
+	Draft       *draftView                 `json:"draft"`
+	Logs        []logSummary               `json:"logs"`
+	Proposals   map[string]proposalSummary `json:"proposals"`
+	Written     []writtenDraft             `json:"written"`
+	DataDir     string                     `json:"dataDir"`
+	Watch       *watcher                   `json:"watch"`
+	Live        liveStatus                 `json:"live"`
+}
+
+func (sv *Server) state() *stateView {
+	s := sv.s
+	st := &stateView{Version: Version, Calibration: defSet.Calibration, Current: viewSlot(s.current), Reference: viewSlot(s.reference),
+		DataDir: sv.cfg.DataDir, Watch: sv.watch, Live: sv.live.status(), Proposals: map[string]proposalSummary{}, Written: s.written}
+	for _, e := range s.logs {
+		st.Logs = append(st.Logs, summarise(e))
+	}
+	if s.current != nil {
+		ch := s.netChanges()
+		d := &draftView{Rev: s.rev, Changes: len(ch), CanUndo: len(s.undo) > 0, CanRedo: len(s.redo) > 0,
+			Comments: s.current.File.Meta("Comments"), Name: defaultDraftName(s.current.Name, time.Now())}
+		maps := map[string]bool{}
+		for _, c := range ch {
+			maps[c.MapID] = true
+		}
+		d.Maps = len(maps)
+		d.VsRef = -1
+		if s.reference != nil {
+			rc, _ := tune.Diff(s.reference.File, s.draft)
+			d.VsRef = len(rc)
+		}
+		if d.CanUndo {
+			d.UndoLabel = s.undo[len(s.undo)-1].Label
+		}
+		if d.CanRedo {
+			d.RedoLabel = s.redo[len(s.redo)-1].Label
+		}
+		for _, g := range s.undo {
+			d.History = append(d.History, groupView{g.ID, g.Label, g.Source, g.Time, len(g.Cells)})
+		}
+		st.Draft = d
+		for k, p := range s.proposals {
+			pv := s.viewProposal(p)
+			ps := proposalSummary{Title: p.Title, Summary: p.Summary, Pending: pv.Pending, Applied: pv.Applied, Conflict: pv.Conflict}
+			for _, f := range p.Findings {
+				switch f.Severity {
+				case autotune.Danger:
+					ps.Danger++
+				case autotune.Warn:
+					ps.Warn++
+				}
+			}
+			st.Proposals[k] = ps
+		}
+	}
+	return st
+}
+
+func (sv *Server) hState(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	writeJSON(w, 200, sv.state())
+}
+
+func (sv *Server) hTune(w http.ResponseWriter, r *http.Request) {
+	which := r.URL.Query().Get("slot")
+	if which != "current" && which != "reference" {
+		fail(w, 400, "unknown slot")
+		return
+	}
+	data, ok := readBody(w, r, 16<<20)
+	if !ok {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if err := sv.s.loadTune(which, fileName(r, "tune.tune"), data); err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, sv.state())
+}
+
+func (sv *Server) hCloseReference(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	sv.s.closeReference()
+	writeJSON(w, 200, sv.state())
+}
+
+// demoData builds a made-up tune, a reference and two simulated drives, so
+// the program can be explored without a car or a real tune. The engine in
+// the simulation deliberately disagrees with the tune in three ways the
+// analyses are meant to find.
+func demoData() (current, reference []byte, logs []*logdata.Log, err error) {
+	reference = sim.Tune(sim.TuneOptions{Author: "gc8tune", Comments: "Reference for the demonstration"})
+	rf, err := tune.Parse(reference)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cf := rf.Clone()
+	bump := func(id string, rows, cols [2]int, by float64) {
+		m := cf.Map(id)
+		if m == nil {
+			return
+		}
+		d := defSet.Describe(m)
+		for r := rows[0]; r <= rows[1] && r < m.Rows(); r++ {
+			for c := cols[0]; c <= cols[1] && c < m.Cols(); c++ {
+				v := m.Value(r, c) + by
+				if g, ok := d.OnGrid(v); ok && d.Snap {
+					v = g
+				}
+				m.Set(r, c, v)
+			}
+		}
+	}
+	// The "current" tune of the demonstration has had some work done on it.
+	for _, id := range []string{"base_spark_mt", "base_spark_at", "base_spark_aet"} {
+		bump(id, [2]int{9, 12}, [2]int{10, 14}, 2)
+	}
+	bump("boost_target", [2]int{3, 5}, [2]int{5, 7}, 8)
+	current = cf.Bytes()
+	cal := model.Bind(cf)
+	ref := model.Bind(rf)
+	tr := sim.DefaultTruth()
+	tr.Airflow = func(v float64) float64 {
+		e := 0.03
+		switch {
+		case v < 1.9:
+			e = 0.06
+		case v < 2.1:
+			e = 0.06 - (v-1.9)/0.2*0.11
+		case v < 3.1:
+			e = -0.05
+		case v < 3.3:
+			e = -0.05 + (v-3.1)/0.2*0.08
+		}
+		return ref.Airflow(v) * (1 + e)
+	}
+	tr.KnockLimit = func(rpm, load float64) float64 {
+		if load > 1.9 && rpm > 3800 && rpm < 5400 {
+			return ref.Spark(rpm, load, 1) + 0.5
+		}
+		return 90
+	}
+	tr.WGGain = 2.2
+	for i, seed := range []int64{7, 8} {
+		e := sim.NewEngine(cal, tr, seed)
+		logs = append(logs, e.Drive(fmt.Sprintf("demo drive %d", i+1), sim.MixedDrive(3)))
+	}
+	return current, reference, logs, nil
+}
+
+func (sv *Server) hDemo(w http.ResponseWriter, r *http.Request) {
+	cur, ref, logs, err := demoData()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	sv.s = newSession()
+	if err := sv.s.loadTune("current", "demo-current.tune", cur); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	if err := sv.s.loadTune("reference", "demo-reference.tune", ref); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	for _, l := range logs {
+		sv.s.addLog(l.Name, "demo", "", l)
+	}
+	writeJSON(w, 200, sv.state())
+}
+
+func (sv *Server) hMaps(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"categories": defSet.Categories, "maps": sv.s.mapList()})
+}
+
+func (sv *Server) hMap(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	v, err := sv.s.mapView(r.URL.Query().Get("id"))
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+type editRequest struct {
+	MapID  string      `json:"mapId"`
+	Cells  []cellValue `json:"cells"`
+	Mirror *bool       `json:"mirror"`
+	Expert bool        `json:"expert"`
+	Label  string      `json:"label"`
+}
+
+func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
+	var req editRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	mirror := true
+	if req.Mirror != nil {
+		mirror = *req.Mirror
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	res, err := sv.s.edit(req.MapID, req.Cells, mirror, req.Expert, req.Label)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"result": res, "state": sv.state()})
+}
+
+func (sv *Server) hUndo(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	g, err := sv.s.undoLast()
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"group": g, "state": sv.state()})
+}
+
+func (sv *Server) hRedo(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	g, err := sv.s.redoLast()
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"group": g, "state": sv.state()})
+}
+
+type revertRequest struct {
+	MapID  string   `json:"mapId"`
+	Cells  [][2]int `json:"cells"`
+	Mirror *bool    `json:"mirror"`
+}
+
+func (sv *Server) hRevert(w http.ResponseWriter, r *http.Request) {
+	var req revertRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	mirror := true
+	if req.Mirror != nil {
+		mirror = *req.Mirror
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	ch, err := sv.s.revert(req.MapID, req.Cells, mirror)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"changes": ch, "state": sv.state()})
+}
+
+func (sv *Server) hLogUpload(w http.ResponseWriter, r *http.Request) {
+	data, ok := readBody(w, r, maxLogBytes)
+	if !ok {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	e, err := sv.s.importLog(fileName(r, "log.csv"), "file", "", data)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"log": summarise(e), "state": sv.state()})
+}
+
+func (sv *Server) hLogRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int `json:"id"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if !sv.s.removeLog(req.ID) {
+		fail(w, 404, "that log is not open")
+		return
+	}
+	writeJSON(w, 200, sv.state())
+}
+
+func (sv *Server) findLog(idText string) *logEntry {
+	id, err := strconv.Atoi(idText)
+	if err != nil {
+		return nil
+	}
+	for _, e := range sv.s.logs {
+		if e.ID == id {
+			return e
+		}
+	}
+	return nil
+}
+
+func (sv *Server) hLog(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	e := sv.findLog(r.URL.Query().Get("id"))
+	if e == nil {
+		fail(w, 404, "that log is not open")
+		return
+	}
+	writeJSON(w, 200, logView(e))
+}
+
+func parseIDs(text string) ([]int, error) {
+	var ids []int
+	for _, part := range strings.Split(text, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, errors.New("bad log id")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (sv *Server) hTrace(w http.ResponseWriter, r *http.Request) {
+	ids, err := parseIDs(r.URL.Query().Get("logs"))
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	logs, err := sv.s.logsByID(ids)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	tv, err := sv.s.trace(r.URL.Query().Get("map"), logs)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, tv)
+}
+
+type runRequest struct {
+	Module  string          `json:"module"`
+	Logs    []int           `json:"logs"`
+	Options json.RawMessage `json:"options"`
+}
+
+func (sv *Server) hRun(w http.ResponseWriter, r *http.Request) {
+	var req runRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	logs, err := sv.s.logsByID(req.Logs)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	p, err := sv.s.runModule(req.Module, logs, req.Options)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"view": sv.s.viewProposal(p), "state": sv.state()})
+}
+
+func (sv *Server) hProposal(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	p := sv.s.proposals[r.URL.Query().Get("module")]
+	if p == nil {
+		writeJSON(w, 200, map[string]any{"view": nil})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"view": sv.s.viewProposal(p)})
+}
+
+type applyRequest struct {
+	Module string `json:"module"`
+	Cells  []struct {
+		MapID string `json:"mapId"`
+		Row   int    `json:"row"`
+		Col   int    `json:"col"`
+	} `json:"cells"` // empty: everything
+	Force bool `json:"force"`
+}
+
+func (sv *Server) hApply(w http.ResponseWriter, r *http.Request) {
+	var req applyRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	var only map[string]map[[2]int]bool
+	if len(req.Cells) > 0 {
+		only = map[string]map[[2]int]bool{}
+		for _, c := range req.Cells {
+			if only[c.MapID] == nil {
+				only[c.MapID] = map[[2]int]bool{}
+			}
+			only[c.MapID][[2]int{c.Row, c.Col}] = true
+		}
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	res, err := sv.s.applyProposal(req.Module, only, req.Force)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"result": res, "view": sv.s.viewProposal(sv.s.proposals[req.Module]), "state": sv.state()})
+}
+
+func (sv *Server) hLint(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if sv.s.current == nil {
+		writeJSON(w, 200, map[string]any{"findings": []autotune.Finding{}})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"findings":     autotune.Lint(sv.s.cal(), sv.s.refCal()),
+		"hasReference": sv.s.reference != nil,
+	})
+}
+
+func (sv *Server) hProject(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if sv.s.current == nil {
+		fail(w, 422, "open the current tune first")
+		return
+	}
+	e := sv.findLog(r.URL.Query().Get("log"))
+	if e == nil {
+		fail(w, 404, "that log is not open")
+		return
+	}
+	p, err := autotune.Project(e.Log, sv.s.tunes())
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	if r.URL.Query().Get("stats") == "1" {
+		p.Series, p.Time = nil, nil
+	}
+	writeJSON(w, 200, p)
+}
+
+func (sv *Server) hDiff(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if sv.s.current == nil {
+		writeJSON(w, 200, map[string]any{"maps": []diffMap{}})
+		return
+	}
+	out := map[string]any{"maps": sv.s.diffMaps(sv.s.current.File, sv.s.draft)}
+	if sv.s.reference != nil {
+		out["vsReference"] = sv.s.diffMaps(sv.s.reference.File, sv.s.draft)
+	}
+	writeJSON(w, 200, out)
+}
+
+func (sv *Server) hWrite(w http.ResponseWriter, r *http.Request) {
+	var req writeRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	res, err := sv.writeDraft(req)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"result": res, "state": sv.state()})
+}
+
+func (sv *Server) hDownload(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	i, err := strconv.Atoi(r.URL.Query().Get("i"))
+	if err != nil || i < 0 || i >= len(sv.s.written) {
+		fail(w, 404, "no such draft")
+		return
+	}
+	wd := sv.s.written[i]
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(wd.Path)))
+	w.Write(wd.data)
+}
+
+func (sv *Server) hRoundTrip(w http.ResponseWriter, r *http.Request) {
+	data, ok := readBody(w, r, 16<<20)
+	if !ok {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	i := len(sv.s.written) - 1
+	if t := r.URL.Query().Get("i"); t != "" {
+		if n, err := strconv.Atoi(t); err == nil {
+			i = n
+		}
+	}
+	res, err := sv.s.roundTrip(i, fileName(r, "tune.tune"), data)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (sv *Server) hWatchGet(w http.ResponseWriter, r *http.Request) {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	out := map[string]any{"watch": sv.watch}
+	if files, err := sv.watch.list(); err == nil {
+		open := map[string]bool{}
+		for _, e := range sv.s.logs {
+			open[e.Key] = true
+		}
+		for i := range files {
+			files[i].Open = open[filepath.Join(sv.watch.Dir, files[i].Name)]
+		}
+		if len(files) > 200 {
+			files = files[:200]
+		}
+		out["files"] = files
+	} else {
+		out["files"] = []folderFile{}
+	}
+	writeJSON(w, 200, out)
+}
+
+func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir *string `json:"dir"`
+		On  *bool   `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if req.Dir != nil {
+		dir := strings.TrimSpace(*req.Dir)
+		if dir != "" {
+			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+				fail(w, 422, "that folder does not exist")
+				return
+			}
+		}
+		sv.watch.Dir = dir
+		sv.watch.stamps, sv.watch.done = map[string]fileStamp{}, map[string]fileStamp{}
+	}
+	if req.On != nil {
+		if *req.On && sv.watch.Dir == "" {
+			fail(w, 422, "choose a folder first")
+			return
+		}
+		if *req.On && !sv.watch.On {
+			sv.watch.Since = time.Now()
+		}
+		sv.watch.On = *req.On
+	}
+	_, err := os.Stat(sv.watch.Dir)
+	sv.watch.Exists = err == nil && sv.watch.Dir != ""
+	writeJSON(w, 200, sv.state())
+}
+
+func (sv *Server) hWatchImport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	e, err := sv.importFromFolder(req.Name)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"log": summarise(e), "state": sv.state()})
+}
+
+func (sv *Server) hConnect(w http.ResponseWriter, r *http.Request) {
+	var req connectRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := sv.connect(req); err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	writeJSON(w, 200, sv.live.status())
+}
+
+func (sv *Server) hRecord(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.On {
+		if err := sv.live.startRecording(); err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"live": sv.live.status()})
+		return
+	}
+	e, saved, err := sv.stopRecording()
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"log": summarise(e), "saved": saved, "state": sv.state()})
+}
+
+func (sv *Server) hCodes(w http.ResponseWriter, r *http.Request) {
+	codes, err := sv.live.readCodes()
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	if codes == nil {
+		codes = []ssm.Code{}
+	}
+	writeJSON(w, 200, map[string]any{"codes": codes, "read": time.Now()})
+}
+
+func (sv *Server) hStream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, 500, "streaming is not supported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(200)
+	ch := sv.live.subscribe()
+	defer sv.live.unsubscribe(ch)
+	first, _ := json.Marshal(plain(reflectValue(sv.live.status())))
+	fmt.Fprintf(w, "event: status\ndata: %s\n\n", first)
+	fl.Flush()
+	keep := time.NewTicker(15 * time.Second)
+	defer keep.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-sv.done:
+			return
+		case msg := <-ch:
+			w.Write(msg)
+			fl.Flush()
+		case <-keep.C:
+			io.WriteString(w, ": keep-alive\n\n")
+			fl.Flush()
+		}
+	}
+}

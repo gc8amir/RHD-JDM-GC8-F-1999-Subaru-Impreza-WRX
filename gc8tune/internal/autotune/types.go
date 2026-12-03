@@ -9,6 +9,7 @@
 package autotune
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -103,30 +104,65 @@ func (p *Proposal) Changes() int {
 	return n
 }
 
+// ErrStale is returned by Apply when a cell no longer holds the value the
+// proposal was computed from.
+var ErrStale = errors.New("the tune changed after this analysis was run; run the analysis again")
+
 // Apply writes a proposal's cell changes into a tune. Values are stored with
 // the file's own number of decimals, so the stored value can differ slightly
 // from the suggestion; the returned changes list what was actually written.
 // Cells whose stored text does not change are left out.
+//
+// Apply is all-or-nothing. Every cell is checked first: it must exist, it
+// must still hold the value the proposal started from, and the new value
+// must be writable. Only then is anything changed.
 func Apply(t *tune.File, p *Proposal) ([]tune.Change, error) {
-	var out []tune.Change
+	type write struct {
+		m        *tune.Map
+		id       string
+		r, c     int
+		old, tok string
+		oldVal   float64
+	}
+	var plan []write
 	for _, mc := range p.Maps {
 		m := t.Map(mc.MapID)
 		if m == nil {
-			return out, fmt.Errorf("map %q is not in the tune", mc.MapID)
+			return nil, fmt.Errorf("map %q is not in the tune", mc.MapID)
+		}
+		if m.ReadOnly != "" {
+			return nil, fmt.Errorf("%s cannot be edited: %s", mc.MapID, m.ReadOnly)
 		}
 		for _, c := range mc.Cells {
 			if c.Row < 0 || c.Row >= m.Rows() || c.Col < 0 || c.Col >= m.Cols() {
-				return out, fmt.Errorf("%s: cell %d,%d is outside the map", mc.MapID, c.Row, c.Col)
+				return nil, fmt.Errorf("%s: cell %d,%d is outside the map", mc.MapID, c.Row, c.Col)
 			}
-			oldTok, oldVal := m.Text(c.Row, c.Col), m.Value(c.Row, c.Col)
-			tok, err := m.Set(c.Row, c.Col, c.New)
+			if nan(c.New) {
+				return nil, fmt.Errorf("%s[%d][%d]: the suggested value is not a number", mc.MapID, c.Row, c.Col)
+			}
+			oldTok := m.Text(c.Row, c.Col)
+			was, err := m.Format(c.Row, c.Col, c.Old)
+			if err != nil || was != oldTok {
+				return nil, fmt.Errorf("%s[%d][%d] holds %s, the analysis started from %s: %w", mc.MapID, c.Row, c.Col, oldTok, was, ErrStale)
+			}
+			tok, err := m.Format(c.Row, c.Col, c.New)
 			if err != nil {
-				return out, fmt.Errorf("%s[%d][%d]: %w", mc.MapID, c.Row, c.Col, err)
+				return nil, fmt.Errorf("%s[%d][%d]: %w", mc.MapID, c.Row, c.Col, err)
 			}
 			if tok != oldTok {
-				out = append(out, tune.Change{MapID: mc.MapID, Row: c.Row, Col: c.Col, Old: oldTok, New: tok, OldValue: oldVal, NewValue: m.Value(c.Row, c.Col)})
+				plan = append(plan, write{m, mc.MapID, c.Row, c.Col, oldTok, tok, m.Value(c.Row, c.Col)})
 			}
 		}
+	}
+	out := make([]tune.Change, 0, len(plan))
+	for i, w := range plan {
+		if err := w.m.SetText(w.r, w.c, w.tok); err != nil {
+			for _, u := range plan[:i] {
+				u.m.SetText(u.r, u.c, u.old)
+			}
+			return nil, fmt.Errorf("%s[%d][%d]: %w", w.id, w.r, w.c, err)
+		}
+		out = append(out, tune.Change{MapID: w.id, Row: w.r, Col: w.c, Old: w.old, New: w.tok, OldValue: w.oldVal, NewValue: w.m.Value(w.r, w.c)})
 	}
 	return out, nil
 }

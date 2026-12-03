@@ -1,0 +1,871 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/sim"
+	"gc8tune/internal/tune"
+)
+
+type app struct {
+	t   *testing.T
+	sv  *Server
+	ts  *httptest.Server
+	dir string
+}
+
+func newApp(t *testing.T) *app {
+	t.Helper()
+	dir := t.TempDir()
+	watch := filepath.Join(dir, "vendor-logs")
+	os.MkdirAll(watch, 0o755)
+	sv, err := New(Config{DataDir: filepath.Join(dir, "data"), WatchDir: watch, Token: "test-token", WatchInterval: 30 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(sv.Handler())
+	t.Cleanup(func() { sv.Close(); ts.Close() })
+	return &app{t, sv, ts, dir}
+}
+
+// call sends a request and decodes the JSON answer. It returns the status.
+func (a *app) call(method, path string, body any, out any) int {
+	a.t.Helper()
+	var rd io.Reader
+	hdr := map[string]string{"X-GC8-Token": "test-token"}
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		rd = bytes.NewReader(b)
+		hdr["X-Filename"] = "upload.bin"
+	default:
+		j, err := json.Marshal(b)
+		if err != nil {
+			a.t.Fatal(err)
+		}
+		rd = bytes.NewReader(j)
+	}
+	req, err := http.NewRequest(method, a.ts.URL+path, rd)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			a.t.Fatalf("%s %s: %v\n%s", method, path, err, raw)
+		}
+	}
+	return resp.StatusCode
+}
+
+func (a *app) must(method, path string, body any, out any) {
+	a.t.Helper()
+	var raw json.RawMessage
+	if code := a.call(method, path, body, &raw); code != 200 {
+		a.t.Fatalf("%s %s: status %d: %s", method, path, code, raw)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			a.t.Fatalf("%s %s: %v", method, path, err)
+		}
+	}
+}
+
+func (a *app) errorOf(method, path string, body any) (int, string) {
+	a.t.Helper()
+	var e struct {
+		Error string `json:"error"`
+	}
+	code := a.call(method, path, body, &e)
+	return code, e.Error
+}
+
+// plainTune is a synthetic tune without the demonstration marker, standing in
+// for a real file in tests of the writer.
+func plainTune() []byte {
+	return bytes.Replace(sim.Tune(sim.TuneOptions{}), []byte(sim.Marker), []byte("test tune"), 1)
+}
+
+func TestGuard(t *testing.T) {
+	a := newApp(t)
+	do := func(mod func(r *http.Request)) int {
+		req, _ := http.NewRequest("GET", a.ts.URL+"/api/state", nil)
+		req.Header.Set("X-GC8-Token", "test-token")
+		mod(req)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := do(func(r *http.Request) {}); c != 200 {
+		t.Errorf("good request: %d", c)
+	}
+	if c := do(func(r *http.Request) { r.Header.Del("X-GC8-Token") }); c != 401 {
+		t.Errorf("no token: %d", c)
+	}
+	if c := do(func(r *http.Request) { r.Header.Set("X-GC8-Token", "wrong") }); c != 401 {
+		t.Errorf("wrong token: %d", c)
+	}
+	if c := do(func(r *http.Request) { r.Host = "evil.example:1234" }); c != 403 {
+		t.Errorf("foreign host: %d", c)
+	}
+	if c := do(func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") }); c != 403 {
+		t.Errorf("foreign origin: %d", c)
+	}
+	if c := do(func(r *http.Request) { r.Header.Set("Origin", a.ts.URL) }); c != 200 {
+		t.Errorf("own origin: %d", c)
+	}
+	// The token in the query string is accepted for GET only (the event
+	// stream cannot send headers).
+	req, _ := http.NewRequest("POST", a.ts.URL+"/api/undo?t=test-token", nil)
+	resp, _ := http.DefaultClient.Do(req)
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Errorf("POST with the token in the address: %d", resp.StatusCode)
+	}
+	// The page itself needs no token, but still needs the right Host.
+	resp, _ = http.Get(a.ts.URL + "/")
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("page: %d", resp.StatusCode)
+	}
+	if resp.Header.Get("Content-Security-Policy") == "" {
+		t.Errorf("no content security policy")
+	}
+}
+
+func TestPlainJSON(t *testing.T) {
+	type inner struct {
+		A float64   `json:"a"`
+		B []float64 `json:"b"`
+		C *float64  `json:"c,omitempty"`
+		d int
+	}
+	v := map[string]any{"x": math.NaN(), "in": inner{A: math.Inf(1), B: []float64{1, math.NaN()}}, "m": Matrix{{1, math.NaN()}}, "t": time.Unix(0, 0).UTC()}
+	b, err := json.Marshal(plain(reflectValue(v)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"in":{"a":null,"b":[1,null]},"m":[[1,null]],"t":"1970-01-01T00:00:00Z","x":null}`
+	if string(b) != want {
+		t.Errorf("got  %s\nwant %s", b, want)
+	}
+}
+
+type testState struct {
+	Current *struct {
+		Name string `json:"name"`
+		Demo bool   `json:"demo"`
+	} `json:"current"`
+	Reference *struct {
+		Name string `json:"name"`
+	} `json:"reference"`
+	Draft *struct {
+		Changes int  `json:"changes"`
+		Maps    int  `json:"maps"`
+		CanUndo bool `json:"canUndo"`
+		CanRedo bool `json:"canRedo"`
+	} `json:"draft"`
+	Logs []struct {
+		ID      int    `json:"id"`
+		Name    string `json:"name"`
+		Samples int    `json:"samples"`
+	} `json:"logs"`
+}
+
+type testMap struct {
+	Info struct {
+		Changed int `json:"changed"`
+	} `json:"info"`
+	Draft struct {
+		Text  [][]string   `json:"text"`
+		Value [][]*float64 `json:"value"`
+	} `json:"draft"`
+	Current struct {
+		Text [][]string `json:"text"`
+	} `json:"current"`
+	Reference *struct {
+		Text [][]string `json:"text"`
+	} `json:"reference"`
+	X *struct {
+		Labels []string `json:"labels"`
+	} `json:"x"`
+	Peers []struct {
+		ID      string `json:"id"`
+		Differs int    `json:"differs"`
+	} `json:"peers"`
+}
+
+type testEdit struct {
+	Result struct {
+		Changes []struct {
+			Map string `json:"map"`
+			New string `json:"new"`
+		} `json:"changes"`
+		Warnings []string `json:"warnings"`
+		Snapped  int      `json:"snapped"`
+		Mirrored int      `json:"mirrored"`
+	} `json:"result"`
+	State testState `json:"state"`
+}
+
+func TestEditingRules(t *testing.T) {
+	a := newApp(t)
+	var st testState
+	a.must("POST", "/api/demo", nil, &st)
+	if st.Current == nil || !st.Current.Demo || st.Reference == nil || len(st.Logs) != 2 {
+		t.Fatalf("demo state: %+v", st)
+	}
+
+	// A spark edit is repeated in the variant map that held the same value.
+	// (In the made-up tune the traction-control map differs, so it is left
+	// alone and the user is told; in the published base maps all three are
+	// identical.)
+	var ed testEdit
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 3, "v": 21.0}}}, &ed)
+	if len(ed.Result.Changes) != 2 || ed.Result.Mirrored != 1 || len(ed.Result.Warnings) != 1 {
+		t.Fatalf("mirrored edit: %+v", ed.Result)
+	}
+	if ed.State.Draft.Changes != 2 || ed.State.Draft.Maps != 2 {
+		t.Errorf("draft after edit: %+v", ed.State.Draft)
+	}
+	var mv testMap
+	a.must("GET", "/api/map?id=base_spark_at", nil, &mv)
+	if mv.Draft.Text[2][3] != "21.0" || mv.Info.Changed != 1 || mv.Reference == nil {
+		t.Errorf("variant map: %q changed=%d", mv.Draft.Text[2][3], mv.Info.Changed)
+	}
+
+	// Without mirroring only the one map changes, and the user is told.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "mirror": false, "cells": []map[string]any{{"r": 2, "c": 4, "v": 19.0}}}, &ed)
+	if len(ed.Result.Changes) != 1 || len(ed.Result.Warnings) == 0 {
+		t.Errorf("unmirrored edit: %+v", ed.Result)
+	}
+	// Mirroring an edit to a cell where the variant already differs leaves
+	// the variant alone.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 4, "v": 18.0}}}, &ed)
+	if len(ed.Result.Changes) != 1 || len(ed.Result.Warnings) == 0 {
+		t.Errorf("edit over a differing variant: %+v", ed.Result)
+	}
+
+	// Undo and redo walk the steps exactly.
+	a.must("POST", "/api/undo", nil, nil)
+	a.must("POST", "/api/undo", nil, nil)
+	a.must("POST", "/api/undo", nil, nil)
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != 0 || st.Draft.CanUndo || !st.Draft.CanRedo {
+		t.Errorf("after undoing everything: %+v", st.Draft)
+	}
+	a.must("POST", "/api/redo", nil, nil)
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != 2 {
+		t.Errorf("after redo: %+v", st.Draft)
+	}
+	if code, _ := a.errorOf("POST", "/api/undo", nil); code != 200 {
+		t.Errorf("undo: %d", code)
+	}
+	if code, msg := a.errorOf("POST", "/api/undo", nil); code != 422 || msg == "" {
+		t.Errorf("undo with nothing to undo: %d %q", code, msg)
+	}
+
+	// Values outside the accepted range, or not numbers, are refused whole.
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 0, "c": 0, "v": 20.0}, {"r": 0, "c": 1, "v": 95.0}}}); code != 422 || !strings.Contains(msg, "outside the range") {
+		t.Errorf("out of range: %d %q", code, msg)
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != 0 {
+		t.Errorf("a refused edit changed %d cells", st.Draft.Changes)
+	}
+	if code, _ := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 99, "c": 0, "v": 1.0}}}); code != 422 {
+		t.Errorf("cell outside the map: %d", code)
+	}
+	if code, _ := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "nope", "cells": []map[string]any{{"r": 0, "c": 0, "v": 1.0}}}); code != 422 {
+		t.Errorf("unknown map: %d", code)
+	}
+
+	// Boost targets land on the ECU's pressure steps.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "boost_target", "cells": []map[string]any{{"r": 1, "c": 1, "v": 150.0}}}, &ed)
+	if ed.Result.Snapped != 1 || len(ed.Result.Changes) != 1 {
+		t.Fatalf("snap: %+v", ed.Result)
+	}
+	got := ed.Result.Changes[0].New
+	var gv float64
+	fmt.Sscan(got, &gv)
+	k := gv / (272.0 / 255.0)
+	if math.Abs(k-math.Round(k)) > 0.06 {
+		t.Errorf("boost target stored as %s, which is not on the pressure grid", got)
+	}
+
+	// Axis breakpoints need expert editing, and must stay in order.
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "base_spark_rpm_index", "cells": []map[string]any{{"r": 0, "c": 1, "v": 1300.0}}}); code != 422 || !strings.Contains(msg, "expert") {
+		t.Errorf("axis edit without expert mode: %d %q", code, msg)
+	}
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "base_spark_rpm_index", "expert": true, "cells": []map[string]any{{"r": 0, "c": 1, "v": 99.0}}}); code != 422 || !strings.Contains(msg, "order") {
+		t.Errorf("axis out of order: %d %q", code, msg)
+	}
+
+	// Revert puts a map back, including its variants.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 5, "c": 5, "v": 30.0}}}, &ed)
+	a.must("POST", "/api/revert", map[string]any{"mapId": "base_spark_mt"}, nil)
+	a.must("GET", "/api/map?id=base_spark_at", nil, &mv)
+	if mv.Info.Changed != 0 {
+		t.Errorf("variant still changed after revert")
+	}
+	a.must("POST", "/api/revert", map[string]any{}, nil)
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != 0 {
+		t.Errorf("revert all left %d changes", st.Draft.Changes)
+	}
+}
+
+type testProposal struct {
+	View struct {
+		Proposal struct {
+			Title string `json:"title"`
+			Maps  []struct {
+				MapID string `json:"mapId"`
+				Cells []struct {
+					Row int     `json:"row"`
+					Col int     `json:"col"`
+					Old float64 `json:"old"`
+					New float64 `json:"new"`
+				} `json:"cells"`
+			} `json:"maps"`
+			Findings []struct {
+				Severity string `json:"severity"`
+				Title    string `json:"title"`
+			} `json:"findings"`
+		} `json:"proposal"`
+		Pending  int      `json:"pending"`
+		Applied  int      `json:"applied"`
+		Conflict int      `json:"conflict"`
+		Primary  []string `json:"primary"`
+	} `json:"view"`
+	Result struct {
+		Changes   []json.RawMessage `json:"changes"`
+		Already   int               `json:"already"`
+		Conflicts int               `json:"conflicts"`
+	} `json:"result"`
+	State testState `json:"state"`
+}
+
+func TestAutoTuneFlow(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/demo", nil, nil)
+
+	// Every module runs on the demonstration data and returns JSON even
+	// where its evidence tables hold "no data".
+	for _, mod := range []string{"maf", "knock", "boost", "fuel"} {
+		var p testProposal
+		a.must("POST", "/api/autotune/run", map[string]any{"module": mod}, &p)
+		if p.View.Proposal.Title == "" {
+			t.Errorf("%s: no title", mod)
+		}
+		t.Logf("%s: %d pending in %d maps, %d findings", mod, p.View.Pending, len(p.View.Proposal.Maps), len(p.View.Proposal.Findings))
+	}
+	if code, _ := a.errorOf("POST", "/api/autotune/run", map[string]any{"module": "nope"}); code != 422 {
+		t.Errorf("unknown module: %d", code)
+	}
+	if code, _ := a.errorOf("POST", "/api/autotune/run", map[string]any{"module": "maf", "options": "x"}); code != 422 {
+		t.Errorf("bad options: %d", code)
+	}
+
+	var p testProposal
+	a.must("POST", "/api/autotune/run", map[string]any{"module": "maf"}, &p)
+	if p.View.Pending < 5 {
+		t.Fatalf("the MAF analysis found only %d cells on data with a planted error", p.View.Pending)
+	}
+	cells := p.View.Proposal.Maps[0].Cells
+	mapID := p.View.Proposal.Maps[0].MapID
+
+	// Accept two cells only.
+	sel := []map[string]any{{"mapId": mapID, "row": cells[0].Row, "col": cells[0].Col}, {"mapId": mapID, "row": cells[1].Row, "col": cells[1].Col}}
+	a.must("POST", "/api/autotune/apply", map[string]any{"module": "maf", "cells": sel}, &p)
+	if len(p.Result.Changes) != 2 || p.View.Applied != 2 {
+		t.Fatalf("selected apply: %d changes, %d applied", len(p.Result.Changes), p.View.Applied)
+	}
+	// A manual edit on a third suggested cell makes it a conflict.
+	a.must("POST", "/api/edit", map[string]any{"mapId": mapID, "cells": []map[string]any{{"r": cells[2].Row, "c": cells[2].Col, "v": cells[2].Old + 1.5}}}, nil)
+	total := len(cells)
+	a.must("POST", "/api/autotune/apply", map[string]any{"module": "maf"}, &p)
+	if p.Result.Already != 2 || p.Result.Conflicts != 1 || len(p.Result.Changes) != total-3 {
+		t.Errorf("apply all: %d changes, %d already, %d conflicts (of %d)", len(p.Result.Changes), p.Result.Already, p.Result.Conflicts, total)
+	}
+	a.must("POST", "/api/autotune/apply", map[string]any{"module": "maf", "force": true}, &p)
+	if len(p.Result.Changes) != 1 || p.View.Conflict != 0 || p.View.Pending != 0 {
+		t.Errorf("forced apply: %d changes, %d conflicts, %d pending", len(p.Result.Changes), p.View.Conflict, p.View.Pending)
+	}
+	// Running the same analysis again must not stack a second correction
+	// on top: it works from the current tune, not the draft.
+	var again testProposal
+	a.must("POST", "/api/autotune/run", map[string]any{"module": "maf"}, &again)
+	if again.View.Pending != 0 || again.View.Applied != total {
+		t.Errorf("second run: %d pending, %d applied (of %d)", again.View.Pending, again.View.Applied, total)
+	}
+
+	// The knock analysis mirrors its changes into the variant spark maps
+	// and lists only the first as a map to review.
+	a.must("POST", "/api/autotune/run", map[string]any{"module": "knock"}, &p)
+	if len(p.View.Proposal.Maps) > 1 && len(p.View.Primary) >= len(p.View.Proposal.Maps) {
+		t.Errorf("knock: %d maps, %d primary", len(p.View.Proposal.Maps), len(p.View.Primary))
+	}
+
+	// Checks, projection, diff and trace all answer.
+	var lint struct {
+		Findings []struct {
+			Severity string `json:"severity"`
+			Title    string `json:"title"`
+		} `json:"findings"`
+	}
+	a.must("GET", "/api/lint", nil, &lint)
+	demo := false
+	for _, f := range lint.Findings {
+		if strings.Contains(strings.ToLower(f.Title), "demonstration") || strings.Contains(strings.ToLower(f.Title), "synthetic") || strings.Contains(strings.ToLower(f.Title), "demo") {
+			demo = true
+		}
+	}
+	if !demo {
+		t.Errorf("the checks do not flag the demonstration tune: %+v", lint.Findings)
+	}
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	var proj struct {
+		Time   []float64                        `json:"time"`
+		Tunes  []string                         `json:"tunes"`
+		Series map[string]map[string][]*float64 `json:"series"`
+		Stats  []struct {
+			Key     string  `json:"key"`
+			Against string  `json:"against"`
+			Mean    float64 `json:"mean"`
+		} `json:"stats"`
+	}
+	a.must("GET", fmt.Sprintf("/api/project?log=%d", st.Logs[0].ID), nil, &proj)
+	if len(proj.Tunes) != 3 || len(proj.Time) == 0 || len(proj.Series["airflow"]["draft"]) != len(proj.Time) {
+		t.Errorf("projection: tunes %v, %d samples", proj.Tunes, len(proj.Time))
+	}
+	changed := false
+	for _, s := range proj.Stats {
+		if s.Key == "airflow" && s.Against == "current" && s.Mean != 0 {
+			changed = true
+		}
+	}
+	if !changed {
+		t.Errorf("the projection shows no airflow change after a MAF correction: %+v", proj.Stats)
+	}
+	var diff struct {
+		Maps []struct {
+			ID    string `json:"id"`
+			Cells []struct {
+				ColLabel string `json:"colLabel"`
+				Old      string `json:"old"`
+				New      string `json:"new"`
+			} `json:"cells"`
+		} `json:"maps"`
+		VsReference []json.RawMessage `json:"vsReference"`
+	}
+	a.must("GET", "/api/diff", nil, &diff)
+	if len(diff.Maps) != 1 || diff.Maps[0].ID != mapID || len(diff.Maps[0].Cells) != total || diff.Maps[0].Cells[0].ColLabel == "" || len(diff.VsReference) < 2 {
+		t.Errorf("diff: %d maps, vs reference %d", len(diff.Maps), len(diff.VsReference))
+	}
+	var tr struct {
+		Seconds [][]*float64 `json:"seconds"`
+		Total   float64      `json:"total"`
+		Note    string       `json:"note"`
+	}
+	a.must("GET", "/api/trace?map=base_spark_mt", nil, &tr)
+	if tr.Total < 100 || len(tr.Seconds) != 16 {
+		t.Errorf("trace: total %v, %d rows, note %q", tr.Total, len(tr.Seconds), tr.Note)
+	}
+	sum := 0.0
+	for _, row := range tr.Seconds {
+		for _, v := range row {
+			sum += *v
+		}
+	}
+	if math.Abs(sum-tr.Total) > 1e-6*tr.Total {
+		t.Errorf("trace cells add up to %v, total %v", sum, tr.Total)
+	}
+	a.must("GET", "/api/trace?map=maf_scale", nil, &tr)
+	if tr.Total < 100 {
+		t.Errorf("MAF trace: %v (%s)", tr.Total, tr.Note)
+	}
+	a.must("GET", "/api/trace?map=rev_limit", nil, &tr)
+	if tr.Note == "" && tr.Total > 0 {
+		t.Errorf("a scalar has a trace")
+	}
+	var lg struct {
+		Time []float64 `json:"time"`
+		Data []struct {
+			Key    string     `json:"key"`
+			Values []*float64 `json:"values"`
+		} `json:"data"`
+	}
+	a.must("GET", fmt.Sprintf("/api/log?id=%d", st.Logs[0].ID), nil, &lg)
+	if len(lg.Time) != st.Logs[0].Samples || len(lg.Data) < 10 || len(lg.Data[0].Values) != len(lg.Time) {
+		t.Errorf("log view: %d samples, %d channels", len(lg.Time), len(lg.Data))
+	}
+}
+
+func TestWriteDraft(t *testing.T) {
+	a := newApp(t)
+	// The demonstration tune is never written.
+	a.must("POST", "/api/demo", nil, nil)
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 3, "v": 21.0}}}, nil)
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"ack": true}); code != 422 || !strings.Contains(msg, "demonstration") {
+		t.Fatalf("writing the demo: %d %q", code, msg)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(a.dir, "data", "drafts")); len(ents) != 0 {
+		t.Fatalf("the demo left files behind")
+	}
+
+	src := plainTune()
+	var st testState
+	a.must("POST", "/api/tune?slot=current", src, &st)
+	if st.Current.Demo || st.Draft.Changes != 0 {
+		t.Fatalf("state: %+v", st.Current)
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{}); code != 422 || !strings.Contains(msg, "nothing to write") {
+		t.Errorf("writing with no changes: %d %q", code, msg)
+	}
+	a.must("POST", "/api/tune?slot=reference", src, nil)
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 3, "v": 21.0}, {"r": 2, "c": 4, "v": 20.0}}}, nil)
+	a.must("POST", "/api/edit", map[string]any{"mapId": "rev_limit", "cells": []map[string]any{{"r": 0, "c": 0, "v": 7100.0}}}, nil)
+
+	for _, bad := range []string{"../x.tune", "a/b.tune", `c:\x.tune`, ".hidden.tune", "con\x00.tune"} {
+		if code, _ := a.errorOf("POST", "/api/draft/write", map[string]any{"name": bad, "ack": true}); code != 422 {
+			t.Errorf("name %q accepted", bad)
+		}
+	}
+	var wr struct {
+		Result struct {
+			Draft struct {
+				Path   string `json:"path"`
+				Report string `json:"report"`
+				SHA    string `json:"sha256"`
+				Cells  int    `json:"cells"`
+			} `json:"draft"`
+			Verified  []string `json:"verified"`
+			Checklist []string `json:"checklist"`
+		} `json:"result"`
+	}
+	a.must("POST", "/api/draft/write", map[string]any{"name": "rev-b", "note": "test | note", "ack": true}, &wr)
+	d := wr.Result.Draft
+	if filepath.Base(d.Path) != "rev-b.tune" || d.Cells != 5 || len(wr.Result.Verified) < 3 || len(wr.Result.Checklist) < 4 {
+		t.Fatalf("write result: %+v", wr.Result)
+	}
+	onDisk, err := os.ReadFile(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha(onDisk) != d.SHA {
+		t.Errorf("hash mismatch")
+	}
+	// The file is the source with exactly the edited cells replaced.
+	orig, _ := tune.Parse(src)
+	back, err := tune.Parse(onDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, structural := tune.Diff(orig, back)
+	if len(structural) != 0 || len(cells) != 5 {
+		t.Errorf("diff of written file: %d cells, %v", len(cells), structural)
+	}
+	if !bytes.Contains(onDisk, []byte("\r\n")) || bytes.HasSuffix(onDisk, []byte("\n")) {
+		t.Errorf("line ends or end of file changed")
+	}
+	rep, err := os.ReadFile(d.Report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"rev-b.tune", "5 cells in 3 maps", "Base spark advance A", "test \\| note", d.SHA, "Before this goes in the car"} {
+		if !strings.Contains(string(rep), want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	// Never overwritten.
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "rev-b", "ack": true}); code != 422 || !strings.Contains(msg, "already exists") {
+		t.Errorf("overwrite: %d %q", code, msg)
+	}
+	// Download returns the same bytes.
+	req, _ := http.NewRequest("GET", a.ts.URL+"/api/draft/download?i=0", nil)
+	req.Header.Set("X-GC8-Token", "test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(dl, onDisk) {
+		t.Errorf("download differs from the file")
+	}
+
+	// Round trip: the same file comes back identical; a file with one more
+	// change, or a map reset, is reported cell by cell.
+	var rt struct {
+		Identical bool `json:"identical"`
+		Count     int  `json:"count"`
+		Cells     []struct {
+			ID string `json:"id"`
+		} `json:"cells"`
+		Notes []string `json:"notes"`
+	}
+	a.must("POST", "/api/roundtrip", onDisk, &rt)
+	if !rt.Identical || rt.Count != 0 {
+		t.Errorf("round trip of the same file: %+v", rt)
+	}
+	mod, _ := tune.Parse(onDisk)
+	mod.Map("boost_limit").Set(0, 0, mod.Map("boost_limit").Value(0, 0)-10)
+	a.must("POST", "/api/roundtrip", mod.Bytes(), &rt)
+	if rt.Identical || rt.Count != 1 || len(rt.Cells) != 1 || rt.Cells[0].ID != "boost_limit" {
+		t.Errorf("round trip of a changed file: %+v", rt)
+	}
+	if code, _ := a.errorOf("POST", "/api/roundtrip", []byte("not a tune")); code != 422 {
+		t.Errorf("round trip of rubbish: %d", code)
+	}
+
+	// Comment text can be replaced on request; everything else stays.
+	a.must("POST", "/api/draft/write", map[string]any{"name": "rev-c", "comments": "Revision C\r\nsecond line", "ack": true}, &wr)
+	c, _ := tune.Load(wr.Result.Draft.Path)
+	if c.Meta("Comments") != "Revision C\r\nsecond line" || c.Meta("Author") != orig.Meta("Author") {
+		t.Errorf("comments: %q", c.Meta("Comments"))
+	}
+}
+
+func TestRefusesOtherFiles(t *testing.T) {
+	a := newApp(t)
+	if code, _ := a.errorOf("POST", "/api/tune?slot=current", []byte("{}")); code != 422 {
+		t.Errorf("empty object accepted: %d", code)
+	}
+	other := bytes.Replace(plainTune(), []byte(`".cal_id": "AE481"`), []byte(`".cal_id": "AE999"`), 1)
+	if code, msg := a.errorOf("POST", "/api/tune?slot=current", other); code != 422 || !strings.Contains(msg, "AE481") {
+		t.Errorf("other calibration: %d %q", code, msg)
+	}
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	otherRom := bytes.Replace(plainTune(), []byte(`".rom_id": "1604680405"`), []byte(`".rom_id": "1604680305"`), 1)
+	if code, msg := a.errorOf("POST", "/api/tune?slot=reference", otherRom); code != 422 || !strings.Contains(msg, "same ECU") {
+		t.Errorf("reference for another firmware: %d %q", code, msg)
+	}
+	if code, _ := a.errorOf("POST", "/api/logs", []byte("this is not a log")); code != 422 {
+		t.Errorf("rubbish log accepted")
+	}
+}
+
+func TestLiveSimulatedCar(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	var ports struct {
+		Ports []struct {
+			Name string `json:"name"`
+			Sim  bool   `json:"sim"`
+		} `json:"ports"`
+	}
+	a.must("GET", "/api/live/ports", nil, &ports)
+	if n := len(ports.Ports); n == 0 || !ports.Ports[n-1].Sim {
+		t.Fatalf("ports: %+v", ports)
+	}
+	// The event stream.
+	req, _ := http.NewRequest("GET", a.ts.URL+"/api/live/stream?t=test-token", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	events := make(chan string, 256)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		for sc.Scan() {
+			if line := sc.Text(); strings.HasPrefix(line, "event: ") {
+				select {
+				case events <- strings.TrimPrefix(line, "event: "):
+				default:
+				}
+			}
+		}
+		close(events)
+	}()
+	a.must("POST", "/api/live/connect", map[string]any{"port": "sim"}, nil)
+	type status struct {
+		State    string `json:"state"`
+		ROMCheck string `json:"romCheck"`
+		Polls    int    `json:"polls"`
+		Params   []struct {
+			ID string `json:"id"`
+		} `json:"params"`
+		Recording bool   `json:"recording"`
+		Error     string `json:"error"`
+	}
+	var st status
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		a.must("GET", "/api/live/status", nil, &st)
+		if st.State == "on" && st.Polls >= 3 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st.State != "on" || st.ROMCheck != "match" || len(st.Params) < 8 {
+		t.Fatalf("live status: %+v", st)
+	}
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	start := st.Polls
+	for time.Now().Before(deadline) {
+		a.must("GET", "/api/live/status", nil, &st)
+		if st.Polls >= start+4 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var codes struct {
+		Codes []json.RawMessage `json:"codes"`
+	}
+	a.must("GET", "/api/live/codes", nil, &codes)
+	if len(codes.Codes) != 0 {
+		t.Errorf("simulated car reports codes: %s", codes.Codes)
+	}
+	var rec struct {
+		Log struct {
+			ID       int `json:"id"`
+			Samples  int `json:"samples"`
+			Channels []struct {
+				Key string `json:"key"`
+			} `json:"channels"`
+		} `json:"log"`
+		Saved string `json:"saved"`
+	}
+	a.must("POST", "/api/live/record", map[string]any{"on": false}, &rec)
+	if rec.Log.Samples < 3 || rec.Saved == "" {
+		t.Fatalf("recording: %+v", rec)
+	}
+	keys := map[string]bool{}
+	for _, c := range rec.Log.Channels {
+		keys[c.Key] = true
+	}
+	for _, k := range []string{logdata.RPM, logdata.MAF, logdata.MAFVolts, logdata.Knock, logdata.STFT, logdata.LTFT, logdata.WGDuty} {
+		if !keys[k] {
+			t.Errorf("recorded log lacks %s", k)
+		}
+	}
+	if _, err := os.Stat(rec.Saved); err != nil {
+		t.Errorf("recording not saved: %v", err)
+	}
+	a.must("POST", "/api/live/disconnect", nil, &st)
+	if st.State != "off" {
+		t.Errorf("after disconnect: %+v", st)
+	}
+	seen := map[string]int{}
+	timeout := time.After(2 * time.Second)
+drain:
+	for {
+		select {
+		case e, ok := <-events:
+			if !ok {
+				break drain
+			}
+			seen[e]++
+		case <-timeout:
+			break drain
+		default:
+			break drain
+		}
+	}
+	if seen["status"] < 2 || seen["sample"] < 3 {
+		t.Errorf("stream events: %v", seen)
+	}
+	// A port that cannot be opened ends in a clear message, not a hang.
+	a.must("POST", "/api/live/connect", map[string]any{"port": "/dev/does-not-exist"}, nil)
+	for time.Now().Before(deadline) {
+		a.must("GET", "/api/live/status", nil, &st)
+		if st.State == "off" && st.Error != "" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if st.State != "off" || !strings.Contains(st.Error, "could not be opened") {
+		t.Errorf("bad port: %+v", st)
+	}
+}
+
+func TestFolderWatch(t *testing.T) {
+	a := newApp(t)
+	watch := filepath.Join(a.dir, "vendor-logs")
+	_, _, logs, err := demoData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := logdata.WriteCSV(&buf, logs[0]); err != nil {
+		t.Fatal(err)
+	}
+	// A file that was there before watching began is listed, not imported.
+	os.WriteFile(filepath.Join(watch, "tuner_log_old.csv"), buf.Bytes(), 0o644)
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(watch, "tuner_log_old.csv"), old, old)
+	a.must("POST", "/api/watch", map[string]any{"on": true}, nil)
+	time.Sleep(150 * time.Millisecond)
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 0 {
+		t.Fatalf("an old file was imported")
+	}
+	os.WriteFile(filepath.Join(watch, "tuner_log_new.csv"), buf.Bytes(), 0o644)
+	os.WriteFile(filepath.Join(watch, "notes.txt"), []byte("x"), 0o644)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		a.must("GET", "/api/state", nil, &st)
+		if len(st.Logs) == 1 {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if len(st.Logs) != 1 || st.Logs[0].Name != "tuner_log_new.csv" {
+		t.Fatalf("watch import: %+v", st.Logs)
+	}
+	time.Sleep(200 * time.Millisecond)
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 1 {
+		t.Errorf("the same file was imported %d times", len(st.Logs))
+	}
+	var wf struct {
+		Files []struct {
+			Name string `json:"name"`
+			Open bool   `json:"open"`
+		} `json:"files"`
+	}
+	a.must("GET", "/api/watch", nil, &wf)
+	if len(wf.Files) != 2 {
+		t.Errorf("folder listing: %+v", wf.Files)
+	}
+	a.must("POST", "/api/watch/import", map[string]any{"name": "tuner_log_old.csv"}, nil)
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 2 {
+		t.Errorf("manual import: %d logs", len(st.Logs))
+	}
+	for _, bad := range []string{"../secret.csv", "/etc/passwd", `..\x.csv`, ""} {
+		if code, _ := a.errorOf("POST", "/api/watch/import", map[string]any{"name": bad}); code != 422 {
+			t.Errorf("import of %q accepted", bad)
+		}
+	}
+}

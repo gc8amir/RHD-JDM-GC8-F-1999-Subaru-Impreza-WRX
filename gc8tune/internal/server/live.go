@@ -1,0 +1,465 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"go.bug.st/serial"
+	"go.bug.st/serial/enumerator"
+
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
+	"gc8tune/internal/sim"
+	"gc8tune/internal/ssm"
+	"gc8tune/internal/tune"
+)
+
+// SimPort is the name of the built-in simulated car in the port list.
+const SimPort = "sim"
+
+type portInfo struct {
+	Name   string `json:"name"`
+	Detail string `json:"detail"`
+	Sim    bool   `json:"sim,omitempty"`
+}
+
+// listPorts returns the serial ports of the machine. Bluetooth serial ports
+// look like any other COM port; Windows does not say through this interface
+// which of the tuner's two ports is the outgoing one.
+func listPorts() []portInfo {
+	var out []portInfo
+	if det, err := enumerator.GetDetailedPortsList(); err == nil {
+		for _, d := range det {
+			p := portInfo{Name: d.Name}
+			if d.IsUSB {
+				p.Detail = strings.TrimSpace(fmt.Sprintf("USB %s:%s %s", d.VID, d.PID, d.Product))
+			}
+			out = append(out, p)
+		}
+	} else if names, err := serial.GetPortsList(); err == nil {
+		for _, n := range names {
+			out = append(out, portInfo{Name: n})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return append(out, portInfo{Name: SimPort, Detail: "Simulated car, for trying the live screen without the car", Sim: true})
+}
+
+func openSerial(name string) (ssm.Port, error) {
+	p, err := serial.Open(name, &serial.Mode{BaudRate: ssm.Baud, DataBits: 8, Parity: serial.NoParity, StopBits: serial.OneStopBit})
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+type liveParam struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Units      string `json:"units"`
+	Key        string `json:"key,omitempty"`
+	Switch     bool   `json:"switch,omitempty"`
+	Core       bool   `json:"core,omitempty"`
+	Unverified bool   `json:"unverified,omitempty"`
+}
+
+func paramView(p ssm.Param) liveParam {
+	return liveParam{ID: p.ID, Name: p.Name, Units: p.Units, Key: p.Key, Switch: p.Bit > 0, Core: p.Core, Unverified: p.Unverified}
+}
+
+type liveStatus struct {
+	State      string      `json:"state"` // off, connecting, on, silent
+	Port       string      `json:"port"`
+	Sim        bool        `json:"sim"`
+	Error      string      `json:"error,omitempty"`
+	ROMID      string      `json:"romId,omitempty"`
+	SSMID      string      `json:"ssmId,omitempty"`
+	ROMCheck   string      `json:"romCheck,omitempty"` // match, mismatch, none
+	ROMNote    string      `json:"romNote,omitempty"`
+	Params     []liveParam `json:"params"`    // being read
+	Available  []liveParam `json:"available"` // what the ECU says it supports
+	Rate       float64     `json:"rate"`      // readings per second
+	Polls      int         `json:"polls"`
+	Errors     int         `json:"errors"`
+	Recording  bool        `json:"recording"`
+	RecSamples int         `json:"recSamples"`
+	RecSeconds float64     `json:"recSeconds"`
+	CodeFormat bool        `json:"codeFormat"` // trouble codes can be decoded
+}
+
+type recording struct {
+	start  time.Time
+	t      []float64
+	cols   [][]float64
+	params []ssm.Param
+}
+
+type live struct {
+	mu     sync.Mutex
+	st     liveStatus
+	client *ssm.Client
+	link   sync.Mutex // one request on the wire at a time
+	info   *ssm.ECUInfo
+	plan   *ssm.Plan
+	stop   chan struct{}
+	ended  chan struct{}
+	subs   map[chan []byte]bool
+	rec    *recording
+	last   []float64
+	lastAt time.Time
+}
+
+func newLive() *live {
+	return &live{st: liveStatus{State: "off"}, subs: map[chan []byte]bool{}}
+}
+
+func (l *live) status() liveStatus {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := l.st
+	if l.rec != nil {
+		st.Recording = true
+		st.RecSamples = len(l.rec.t)
+		st.RecSeconds = time.Since(l.rec.start).Seconds()
+	}
+	return st
+}
+
+func (l *live) publish(event string, v any) {
+	b, err := json.Marshal(plain(reflectValue(v)))
+	if err != nil {
+		return
+	}
+	msg := []byte("event: " + event + "\ndata: " + string(b) + "\n\n")
+	l.mu.Lock()
+	for ch := range l.subs {
+		select {
+		case ch <- msg:
+		default: // a slow listener misses a reading rather than holding up the car link
+		}
+	}
+	l.mu.Unlock()
+}
+
+func (l *live) subscribe() chan []byte {
+	ch := make(chan []byte, 64)
+	l.mu.Lock()
+	l.subs[ch] = true
+	l.mu.Unlock()
+	return ch
+}
+
+func (l *live) unsubscribe(ch chan []byte) {
+	l.mu.Lock()
+	delete(l.subs, ch)
+	l.mu.Unlock()
+}
+
+type connectRequest struct {
+	Port       string   `json:"port"`
+	Params     []string `json:"params"`
+	Unverified bool     `json:"unverified"`
+}
+
+// romCheck compares the firmware id the ECU reports with the open tune.
+func romCheck(info *ssm.ECUInfo, cur *tune.File) (string, string) {
+	if cur == nil {
+		return "none", "No tune is open to compare with."
+	}
+	want := strings.ToUpper(cur.RomID())
+	got := strings.ToUpper(info.ROMID)
+	if want == got {
+		return "match", "The ECU reports the same firmware id as the open tune."
+	}
+	return "mismatch", fmt.Sprintf("The ECU reports firmware id %s; the open tune is for %s. Do not assume this tune belongs to this ECU.", got, want)
+}
+
+// connect opens the port and starts reading in the background.
+func (sv *Server) connect(req connectRequest) error {
+	l := sv.live
+	if req.Port == "" {
+		return errors.New("choose a port")
+	}
+	sv.disconnect()
+	sv.mu.Lock()
+	var cur *tune.File
+	var cal *model.Cal
+	if sv.s.current != nil {
+		cur, cal = sv.s.current.File, sv.s.current.Cal
+	}
+	sv.mu.Unlock()
+
+	l.mu.Lock()
+	l.st = liveStatus{State: "connecting", Port: req.Port, Sim: req.Port == SimPort}
+	l.stop = make(chan struct{})
+	l.ended = make(chan struct{})
+	stop, ended := l.stop, l.ended
+	l.mu.Unlock()
+	l.publish("status", l.status())
+
+	go func() {
+		defer close(ended)
+		fail := func(msg string) {
+			l.mu.Lock()
+			l.st = liveStatus{State: "off", Port: req.Port, Error: msg}
+			l.client = nil
+			l.mu.Unlock()
+			l.publish("status", l.status())
+		}
+		var port ssm.Port
+		var err error
+		if req.Port == SimPort {
+			if cal == nil {
+				f, perr := tune.Parse(sim.Tune(sim.TuneOptions{}))
+				if perr != nil {
+					fail(perr.Error())
+					return
+				}
+				cal = model.Bind(f)
+			}
+			port = ssm.NewSimCar(cal, time.Now().UnixNano())
+		} else if port, err = sv.cfg.OpenPort(req.Port); err != nil {
+			fail(fmt.Sprintf("%s could not be opened: %v. Check that the tuner is powered and paired, and that no other program (projectLAMBDA included) has the port open.", req.Port, err))
+			return
+		}
+		client := ssm.NewClient(port)
+		var info *ssm.ECUInfo
+		for try := 0; try < 3 && info == nil; try++ {
+			select {
+			case <-stop:
+				port.Close()
+				return
+			default:
+			}
+			info, err = client.Init()
+		}
+		if err != nil {
+			port.Close()
+			if errors.Is(err, ssm.ErrNoAnswer) {
+				fail("The port opened, but the ECU did not answer. Check that the ignition is on, that the tuner is plugged into the diagnostic connector, and that this is the tuner's outgoing port (Windows creates two).")
+			} else {
+				fail(err.Error())
+			}
+			return
+		}
+		avail := ssm.Available(info, req.Unverified)
+		var chosen []ssm.Param
+		if len(req.Params) > 0 {
+			want := map[string]bool{}
+			for _, id := range req.Params {
+				want[id] = true
+			}
+			for _, p := range avail {
+				if want[p.ID] {
+					chosen = append(chosen, p)
+				}
+			}
+		} else {
+			for _, p := range avail {
+				if p.Core {
+					chosen = append(chosen, p)
+				}
+			}
+		}
+		if len(chosen) == 0 {
+			port.Close()
+			fail("The ECU answered, but reports none of the requested values as supported.")
+			return
+		}
+		plan, err := ssm.NewPlan(chosen)
+		if err != nil {
+			port.Close()
+			fail(err.Error())
+			return
+		}
+		st := liveStatus{State: "on", Port: req.Port, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes()}
+		st.ROMCheck, st.ROMNote = romCheck(info, cur)
+		if st.Sim {
+			st.ROMNote = "Simulated car: the values are made up."
+		}
+		for _, p := range chosen {
+			st.Params = append(st.Params, paramView(p))
+		}
+		for _, p := range ssm.Available(info, true) {
+			st.Available = append(st.Available, paramView(p))
+		}
+		l.mu.Lock()
+		l.st, l.client, l.info, l.plan = st, client, info, plan
+		l.mu.Unlock()
+		l.publish("status", l.status())
+
+		start := time.Now()
+		lastPoll := start
+		misses := 0
+		for {
+			select {
+			case <-stop:
+				l.link.Lock()
+				port.Close()
+				l.link.Unlock()
+				return
+			default:
+			}
+			l.link.Lock()
+			vals, err := client.Poll(plan)
+			l.link.Unlock()
+			now := time.Now()
+			l.mu.Lock()
+			if err != nil {
+				l.st.Errors++
+				misses++
+				if misses >= 3 && l.st.State == "on" {
+					l.st.State = "silent"
+					l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying."
+					l.mu.Unlock()
+					l.publish("status", l.status())
+				} else {
+					l.mu.Unlock()
+				}
+				select {
+				case <-stop:
+				case <-time.After(250 * time.Millisecond):
+				}
+				continue
+			}
+			recovered := l.st.State == "silent"
+			misses = 0
+			l.st.State, l.st.Error = "on", ""
+			l.st.Polls++
+			if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
+				inst := 1 / dt
+				if l.st.Rate == 0 {
+					l.st.Rate = inst
+				} else {
+					l.st.Rate += 0.2 * (inst - l.st.Rate)
+				}
+			}
+			lastPoll = now
+			l.last, l.lastAt = vals, now
+			if l.rec != nil {
+				l.rec.t = append(l.rec.t, now.Sub(l.rec.start).Seconds())
+				for i := range vals {
+					l.rec.cols[i] = append(l.rec.cols[i], vals[i])
+				}
+			}
+			polls, rate, recN := l.st.Polls, l.st.Rate, 0
+			if l.rec != nil {
+				recN = len(l.rec.t)
+			}
+			l.mu.Unlock()
+			if recovered {
+				l.publish("status", l.status())
+			}
+			l.publish("sample", map[string]any{"t": now.Sub(start).Seconds(), "v": Floats(vals), "n": polls, "rate": rate, "rec": recN})
+		}
+	}()
+	return nil
+}
+
+// disconnect stops reading and closes the port. Any recording in progress
+// is discarded by the caller before this is reached.
+func (sv *Server) disconnect() {
+	l := sv.live
+	l.mu.Lock()
+	stop, ended := l.stop, l.ended
+	l.stop, l.ended = nil, nil
+	l.mu.Unlock()
+	if stop != nil {
+		close(stop)
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	l.mu.Lock()
+	l.st = liveStatus{State: "off"}
+	l.client, l.rec = nil, nil
+	l.mu.Unlock()
+	l.publish("status", l.status())
+}
+
+func (l *live) startRecording() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.st.State != "on" && l.st.State != "silent" {
+		return errors.New("connect first")
+	}
+	if l.rec != nil {
+		return errors.New("already recording")
+	}
+	r := &recording{start: time.Now(), params: l.plan.Params}
+	r.cols = make([][]float64, len(r.params))
+	l.rec = r
+	return nil
+}
+
+// recordingLog turns a finished recording into a log in this tool's CSV
+// layout, so that it goes through exactly the same import as any other log.
+func recordingLog(r *recording, name string) ([]byte, error) {
+	if len(r.t) < 2 {
+		return nil, errors.New("the recording holds no readings")
+	}
+	lg := &logdata.Log{Name: name, Time: r.t, Gap: make([]bool, len(r.t))}
+	for i, p := range r.params {
+		ch := &logdata.Channel{Name: p.Name, Units: p.Units, SrcUnits: p.Units, Data: r.cols[i]}
+		if info, ok := logdata.InfoFor(p.Key); ok {
+			ch.Name, ch.Key = info.Name, p.Key
+		}
+		lg.Add(ch)
+	}
+	var buf bytes.Buffer
+	if err := logdata.WriteCSV(&buf, lg); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// stopRecording ends the recording, saves it and opens it as a log.
+func (sv *Server) stopRecording() (*logEntry, string, error) {
+	l := sv.live
+	l.mu.Lock()
+	r := l.rec
+	l.rec = nil
+	l.mu.Unlock()
+	if r == nil {
+		return nil, "", errors.New("not recording")
+	}
+	name := "live_" + r.start.Format("20060102-150405") + ".csv"
+	data, err := recordingLog(r, name)
+	if err != nil {
+		return nil, "", err
+	}
+	dir := filepath.Join(sv.cfg.DataDir, "logs")
+	path := filepath.Join(dir, name)
+	saved := path
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		saved = ""
+	} else if err := os.WriteFile(path, data, 0o644); err != nil {
+		saved = ""
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	e, err := sv.s.importLog(name, "live", path, data)
+	return e, saved, err
+}
+
+// readCodes reads the trouble code memory between two polls.
+func (l *live) readCodes() ([]ssm.Code, error) {
+	l.mu.Lock()
+	client, info, state := l.client, l.info, l.st.State
+	l.mu.Unlock()
+	if client == nil || state == "off" || state == "connecting" {
+		return nil, errors.New("connect first")
+	}
+	l.link.Lock()
+	defer l.link.Unlock()
+	return client.ReadCodes(info)
+}
