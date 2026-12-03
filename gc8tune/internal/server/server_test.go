@@ -173,6 +173,33 @@ func TestPlainJSON(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)
 	}
+
+	// Embedded structs contribute their fields to the outer object, as
+	// encoding/json does, and an outer field of the same name wins.
+	type base struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	}
+	type outer struct {
+		base
+		Name string  `json:"name"`
+		V    float64 `json:"v"`
+	}
+	o := outer{base: base{ID: 7, Name: "inner"}, Name: "outer", V: math.NaN()}
+	b, err = json.Marshal(plain(reflectValue(o)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"id":7,"name":"outer","v":null}`; string(b) != want {
+		t.Errorf("embedded: got %s, want %s", b, want)
+	}
+	std, err := json.Marshal(outer{base: base{ID: 7, Name: "inner"}, Name: "outer", V: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"id":7,"name":"outer","v":1}`; string(std) != want {
+		t.Errorf("encoding/json disagrees with the assumption of this test: %s", std)
+	}
 }
 
 type testState struct {
@@ -516,15 +543,27 @@ func TestAutoTuneFlow(t *testing.T) {
 		t.Errorf("a scalar has a trace")
 	}
 	var lg struct {
-		Time []float64 `json:"time"`
-		Data []struct {
+		ID      int       `json:"id"`
+		Name    string    `json:"name"`
+		Samples int       `json:"samples"`
+		Time    []float64 `json:"time"`
+		Data    []struct {
 			Key    string     `json:"key"`
+			Name   string     `json:"name"`
+			Column string     `json:"column"`
 			Values []*float64 `json:"values"`
 		} `json:"data"`
 	}
 	a.must("GET", fmt.Sprintf("/api/log?id=%d", st.Logs[0].ID), nil, &lg)
 	if len(lg.Time) != st.Logs[0].Samples || len(lg.Data) < 10 || len(lg.Data[0].Values) != len(lg.Time) {
 		t.Errorf("log view: %d samples, %d channels", len(lg.Time), len(lg.Data))
+	}
+	// The summary and the channel descriptions are part of the same object.
+	if lg.ID != st.Logs[0].ID || lg.Name != st.Logs[0].Name || lg.Samples != st.Logs[0].Samples {
+		t.Errorf("log view lost its summary: id %d, name %q, samples %d", lg.ID, lg.Name, lg.Samples)
+	}
+	if lg.Data[0].Key == "" || lg.Data[0].Name == "" || lg.Data[0].Column == "" {
+		t.Errorf("log view lost its channel descriptions: %+v", lg.Data[0])
 	}
 }
 

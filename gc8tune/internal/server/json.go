@@ -135,9 +135,29 @@ func plain(v reflect.Value) any {
 		return out
 	case reflect.Struct:
 		out := map[string]any{}
+		embedded := map[string]any{}
 		t := v.Type()
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
+			if f.Anonymous && strings.Split(f.Tag.Get("json"), ",")[0] == "" {
+				// An embedded struct contributes its fields to this
+				// object, as encoding/json does. Fields of the outer
+				// struct win over embedded ones of the same name.
+				fv := v.Field(i)
+				for fv.Kind() == reflect.Pointer && !fv.IsNil() {
+					fv = fv.Elem()
+				}
+				if fv.Kind() == reflect.Struct && !fv.Type().Implements(marshalerType) {
+					if m, ok := plain(fv).(map[string]any); ok {
+						for k, x := range m {
+							if _, dup := embedded[k]; !dup {
+								embedded[k] = x
+							}
+						}
+					}
+					continue
+				}
+			}
 			if !f.IsExported() {
 				continue
 			}
@@ -162,6 +182,11 @@ func plain(v reflect.Value) any {
 				continue
 			}
 			out[name] = plain(fv)
+		}
+		for k, x := range embedded {
+			if _, own := out[k]; !own {
+				out[k] = x
+			}
 		}
 		return out
 	}

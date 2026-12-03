@@ -45,6 +45,7 @@ type Config struct {
 	Token         string                              // secret the browser must present; generated when empty
 	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
 	WatchInterval time.Duration                       // how often the log folder is looked at
+	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
 }
 
 // Server is the application.
@@ -151,7 +152,11 @@ func (sv *Server) routes() {
 	if err != nil {
 		panic(err)
 	}
-	sv.mux.Handle("/", http.FileServer(http.FS(sub)))
+	if sv.cfg.WebDir != "" {
+		sv.mux.Handle("/", http.FileServer(http.Dir(sv.cfg.WebDir)))
+	} else {
+		sv.mux.Handle("/", http.FileServer(http.FS(sub)))
+	}
 
 	get := func(path string, h func(w http.ResponseWriter, r *http.Request)) {
 		sv.mux.HandleFunc("GET "+path, h)
