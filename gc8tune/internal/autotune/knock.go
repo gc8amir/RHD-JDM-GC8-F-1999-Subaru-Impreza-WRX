@@ -204,7 +204,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	for r := range why {
 		why[r] = make([]string, cols)
 	}
-	isolated := 0
+	isolated, zeroed := 0, 0
 	for r := 0; r < rows; r++ {
 		for c := 0; c < cols; c++ {
 			n := need[r][c]
@@ -227,6 +227,10 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			if ret > opt.MaxChange {
 				ret = opt.MaxChange
 				why[r][c] += fmt.Sprintf("; limited to %.1f° per pass", opt.MaxChange)
+			}
+			if ret <= 0 {
+				zeroed++ // a limit of zero per pass: knock here, nothing removed
+				continue
 			}
 			delta[r][c] = -ret
 		}
@@ -424,6 +428,8 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.Summary = fmt.Sprintf("Timing would be reduced in %d cell(s) by up to %.1f°.", retarded, worst)
 	case restored > 0:
 		p.Summary = fmt.Sprintf("No knock to act on. Timing would be restored towards the reference in %d cell(s) by up to %.1f°.", restored, opt.AdvanceStep)
+	case zeroed > 0:
+		p.Summary = fmt.Sprintf("Knock calls for less timing on %d cell(s), but nothing is removed: the most timing removed per pass is set to zero.", zeroed)
 	case len(events) > 0:
 		p.Summary = "Knock events were logged but none repeated enough to act on."
 	default:

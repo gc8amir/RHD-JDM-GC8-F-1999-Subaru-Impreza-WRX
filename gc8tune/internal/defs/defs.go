@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 
 	"gc8tune/internal/grid"
@@ -336,6 +337,12 @@ func (s *Set) Describe(tm *tune.Map) *Map {
 		return m
 	}
 	m := &Map{ID: tm.ID, Name: tm.ID, Cat: "other", Units: tm.Units}
+	// Every axis map in the published files is a single row whose id ends
+	// in "_index". A map of that shape without a description is treated as
+	// one, so that editing it is checked for keeping its order.
+	if strings.HasSuffix(tm.ID, "_index") && tm.Rows() == 1 && tm.Cols() > 1 {
+		m.IsAxis = true
+	}
 	if tm.Cols() > 1 {
 		m.X = &Axis{Name: "Column", Kind: KindLabels, Count: tm.Cols(), Labels: numbered(tm.Cols())}
 	}

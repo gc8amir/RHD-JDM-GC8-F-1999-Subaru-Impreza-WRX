@@ -1309,6 +1309,36 @@ func (f testFindings) find(title string) (sev, detail string, ok bool) {
 	return "", "", false
 }
 
+// An axis map this program has no description for (one row, id ending in
+// "_index") still gets the order check when it is edited in expert mode.
+func TestUndescribedAxisKeepsItsOrder(t *testing.T) {
+	a := newApp(t)
+	src := withMaps(t, plainTune(),
+		mapBlock("zz_new_index", "rpm", "1000, 2000, 3000"),
+		mapBlock("zz_other_index", "rpm", "1000, 2000", "3000, 4000"), // two rows: not an axis
+		mapBlock("zz_plain", "rpm", "1000, 2000, 3000"))
+	a.must("POST", "/api/tune?slot=current", src, nil)
+	edit := func(id string, c int, v float64, expert bool) (int, string) {
+		return a.errorOf("POST", "/api/edit", map[string]any{"mapId": id, "expert": expert, "cells": []map[string]any{{"r": 0, "c": c, "v": v}}})
+	}
+	if code, msg := edit("zz_new_index", 1, 2500, false); code != 422 || !strings.Contains(msg, "expert") {
+		t.Errorf("without expert mode: %d %q", code, msg)
+	}
+	if code, msg := edit("zz_new_index", 1, 3500, true); code != 422 || !strings.Contains(msg, "out of order") {
+		t.Errorf("an edit that breaks the order: %d %q", code, msg)
+	}
+	if code, msg := edit("zz_new_index", 1, 2500, true); code != 200 {
+		t.Errorf("an edit that keeps the order: %d %q", code, msg)
+	}
+	// Maps that only look similar are not held to an order.
+	if code, msg := edit("zz_plain", 1, 3500, true); code != 200 {
+		t.Errorf("a map that is not named like an axis: %d %q", code, msg)
+	}
+	if code, msg := edit("zz_other_index", 1, 500, true); code != 200 {
+		t.Errorf("a map with two rows: %d %q", code, msg)
+	}
+}
+
 // A tune saved by a newer version of the vendor program can hold maps this
 // program has no description for, while the reference (an older file) lacks
 // them. Such a tune opens, the unknown maps are kept byte for byte, stay

@@ -268,3 +268,61 @@ func TestMAFSettingsCannotReverseACorrection(t *testing.T) {
 		}
 	}
 }
+
+// A limit of zero is a legitimate setting. The result must then say that
+// corrections were held back, not that nothing needed correcting.
+func TestSummariesWhenALimitOfZeroHoldsEverythingBack(t *testing.T) {
+	_, cal := synth(t)
+	_, c0 := synth(t)
+
+	tr := sim.DefaultTruth()
+	tr.WGGain = 2.3
+	bo := DefaultBoostOptions()
+	bo.MaxLower, bo.MaxRaise = 0, 0
+	p, err := Boost(cal, []*logdata.Log{sim.NewEngine(cal, tr, 61).Drive("boost", sim.MixedDrive(4))}, bo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Changes() != 0 || !strings.Contains(p.Summary, "but no cell is changed") {
+		t.Errorf("boost: %d changes, summary %q", p.Changes(), p.Summary)
+	}
+
+	tr = sim.DefaultTruth()
+	tr.Airflow = func(v float64) float64 { return c0.Airflow(v) * (1 + plantedError(v)) }
+	mo := DefaultMAFOptions()
+	mo.Gain = 0
+	p, err = MAF(cal, []*logdata.Log{sim.NewEngine(cal, tr, 11).Drive("drive", sim.MixedDrive(4))}, mo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Changes() != 0 || !strings.Contains(p.Summary, "no stored value changes") {
+		t.Errorf("maf: %d changes, summary %q", p.Changes(), p.Summary)
+	}
+
+	ko := DefaultKnockOptions()
+	ko.MaxChange = 0
+	p, err = Knock(cal, nil, []*logdata.Log{sim.NewEngine(cal, knockTruth(c0), 31).Drive("knock", sim.MixedDrive(4))}, ko)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Changes() != 0 || !strings.Contains(p.Summary, "set to zero") {
+		t.Errorf("knock: %d changes, summary %q", p.Changes(), p.Summary)
+	}
+
+	tr = sim.DefaultTruth()
+	tr.Wideband = true
+	tr.FuelError = -0.07
+	fo := DefaultFuelOptions()
+	fo.Correct = true
+	fo.MaxChange = 0
+	p, err = Fuel(cal, []*logdata.Log{sim.NewEngine(cal, tr, 93).Drive("wb", sim.MixedDrive(4))}, fo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Changes() != 0 {
+		t.Errorf("fuel: %d changes with a limit of zero", p.Changes())
+	}
+	if len(findings(p, Danger)) == 0 && !strings.Contains(p.Summary, "no stored value changes") {
+		t.Errorf("fuel: summary %q", p.Summary)
+	}
+}

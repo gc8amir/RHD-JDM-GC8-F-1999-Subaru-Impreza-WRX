@@ -213,7 +213,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 
 	mc := &MapChange{MapID: model.FuelBase, Quantity: "fuelling error, % (positive = more fuel was needed)", Evidence: make([][]Evidence, rows)}
 	lo, hi := cal.Defs.Map(model.FuelBase).Bounds()
-	richer, leaner, skippedLean := 0, 0, 0
+	richer, leaner, skippedLean, wanted := 0, 0, 0, 0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -246,6 +246,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 				skippedLean++
 				continue
 			}
+			wanted++
 			d := e * opt.Gain
 			reason := fmt.Sprintf("measured lambda was %+.1f %% away from the target over %.0f samples", e, b.W)
 			if math.Abs(d) > opt.MaxChange {
@@ -338,6 +339,8 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 		switch {
 		case danger > 0:
 			p.Summary = fmt.Sprintf("%d serious finding(s). Read them before driving the car hard.", danger)
+		case wanted > 0:
+			p.Summary = fmt.Sprintf("Measured lambda is off target beyond the deadband on %d cell(s), but no stored value changes with these settings (share applied, limit per pass).", wanted)
 		case p.Samples.Used == 0:
 			p.Summary = "No usable samples."
 		default:

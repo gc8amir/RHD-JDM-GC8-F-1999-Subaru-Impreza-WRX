@@ -267,6 +267,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		corr = sm
 	}
 	reason := make([]string, n)
+	beyond := 0 // cells with data whose error is outside the deadband
 	for i := 0; i < n; i++ {
 		if !have[i] {
 			continue
@@ -275,6 +276,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			corr[i] = 0
 			continue
 		}
+		beyond++
 		c := corr[i] * opt.Gain
 		lim := ""
 		if math.Abs(c) > opt.MaxChange {
@@ -432,6 +434,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	patterns(p, tbl.X, raw, have, bias, old)
 	switch {
+	case changed == 0 && beyond > 0:
+		p.Summary = fmt.Sprintf("The fuel trims are beyond the deadband on %d cell(s), but no stored value changes with these settings (share applied, limit per pass).", beyond)
 	case changed == 0 && p.Samples.Used > 0:
 		p.Summary = "The logged fuel trims are within the deadband everywhere there is enough data; no change suggested."
 	case changed > 0:

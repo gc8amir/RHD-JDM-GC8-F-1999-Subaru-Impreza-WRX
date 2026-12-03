@@ -233,7 +233,7 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		hi = 100
 	}
 	wmax := cal.Table(model.WGMax)
-	raised, lowered, held, capped := 0, 0, 0, 0
+	raised, lowered, held, capped, wanted := 0, 0, 0, 0, 0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -246,6 +246,7 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			if a.W < opt.MinWeight || math.Abs(ev.Mean) < opt.Deadband {
 				continue
 			}
+			wanted++
 			d := ev.Mean * opt.Gain
 			reason := fmt.Sprintf("on target the ECU ran %+.1f %% duty away from this cell over %.0f samples", ev.Mean, a.W)
 			if d > 0 {
@@ -349,6 +350,8 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	switch {
 	case raised+lowered > 0:
 		p.Summary = fmt.Sprintf("Base wastegate duty would change in %d cell(s): %d lowered, %d raised.", raised+lowered, lowered, raised)
+	case wanted > 0:
+		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass), an overshoot at that engine speed or the maximum duty table hold them.", wanted)
 	case p.Samples.Used > 0:
 		p.Summary = "The ECU's wastegate correction is within the deadband wherever boost was on target; no change suggested."
 	default:
