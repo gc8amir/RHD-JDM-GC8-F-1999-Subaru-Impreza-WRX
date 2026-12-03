@@ -774,7 +774,7 @@ func (sv *Server) hLint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"findings":     autotune.Lint(sv.s.cal(), sv.s.refCal()),
+		"findings":     autotune.LintDraft(sv.s.cal(), sv.s.current.Cal, sv.s.refCal()),
 		"hasReference": sv.s.reference != nil,
 	})
 }

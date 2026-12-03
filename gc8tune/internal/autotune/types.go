@@ -35,6 +35,11 @@ type Finding struct {
 	Title    string `json:"title"`
 	Detail   string `json:"detail"`
 	MapID    string `json:"mapId,omitempty"`
+	// Inherited is set by LintDraft when the draft does not add to the
+	// finding: the tune the draft was made from already had it.
+	Inherited bool `json:"inherited,omitempty"`
+	// deps lists maps besides MapID that the finding was worked out from.
+	deps []string
 }
 
 // Evidence summarises the log samples attributed to one table cell.

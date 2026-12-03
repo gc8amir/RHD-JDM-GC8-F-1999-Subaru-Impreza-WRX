@@ -108,18 +108,31 @@ export default {
     function lintCard() {
       const f = (lint && lint.findings) || [];
       const order = { danger: 0, warn: 1, info: 2 };
-      const sorted = [...f].sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
-      const serious = f.filter((x) => x.severity === 'danger').length;
-      const warn = f.filter((x) => x.severity === 'warn').length;
+      const bySeverity = (a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3);
+      // What the current tune already had and the draft does not add to is listed
+      // apart. Serious findings stay in the main list either way: they describe
+      // the file that would be flashed.
+      const apart = (x) => x.inherited && x.severity !== 'danger';
+      const carried = f.filter(apart).sort(bySeverity);
+      const own = f.filter((x) => !apart(x)).sort(bySeverity);
+      const serious = own.filter((x) => x.severity === 'danger').length;
+      const warn = own.filter((x) => x.severity === 'warn').length;
+      const row = (x) => {
+        const el = findingRow(x);
+        if (x.mapId) el.append(h('div', { style: { gridColumn: 2 } }, h('button', { class: 'small quiet', text: 'Open the map', on: { click: () => app.go('maps', x.mapId) } })));
+        return el;
+      };
       return h('div', { class: 'card' },
         h('div', { class: 'row' }, h('h3', { text: 'Checks on the draft' }),
-          f.length ? h('span', { class: 'chip strong' }, serious ? [icon('danger'), `${serious} serious`] : null, warn ? [icon('warn'), `${plural(warn, 'warning')}`] : null, !serious && !warn ? [icon('info'), `${plural(f.length, 'note')}`] : null) : h('span', { class: 'status' }, icon('ok'), 'nothing to report')),
+          own.length ? h('span', { class: 'chip strong' }, serious ? [icon('danger'), `${serious} serious`] : null, warn ? [icon('warn'), `${plural(warn, 'warning')}`] : null, !serious && !warn ? [icon('info'), `${plural(own.length, 'note')}`] : null)
+            : h('span', { class: 'status' }, icon('ok'), carried.length ? 'nothing the draft adds to' : 'nothing to report'),
+          carried.length ? h('span', { class: 'chip', text: `${carried.length} already in the current tune` }) : null),
         h('p', { class: 'small muted', text: 'These are rules of thumb applied to the whole draft (limits, shapes that do not look like a real map, differences between map copies' + (lint && lint.hasReference ? ', distance from the reference' : '') + '). Passing them does not make a tune safe; they only catch what can be caught without the engine.' }),
-        sorted.map((x) => {
-          const row = findingRow(x);
-          if (x.mapId) row.append(h('div', { style: { gridColumn: 2 } }, h('button', { class: 'small quiet', text: 'Open the map', on: { click: () => app.go('maps', x.mapId) } })));
-          return row;
-        }));
+        own.map(row),
+        carried.length ? h('details', { class: 'acc', open: true },
+          h('summary', null, h('b', { text: 'Already so in the current tune' }), h('span', { class: 'muted small', text: `${plural(carried.length, 'finding')} this draft does not add to` })),
+          h('p', { class: 'small muted', text: 'The current tune differs from the reference in these ways and the draft leaves them as they are, or makes them smaller. They are listed so the whole picture is in one place; they do not count towards the serious warnings of this draft.' }),
+          carried.map(row)) : null);
     }
 
     function changesCard() {

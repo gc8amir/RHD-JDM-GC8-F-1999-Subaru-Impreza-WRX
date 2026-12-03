@@ -66,7 +66,8 @@ export function findingRow(f) {
   const sev = SEVERITY[f.severity] || SEVERITY.info;
   return h('div', { class: 'finding' },
     icon(sev.icon),
-    h('div', null, h('span', { class: 'sev', text: sev.label }), h('span', { class: 'title', text: f.title })),
+    h('div', null, h('span', { class: 'sev', text: sev.label }), h('span', { class: 'title', text: f.title }),
+      f.inherited ? h('span', { class: 'chip', style: { marginLeft: '8px' }, text: 'already so in the current tune' }) : null),
     h('div', { class: 'detail', text: f.detail }));
 }
 

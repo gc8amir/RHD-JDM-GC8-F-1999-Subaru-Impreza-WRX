@@ -17,10 +17,75 @@ import (
 // Most checks compare with the reference instead of judging a value in
 // isolation, because what is safe for this engine is defined by a known-good
 // calibration rather than by a number picked by this program.
-func Lint(cal, ref *model.Cal) []Finding {
+func Lint(cal, ref *model.Cal) []Finding { return lint(cal, ref, nil) }
+
+// LintDraft checks a draft the way Lint does and also uses the tune the draft
+// was made from. That tells apart two things a comparison with the reference
+// cannot: what the draft itself pushes further from the reference, and what
+// the current tune already carried before the draft touched anything.
+//
+// The serious level of the three graded comparisons (ignition advance,
+// power-mode mixture, boost target) is reserved for cells the draft itself
+// moves in the risky direction. A finding the draft does not add to is
+// marked Inherited. Checks that do not depend on the reference (a switched
+// off safety function, a MAF curve that falls, a boost target at the fuel
+// cut) keep their level either way: they describe the file that would be
+// flashed, whoever put them there.
+func LintDraft(draft, cur, ref *model.Cal) []Finding {
+	if draft == nil || draft.Tune == nil || cur == nil || cur.Tune == nil || !cur.Supported() || !draft.Supported() {
+		return lint(draft, ref, nil)
+	}
+	out := lint(draft, ref, cur)
+	type key struct{ title, mapID, detail string }
+	before := map[key]bool{}
+	for _, f := range lint(cur, ref, nil) {
+		before[key{f.Title, f.MapID, f.Detail}] = true
+	}
+	same := func(id string) bool {
+		a, b := draft.Table(id), cur.Table(id)
+		if a == nil || b == nil {
+			return a == nil && b == nil
+		}
+		return sameShape(a.Z, b.Z) && diffCells(a.Z, b.Z, 0) == 0
+	}
+	for i := range out {
+		f := &out[i]
+		// A finding that is not about a map (no reference loaded, the
+		// demonstration marker) is neither the draft's nor the tune's doing.
+		if f.Inherited || f.MapID == "" || !before[key{f.Title, f.MapID, f.Detail}] {
+			continue
+		}
+		// The same sentence holds for the current tune. It only counts as
+		// carried over when the draft left every map behind it alone.
+		ok := same(f.MapID)
+		for _, id := range f.deps {
+			ok = ok && same(id)
+		}
+		f.Inherited = ok
+	}
+	return out
+}
+
+// lint does the work of Lint and LintDraft. cur is the tune the draft was
+// made from, or nil when that is not known.
+func lint(cal, ref, cur *model.Cal) []Finding {
 	var out []Finding
 	add := func(sev, mapID, title, format string, a ...any) {
 		out = append(out, Finding{Severity: sev, Title: title, Detail: fmt.Sprintf(format, a...), MapID: mapID})
+	}
+	// alsoFrom names further maps the finding just added was worked out from.
+	alsoFrom := func(ids ...string) { out[len(out)-1].deps = ids }
+	// was returns the same table of the tune the draft was made from, when
+	// that tune is known and the table has the shape of like.
+	was := func(id string, like *model.Table) *model.Table {
+		if cur == nil || like == nil {
+			return nil
+		}
+		t := cur.Table(id)
+		if t == nil || !sameShape(t.Z, like.Z) {
+			return nil
+		}
+		return t
 	}
 	if cal == nil || cal.Tune == nil {
 		return out
@@ -125,27 +190,51 @@ func Lint(cal, ref *model.Cal) []Finding {
 	if cal.Has(model.SparkBase, model.SparkLearned) && ref.Has(model.SparkBase, model.SparkLearned) {
 		cb, cl, rb, rl := cal.Table(model.SparkBase), cal.Table(model.SparkLearned), ref.Table(model.SparkBase), ref.Table(model.SparkLearned)
 		if sameShape(cb.Z, rb.Z) && sameShape(cl.Z, rl.Z) && sameShape(cb.Z, cl.Z) {
+			ub, ul := was(model.SparkBase, cb), was(model.SparkLearned, cl)
+			known := ub != nil && ul != nil
 			n, nHigh := 0, 0
 			worst, wr, wc := 0.0, 0, 0
-			baseUp := 0
+			// What decides the serious level: the largest excess over the
+			// reference at high load, among the cells the draft itself raised
+			// (every cell when the tune the draft came from is not known).
+			worstHigh := 0.0
+			raised, raisedHigh, raisedBy := 0, 0, 0.0
+			baseUp, baseUpMine := 0, 0
 			for r := range cb.Z {
 				for c := range cb.Z[r] {
-					d := (cb.Z[r][c] + cl.Z[r][c]) - (rb.Z[r][c] + rl.Z[r][c])
+					tot := cb.Z[r][c] + cl.Z[r][c]
+					d := tot - (rb.Z[r][c] + rl.Z[r][c])
 					if cb.Z[r][c] > rb.Z[r][c]+0.05 {
 						baseUp++
+						if ub != nil && cb.Z[r][c] > ub.Z[r][c]+0.05 {
+							baseUpMine++
+						}
 					}
-					if d > 0.05 {
-						n++
-						load := 0.0
-						if cb.X != nil {
-							load = cb.X[c]
+					if d <= 0.05 {
+						continue
+					}
+					n++
+					high := cb.X != nil && cb.X[c] >= 1.0
+					if high {
+						nHigh++
+					}
+					if d > worst {
+						worst, wr, wc = d, r, c
+					}
+					mine := true
+					if known {
+						by := tot - (ub.Z[r][c] + ul.Z[r][c])
+						mine = by > 0.05
+						if mine {
+							raised++
+							raisedBy = math.Max(raisedBy, by)
+							if high {
+								raisedHigh++
+							}
 						}
-						if load >= 1.0 {
-							nHigh++
-						}
-						if d > worst {
-							worst, wr, wc = d, r, c
-						}
+					}
+					if mine && high {
+						worstHigh = math.Max(worstHigh, d)
 					}
 				}
 			}
@@ -154,17 +243,32 @@ func Lint(cal, ref *model.Cal) []Finding {
 				if nHigh > 0 {
 					sev = Warn
 				}
-				if worst >= 3 && nHigh > 0 {
+				if worstHigh >= 3-1e-6 {
 					sev = Danger
 				}
 				where := ""
 				if cb.X != nil && cb.Y != nil {
 					where = fmt.Sprintf(" at %.0f rpm, %.2f g/rev", cb.Y[wr], cb.X[wc])
 				}
-				add(sev, model.SparkBase, "More ignition advance than the reference", "%d cell(s) carry more total advance (base + learned) than the reference, %d of them at 1.0 g/rev or more. The largest increase is %.1f°%s. Added timing is only as safe as the fuel and the knock logs behind it.", n, nHigh, worst, where)
+				part := ""
+				if known && raised == 0 {
+					part = " The current tune already carries all of it; the draft adds no advance to these cells."
+				} else if known {
+					part = fmt.Sprintf(" The draft itself raises %d of them (%d at 1.0 g/rev or more), by up to %.1f° over the current tune.", raised, raisedHigh, raisedBy)
+				}
+				add(sev, model.SparkBase, "More ignition advance than the reference", "%d cell(s) carry more total advance (base + learned) than the reference, %d of them at 1.0 g/rev or more. The largest increase is %.1f°%s.%s Added timing is only as safe as the fuel and the knock logs behind it.", n, nHigh, worst, where, part)
+				alsoFrom(model.SparkLearned)
+				out[len(out)-1].Inherited = known && raised == 0
 			}
 			if baseUp > 0 {
-				add(Info, model.SparkBase, "Base spark raised", "%d cell(s) of the base spark map are higher than the reference. The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp)
+				part := ""
+				if ub != nil && baseUpMine == 0 {
+					part = " The current tune already has them that high; the draft raises none of them."
+				} else if ub != nil {
+					part = fmt.Sprintf(" The draft itself raises %d of them.", baseUpMine)
+				}
+				add(Info, model.SparkBase, "Base spark raised", "%d cell(s) of the base spark map are higher than the reference.%s The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp, part)
+				out[len(out)-1].Inherited = ub != nil && baseUpMine == 0
 			}
 		}
 	}
@@ -197,6 +301,7 @@ func Lint(cal, ref *model.Cal) []Finding {
 				what = "less fuel"
 			}
 			add(Warn, pair[1], "Variant map left behind", "%s was identical to %s in the reference but now asks for %s in %d cell(s). If the ECU ever uses that variant it will run the old values.", name(cal, pair[1]), name(cal, pair[0]), what, more)
+			alsoFrom(pair[0])
 		}
 	}
 	// Power mode fuel targets.
@@ -205,28 +310,53 @@ func Lint(cal, ref *model.Cal) []Finding {
 		if a == nil || r == nil || !sameShape(a.Z, r.Z) {
 			continue
 		}
-		n := 0
+		u := was(id, a)
+		n, leaned := 0, 0
 		worst, wr, wc := 0.0, 0, 0
+		// The serious level looks only at cells the draft itself made
+		// leaner (every cell when the tune it came from is not known).
+		worstMine, leanedBy := 0.0, 0.0
 		for i := range a.Z {
 			for j := range a.Z[i] {
-				if d := a.Z[i][j] - r.Z[i][j]; d > 0.004 {
-					n++
-					if d > worst {
-						worst, wr, wc = d, i, j
+				d := a.Z[i][j] - r.Z[i][j]
+				if d <= 0.004 {
+					continue
+				}
+				n++
+				if d > worst {
+					worst, wr, wc = d, i, j
+				}
+				mine := true
+				if u != nil {
+					by := a.Z[i][j] - u.Z[i][j]
+					mine = by > 0.004
+					if mine {
+						leaned++
+						leanedBy = math.Max(leanedBy, by)
 					}
+				}
+				if mine {
+					worstMine = math.Max(worstMine, d)
 				}
 			}
 		}
 		if n > 0 {
 			sev := Warn
-			if worst >= 0.04 {
+			if worstMine >= 0.04-1e-9 {
 				sev = Danger
 			}
 			where := ""
 			if a.X != nil && a.Y != nil {
 				where = fmt.Sprintf(" at %.0f rpm, %.2f g/rev", a.Y[wr], a.X[wc])
 			}
-			add(sev, id, "Leaner power-mode target than the reference", "%d cell(s) of %s are leaner than the reference, by up to %.3f lambda%s. A leaner mixture under boost runs hotter and knocks sooner.", n, name(cal, id), worst, where)
+			part := ""
+			if u != nil && leaned == 0 {
+				part = " The current tune already has all of it; the draft makes none of these cells leaner."
+			} else if u != nil {
+				part = fmt.Sprintf(" The draft itself leans %d of them, by up to %.3f lambda against the current tune.", leaned, leanedBy)
+			}
+			add(sev, id, "Leaner power-mode target than the reference", "%d cell(s) of %s are leaner than the reference, by up to %.3f lambda%s.%s A leaner mixture under boost runs hotter and knocks sooner.", n, name(cal, id), worst, where, part)
+			out[len(out)-1].Inherited = u != nil && leaned == 0
 		}
 	}
 	// Power mode entered later.
@@ -277,30 +407,57 @@ func Lint(cal, ref *model.Cal) []Finding {
 		}
 		if lo <= -15 || hi >= 15 {
 			add(Warn, model.MAFScale, "MAF calibration far from the reference", "Airflow differs from the reference by %+.0f %% to %+.0f %%. A stock sensor in a stock intake should not need that much; look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it.", lo, hi)
+			alsoFrom(model.MAFBias)
 		} else if lo <= -1 || hi >= 1 {
 			add(Info, model.MAFScale, "MAF calibration changed", "Airflow differs from the reference by %+.1f %% to %+.1f %%.", lo, hi)
+			alsoFrom(model.MAFBias)
 		}
 		if lo <= -5 {
 			add(Info, model.MAFScale, "Lower airflow reading shifts load", "Where the MAF curve reads less air than the reference, fuel is reduced and the ECU also looks up spark at a lower load, which usually means more advance. Check the projection before accepting.")
+			alsoFrom(model.MAFBias)
 		}
 	}
 	// Boost.
 	if a, r := cal.Table(model.BoostTarget), ref.Table(model.BoostTarget); a != nil && r != nil && sameShape(a.Z, r.Z) {
+		u := was(model.BoostTarget, a)
 		n, worst := 0, 0.0
+		// As above: only cells the draft itself raised can make this serious.
+		lifted, worstMine, liftedBy := 0, 0.0, 0.0
 		for i := range a.Z {
 			for j := range a.Z[i] {
-				if d := a.Z[i][j] - r.Z[i][j]; d > 0.6 {
-					n++
-					worst = math.Max(worst, d)
+				d := a.Z[i][j] - r.Z[i][j]
+				if d <= 0.6 {
+					continue
+				}
+				n++
+				worst = math.Max(worst, d)
+				mine := true
+				if u != nil {
+					by := a.Z[i][j] - u.Z[i][j]
+					mine = by > 0.6
+					if mine {
+						lifted++
+						liftedBy = math.Max(liftedBy, by)
+					}
+				}
+				if mine {
+					worstMine = math.Max(worstMine, d)
 				}
 			}
 		}
 		if n > 0 {
 			sev := Warn
-			if worst >= 20 {
+			if worstMine >= 20-1e-6 {
 				sev = Danger
 			}
-			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d cell(s) of the boost target are higher than the reference, by up to %.0f kPa. More boost needs matching fuel and less timing.", n, worst)
+			part := ""
+			if u != nil && lifted == 0 {
+				part = " The current tune already asks for all of it; the draft raises none of these cells."
+			} else if u != nil {
+				part = fmt.Sprintf(" The draft itself raises %d of them, by up to %.0f kPa over the current tune.", lifted, liftedBy)
+			}
+			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d cell(s) of the boost target are higher than the reference, by up to %.0f kPa.%s More boost needs matching fuel and less timing.", n, worst, part)
+			out[len(out)-1].Inherited = u != nil && lifted == 0
 		}
 	}
 	if a, r := cal.Table(model.BoostLimit), ref.Table(model.BoostLimit); a != nil && r != nil && sameShape(a.Z, r.Z) {

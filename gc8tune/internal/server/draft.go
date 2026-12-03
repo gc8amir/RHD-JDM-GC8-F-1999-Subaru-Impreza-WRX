@@ -151,7 +151,7 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if len(changes) == 0 {
 		return nil, errors.New("the draft is identical to the current tune; there is nothing to write")
 	}
-	findings := autotune.Lint(s.cal(), s.refCal())
+	findings := autotune.LintDraft(s.cal(), s.current.Cal, s.refCal())
 	if !req.Ack {
 		for _, f := range findings {
 			if f.Severity == autotune.Danger {
@@ -294,8 +294,21 @@ func (s *session) changeReport(name string, wd writtenDraft, note string, verifi
 	if len(findings) == 0 {
 		b.WriteString("No findings.\n")
 	}
+	carried := 0
 	for _, f := range findings {
+		if f.Inherited && f.Severity != autotune.Danger {
+			carried++
+			continue
+		}
 		fmt.Fprintf(&b, "- **%s — %s.** %s\n", strings.ToUpper(f.Severity), mdEscape(f.Title), mdEscape(f.Detail))
+	}
+	if carried > 0 {
+		b.WriteString("\nAlready so in the current tune (the draft does not add to these):\n\n")
+		for _, f := range findings {
+			if f.Inherited && f.Severity != autotune.Danger {
+				fmt.Fprintf(&b, "- %s — %s. %s\n", strings.ToUpper(f.Severity), mdEscape(f.Title), mdEscape(f.Detail))
+			}
+		}
 	}
 	b.WriteString("\n## Before this goes in the car\n\n")
 	for i, c := range Checklist {
