@@ -1,0 +1,129 @@
+# Safety and limits
+
+A tune file decides how much fuel, timing and boost an engine gets. A wrong value can damage the engine. This page says what the program checks by itself, what it assumes, what nobody has tested yet, and what remains for you to do before a draft goes into the car.
+
+Short version:
+
+- The program never writes to the ECU. A draft is a file; it reaches the car only when you flash it with projectLAMBDA.
+- It proves that a written draft differs from the tune you opened in exactly the cells you changed. It cannot prove that those changes are good for the engine.
+- Its analyses read logs. A log recorded with a different tune, or a channel that means something other than its name suggests, leads to wrong suggestions.
+- Several things are untested on a real car. They are listed below.
+
+## What the program verifies by itself
+
+**Reading a tune**
+
+- A `.tune` file is accepted only if the program can write it back byte for byte. A file it cannot reproduce exactly is refused, not repaired.
+- A file for a calibration other than AE481 is refused. A reference tune that is not for the same ECU as the current tune is refused.
+- A cell that holds the text `inf` in place of a number is kept as it is and cannot be changed. A map with any other text in a cell is shown and cannot be edited at all.
+
+**Editing**
+
+- A cell is replaced by a number written with the same number of decimals as the one it replaces. The size of a table never changes.
+- Every value is checked against a range for its map. Where the program has no specific range, a wide one by unit applies (for example −60 to 90 for timing in degrees, 0.5 to 1.5 for lambda). These ranges catch typing mistakes; they are not tuning advice.
+- Axis breakpoints and maps without a description are locked unless expert mode is on. Breakpoints must stay in order.
+- An edit is applied completely or not at all.
+
+**Suggestions from the analyses**
+
+- A suggestion is applied only while the cell still holds the value the analysis started from. If the tune changed in between, accepting is refused.
+- Accepting several suggestions is all or nothing.
+- The analyses always work from the current tune, so a second run does not add a correction on top of the first.
+
+**Writing a draft**
+
+- A draft is always a new file. An existing file is never replaced.
+- After writing, the file is read back and compared: it must be byte for byte what was built; exactly the intended cells must differ from the current tune; all maps must be present in their original order with their sizes and units; the calibration, car, ROM and program-version fields and the description fields must be unchanged (the comment text may differ only if you asked to replace it).
+- If any of that fails, the file is renamed to `.REJECTED` and an error is shown.
+- The demonstration tune can never be written.
+- A draft with a serious warning from the checks is written only after you confirm that you have read the warnings.
+
+**The live link**
+
+- The program sends two kinds of request: identify, and read addresses. The code has no request that writes memory, clears codes or starts a flash.
+- The ROM id the ECU reports is compared with the open tune, and a mismatch is shown.
+
+**The local web page**
+
+- The program listens on the loopback address only and refuses any other. Requests need the access token and must come from the page itself. The page loads nothing from the internet.
+
+## The checks on the draft
+
+The Review screen runs these on the whole draft. They are rules of thumb.
+
+| Group | What is looked at |
+|---|---|
+| The file | Demonstration data; not an AE481 tune; an unexpected car or ROM id; maps whose size, units or axes are not the expected ones |
+| Switches | Learning off; short-term trim off; wideband input on; MAF sensor disabled; speed density blended in; boost scale doubled; launch mode on; wastegate control off |
+| Shape | MAF curve that goes backwards; base wastegate duty above the maximum duty; boost target at or close to the boost limit |
+| Against the reference | More ignition advance; base spark raised; leaner power-mode target; power mode starting later; less fuel under load; MAF calibration changed or far away; higher boost target; boost limit, rev limit, load limit or maximum wastegate duty raised; knock detection settings changed; hardware constants changed |
+| Consistency | A map copy left behind when its twin was changed |
+| Coverage | Maps in the file that this program has no description for; maps it expects that are missing; maps that could not be compared because the reference does not hold them in the same size |
+
+Three of them turn serious at a fixed distance from the reference: 3 degrees more advance at 1.0 g/rev or more, 0.04 leaner in lambda in power mode, and 20 kPa more boost target. Those numbers are this program's choice of where to ask for a second look. They are not limits of the engine.
+
+Without a reference tune, the comparisons cannot run and the program says so.
+
+## What the analyses assume
+
+All four share these assumptions:
+
+- The logs were recorded with the current tune in the ECU.
+- Each recognised channel means what the program takes it to mean, in the unit it was converted from.
+- The engine is mechanically healthy. A boost leak, a tired fuel pump, a failing sensor or bad fuel shows up in a log as something a table could "fix". The program reports some of these patterns (very large trims, boost under target at full duty, boost creep) but cannot tell them apart reliably.
+
+**MAF calibration.** Assumes that fuel trim in steady, warm, closed-loop running is caused by the airflow reading. Injector scaling, fuel pressure, intake or exhaust leaks and sensor ageing produce trims too. A correction therefore makes the trims disappear; it does not prove that the airflow number is now true. Without a long-term trim channel the correction understates what the ECU has already learned, and the program says so.
+
+**Ignition timing.** Works from the ECU's own knock correction. It reacts to knock that happened in the logs; it does not predict knock. A cell that was never driven under load carries no evidence either way. Fuel quality, intake temperature and heat soak change knock behaviour from day to day. Restoring timing is off by default for that reason.
+
+**Boost control.** Assumes that base duty plus the ECU's running correction, while boost is steady and on target, is the duty the turbo needs there. It never changes boost targets. More duty means more boost, so increases are limited more tightly than reductions.
+
+**Fuelling check.** With the stock narrow-band sensor, the mixture under load can only be checked for "reads rich", not measured. A narrow-band sensor reading rich does not show how rich. Corrections to open-loop fuelling are suggested only from a wideband channel, only when switched on, and by default only towards more fuel.
+
+**Projections along a log.** The "effect along a logged drive" replays recorded engine speed, airflow and temperatures through each tune's tables. It answers "which cells would have been used and what do they hold", not "how would the engine have responded". Spark advance in the projection is base plus learned advance times the logged multiplier, before temperature and knock corrections.
+
+## What is inferred, and what is untested
+
+**Inferred from the published base maps, not confirmed by the vendor**
+
+- *The steps in which the ECU stores values.* For 32 of the 183 maps the values in the published base maps all sit on a regular grid (for example wastegate duty in steps of 100/256 %). For 23 of them the pattern is firm enough that the program moves typed values to the nearest step; for the other 9 it only warns. If an inferred step is wrong, the round-trip check after writing is where it would show.
+- *What each map means.* Descriptions were written for this program from the map ids, units and shapes in the tune files and from general knowledge of this ECU family, and checked against what projectLAMBDA shows on screen for this calibration (see [tune-file-format.md](tune-file-format.md#where-the-facts-come-from)). The model of how maps combine (airflow = MAF curve minus bias, spark = base + learned × multiplier, and so on) covers documented relations only and is not a copy of the ECU's firmware.
+- *Whether power mode needs both its throttle and its load condition.* The program does not guess; it reports the cases separately.
+
+**Not tested against the real thing**
+
+- *projectLAMBDA log files.* No log recorded by projectLAMBDA was available. The importer recognises the channel names that program uses for this car (checked against the names in the program's own definitions) in the two layouts it accepts, but the exact layout of a real file, its time column and its units have not been seen. Open your first log and look at the list of recognised channels and at the notes before trusting an analysis.
+- *The live link on hardware.* The link was developed against a simulated ECU using facts from open-source projects (FreeSSM, RomRaider). It has not been run against the projectLAMBDA Bluetooth tuner or this ECU. The vendor states that the tuner works with other SSM2 logging software through its serial port; that statement is the basis for expecting it to work.
+- *The knock value on the live link.* The standard address the program reads is described by RomRaider as the advance the knock control adds, which is positive while the engine is quiet. What this ECU reports there is not confirmed. A live recording is used for knock analysis only if the value never goes above zero.
+- *Trouble code meanings.* The code table comes from open-source definitions for this ECU family and has not been checked against this ECU.
+- *Acceptance of drafts by projectLAMBDA.* Drafts keep the layout, map order and number formats of the file they were made from, and tests confirm exact round trips within this program. That projectLAMBDA loads a given draft without replacing anything is for the round-trip check to show, each time.
+- *Tunes saved by the beta.* The beta's definitions for this ECU contain five maps the stable version's do not (four for acceleration enrichment, one switch for a secondary wastegate output pin). A tune saved by the beta will therefore probably hold maps this program has no description for. They are kept exactly as they are, shown as plain numbers, locked unless expert mode is on, and left out of the analyses and checks. This case was tested with made-up extra maps, not with a file from the beta.
+
+**Outside the program's reach**
+
+- Whether the tune in the open file is the tune in the ECU. Only you know which file you flashed.
+- Everything about flashing: battery voltage, the connection, an interrupted write, recovery. That is projectLAMBDA's side.
+- The law where you drive. Changing an engine calibration can affect emissions compliance and roadworthiness.
+
+## Before a draft goes into the car
+
+1. Read every warning on the Review screen and understand why it is there. Open the map behind it.
+2. Go through the list of changed cells. A change you do not recognise does not belong in the draft.
+3. Write the draft and keep the change report with it.
+4. Open the draft in projectLAMBDA and read its log window. If it says that a map could not be read and factory values are used, or that a cell holds an invalid value, stop: do not flash that file.
+5. Save the tune from projectLAMBDA under a new name and run the round-trip check with that file. Every cell should come back identical.
+6. Compare a few changed cells in projectLAMBDA with the change report.
+7. Keep the file that is in the car now. Going back is then a matter of flashing it again.
+
+## The first drive on a new draft
+
+- Log from the start, with at least knock correction, the ignition advance multiplier, both fuel trims, manifold pressure, boost target, wastegate duty, the oxygen sensor and intake temperature.
+- Build load up in steps. Look at the log before going further.
+- Treat a falling advance multiplier, knock at light load, trims that run away, boost over target or a lean reading under load as a reason to stop and go back to the previous file.
+- Change one thing at a time where you can. A draft that touches fuel, timing and boost together makes it hard to tell what a new log is showing.
+
+## If something looks wrong in the program
+
+- A channel missing from the recognised list: the analyses that need it will say so. Do not rename columns to force a match unless you know the column holds that quantity in a unit the importer understands.
+- A suggestion that looks too large: open the evidence. Few samples, one unusual pull or a log from another tune are the usual causes.
+- A draft that fails verification after writing: the file is set aside as `.REJECTED`. Do not use it. That would be a defect in this program.

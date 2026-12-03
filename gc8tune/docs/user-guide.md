@@ -1,0 +1,245 @@
+# User guide
+
+All pictures show the built-in demonstration data: a made-up tune and simulated drives. None of the numbers in them come from a real ECU or from a projectLAMBDA base map.
+
+- [How the work goes](#how-the-work-goes)
+- [Starting the program](#starting-the-program)
+- [Start](#start)
+- [Maps](#maps)
+- [Logs](#logs)
+- [Auto-tune](#auto-tune)
+- [Review & write](#review--write)
+- [Live](#live)
+- [Keyboard](#keyboard)
+
+## How the work goes
+
+The program sits beside projectLAMBDA. projectLAMBDA talks to the ECU; this program works on files.
+
+1. **In projectLAMBDA:** save the tune that is in the car as a `.tune` file, and record a drive with its data logger.
+2. **Here, Start:** open that tune as the *current* tune and the log beside it. Open the base map you started from, or the stock map, as the *reference*.
+3. **Here, Auto-tune and Maps:** run the analyses, accept the suggestions you agree with, make your own edits. Everything goes into the *draft*, which exists only in this program until you write it.
+4. **Here, Review & write:** read the checks, look at each changed cell and at the effect along the logged drive, then write the draft as a new file.
+5. **In projectLAMBDA:** open the draft, read its log window, save it under a new name and give that file to the round-trip check here. Then flash it from projectLAMBDA.
+6. Record a new drive with the new tune in the car and start again from step 2 with that tune as the current one.
+
+One rule holds the whole loop together: **a log belongs to the tune it was recorded with.** The analyses read a log as evidence about the current tune. A log recorded with a different tune describes a different setup and leads to wrong corrections.
+
+## Starting the program
+
+Start `gc8tune.exe`. A console window opens and stays open; the page opens in your browser. Closing the console window ends the program. If the browser does not open, copy the address printed in the console window into it.
+
+Nothing on the page is saved until you write a draft or record a log. If you close the program, open tunes, logs and the unwritten draft are gone; written drafts and recordings stay in the data folder.
+
+The bar at the top shows the six screens, **Undo** and **Redo**, a summary of the draft, and the theme switch (light, dark, or following the system).
+
+## Start
+
+![Start screen](img/start.png)
+
+**Tunes.** Two slots:
+
+- **Current tune**: the file that is in the ECU now. Opening it makes a fresh draft equal to it.
+- **Reference tune** (optional): the base map you started from, or the stock map. The vendor publishes base maps for this car on its website; download the one you want to compare with from there. With a reference open, every map and chart shows three layers.
+
+For each file the screen shows the calibration, ROM id and car id stored in it, the number of maps and values, the program version that saved it, author, comments and the SHA-256 of the file, so you can tell two similar files apart. A file for a calibration other than AE481 is refused. A reference that is not for the same ECU as the current tune is refused as well.
+
+**Data logs.** Open one or more CSV logs, or drop them on the page. For each log the list shows its length, the number of samples and how many of its columns were recognised. Click a log to look at it on the Logs screen.
+
+**Log folder.** Enter the folder projectLAMBDA saves its logs in and choose **Use this folder**. The logs in it are listed and can be opened one by one. With **Open new logs as they appear** ticked, a log that appears there is opened by itself. Nothing in that folder is changed.
+
+**Demonstration data.** **Try it with demonstration data** loads a made-up tune, a made-up reference and two simulated drives. A banner stays on screen while they are loaded, and a draft made from them cannot be written.
+
+## Maps
+
+![Map editor showing the three layers](img/maps-overlay.png)
+
+**The list on the left** groups the maps by subject. The search box filters by name. **Changed** shows the maps the draft has changed; **Differs** shows the maps where the draft differs from the reference. An orange mark with a number says how many cells of that map the draft changes.
+
+**The heading** gives the map's name, its id in the file, its size and unit, and a short description of what the ECU does with it. Maps this program has no description for are shown as stored and stay locked unless **Expert mode** is on; so do maps that hold the breakpoints of an axis, because changing a breakpoint moves every cell of the tables that use it.
+
+**Show** chooses what the table displays: the draft, the current tune or the reference, or one of three differences (draft minus current, draft minus reference, current minus reference). Edits are made with the table showing the draft; the other views are for reading.
+
+![The same map shown as draft minus current](img/maps-difference.png)
+
+**Marks in the table.** An orange corner means the draft changed that cell; a green corner means it differs from the reference. **Shading** colours the cells by value (or by difference, in a difference view), or by how long the open logs spent on each cell, which shows which part of a table your driving has reached.
+
+![Shading by time in the open logs, dark theme](img/maps-log-time-dark.png)
+
+**The chart** under the table draws one row (**across**) or one column (**down**) through the selected cell for all three tunes. Where tunes hold the same value their lines lie on top of each other, with the draft uppermost.
+
+**The panel beside the chart** gives the three values of the selected cell, the spread of the selection, the time the open logs spent there, the range the program accepts for this map and, where it is known, the steps in which the ECU stores the value.
+
+### Editing
+
+Select cells by clicking and dragging, or with Shift and the arrow keys. Then:
+
+| Control | What it does |
+|---|---|
+| Typing a number, Enter | Sets every selected cell |
+| **Set**, **Add**, **Multiply**, **Divide**, **± %** | Apply the number in the box to every selected cell. A negative number with **Add** subtracts |
+| **Step −** / **+** | Moves every selected cell one step down or up: the next value the ECU can store where that is known, otherwise the last decimal shown |
+| **Interpolate across / down / both** | Keeps the ends (or the four corners) of the selection and fills in the cells between along the axis values |
+| **Smooth** | Averages each selected cell with its neighbours once |
+| **Take reference** | Puts the reference's values into the selected cells |
+| **Revert** | Puts the current tune's values back into the selected cells |
+| Ctrl+C, Ctrl+V | Copy and paste blocks of numbers, also to and from a spreadsheet. **Paste** chooses whether pasted numbers replace the cells, are added to them, subtracted from them, multiply or divide them |
+
+What the program does with a value before it enters the draft:
+
+- A value outside the range accepted for that map is refused, and with it the whole edit.
+- Where the steps in which the ECU stores a map are known with confidence, the value moves to the nearest step and the program says so. Where the steps are only an observation, it warns instead.
+- A value with a meaning of its own (for example one that switches a limiter off) brings a warning.
+- Several tables exist in more than one copy in this ECU (the base spark map has a second copy and a traction-control copy, for example). With **Keep in step** ticked, an edit is repeated in a copy wherever the copy held the same value before. Where a copy already differs it is left alone and the program tells you.
+- Every edit is one step for **Undo**.
+
+While the Live screen is connected, the cell the engine is on is outlined in the open table.
+
+## Logs
+
+![Log viewer](img/logs.png)
+
+The list on the left holds the open logs, the measured channels and, under **From the tunes**, the values each tune would look up along the drive. Tick a channel to plot it. Drag across a chart to zoom into a stretch; all charts share the time axis and the cursor.
+
+**Measured** channels are the columns of the log, converted to one set of units (kPa, °C, g/s, λ and so on). Columns the program does not recognise are listed separately and are not used by any analysis.
+
+**From the tunes** replays the recorded engine speed, airflow and temperatures through the tables of the current tune, the draft and the reference: the airflow the ECU would calculate, engine load, spark advance from the maps, commanded lambda, fuel delivered relative to the current tune, boost target and wastegate base duty.
+
+**What the draft changes along this drive** is the same comparison as a table: for each of those values the mean, lowest and highest difference, the moment and operating point of the largest one, and the share of the drive on which the tunes differ at all.
+
+This is a replay through tables, not an engine simulation. It shows where on the maps the drive went and how the looked-up numbers differ there. With different fuel, timing or boost the engine itself would have behaved differently, and a log cannot show that.
+
+### Which logs work
+
+The importer accepts comma-, semicolon- or tab-separated files with a header row, with units either in the header (`Engine Speed (rpm)`) or in a row of their own. It recognises the channel names the projectLAMBDA logger uses for this car, and common names from other SSM loggers. Units are converted where they are stated; some are told apart by magnitude where they are not (AFR from lambda, for example), and the log's notes say when that happened.
+
+Two things it deliberately refuses:
+
+- A "knock correction" column that is above zero for more than a small share of the samples. Some loggers use that name for the whole advance the knock control adds, which is positive while the engine is quiet. Read as knock retard it would make a knocking engine look quiet.
+- A load column in percent offered as load in g/rev. They are different quantities.
+
+No log written by projectLAMBDA was available when this program was built, so the exact layout of its files was not checked against a real one. If a channel you expect is listed as not recognised, that is the first thing to look at. See [safety-and-limits.md](safety-and-limits.md).
+
+## Auto-tune
+
+Four analyses. Each works from the **current** tune and the logs you tick, so running one again does not stack a correction on top of an earlier one. Each has settings with the defaults shown; **Back to the defaults** restores them.
+
+After a run, the screen shows what was found, the evidence, and the suggested cells. Pick cells and choose **Accept the picked cells**, or **Accept all in this map**, or **Accept everything**. Accepting writes into the draft only. A suggestion for a cell that the draft has already changed to something else is a *conflict*; it is left alone unless you tick **Overwrite conflicting cells too**. If the tune changed underneath an analysis, accepting is refused and the analysis has to be run again.
+
+### MAF sensor calibration
+
+![MAF calibration analysis](img/auto-maf.png)
+
+In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. The analysis collects short-term plus long-term trim per cell of the MAF curve, using only warm and steady running, and suggests a corrected curve.
+
+- Transients are left out: samples count only after the throttle and the airflow have been steady for a short time.
+- Cells with too little data are not changed. Short gaps between corrected cells are bridged, and an upward correction at the top of the logged range fades out over a few cells instead of ending in a step.
+- A cell never moves further than the limit per pass, and a total trim beyond a set size is treated as a fault, not as calibration error.
+- With a wideband lambda channel in the log, power-mode running can be used as well.
+- The analysis refuses a tune that blends in speed-density airflow or has the MAF disabled, and one with short-term trim switched off: the trims would not isolate the MAF curve.
+
+### Ignition timing
+
+![Ignition timing analysis](img/auto-ignition.png)
+
+Every time the ECU steps its knock correction, the operating point is noted. Where knock repeats on a cell, or a single event is deep, the analysis suggests taking that much timing out of the map so that the ECU does not have to.
+
+- By default it only removes timing.
+- **Restore timing towards the reference** is off by default. Switched on, it gives timing back only on cells with long knock-free warm running, in small steps, and never past the reference. It needs a reference tune.
+- The timing is taken from the learned advance map first and from the base map after that, unless you choose otherwise.
+- Each change is repeated in the map copies where they held the same value.
+- The event list under the result shows every knock event with engine speed, load, advance multiplier and intake temperature, and **Show in the log** jumps to it.
+
+### Boost control
+
+![Boost control analysis](img/auto-boost.png)
+
+While holding boost on target, the ECU adds a correction to the base wastegate duty. A correction that keeps pointing the same way means the base table is off there. The analysis suggests moving the table by a share of that correction.
+
+- Only running close to the target, at high throttle and with steady pressure is used.
+- Reductions are allowed to be larger per pass than increases, because more duty means more boost.
+- Overshoot above a set size and boost within a set distance of the fuel-cut limit are reported.
+- It needs engine speed, throttle and manifold pressure in the log, and the wastegate duty or the ECU's duty correction to learn from. The boost target is taken from the log when it was recorded and worked out from the tune's tables otherwise; logging it is more reliable.
+- Boost targets themselves are never changed by this analysis. Cells where boost overshot are not given more duty, and the maximum duty table is treated as a deliberate ceiling.
+
+### Fuelling check
+
+With the stock narrow-band sensor the mixture in power mode cannot be measured, only checked for reading rich. The analysis reports lean readings under load, injectors near full duty, the MAF sensor near the end of its range and large fuel trims.
+
+With a wideband lambda channel in the log it compares measured with commanded lambda cell by cell. It suggests corrections only if you switch that on, and by default those suggestions only ever add fuel.
+
+## Review & write
+
+![Review screen](img/review.png)
+
+**Checks on the draft.** Rules applied to the whole draft: switches that disable a protection, shapes that do not look like a real map, map copies left behind, and distance from the reference in the direction of more risk (more advance, leaner targets, more boost, higher limits). Each finding is a note, a warning or a serious warning, and most have a link to the map.
+
+The checks tell the draft's own doing from what the current tune already had. Findings that were already true of the current tune, and that the draft does not make worse, are listed under **Already so in the current tune** and do not count as serious warnings of this draft. Checks that describe the file as a whole (learning switched off, for example) keep their level whoever introduced the setting.
+
+Passing the checks does not make a tune safe. They catch what can be caught without the engine.
+
+**Changes from the current tune** lists every changed cell per map, with the axis values of the cell, the current value, the draft value and the change. **Revert** undoes the changes of one map. **Where the draft stands against the reference** does the same against the reference.
+
+**Effect along a logged drive** is the comparison table from the Logs screen for the log you choose.
+
+**Write the draft.** Give the file a name and, if you like, a note on what the draft is for. The program
+
+1. refuses if the draft is identical to the current tune, if it is demonstration data, or if a file of that name exists;
+2. asks you to confirm that you have read the warnings when there is a serious one;
+3. writes a new file into the `drafts` folder of the data folder;
+4. reads the file back and checks that it is byte for byte what was built, that exactly the intended cells differ from the current tune, that all maps are present in the original order with their sizes and units, and that the identification and description fields are unchanged;
+5. renames the file to `.REJECTED` and reports an error if any of that fails;
+6. saves a change report (`<name>.changes.md`) beside the file: the SHA-256 of the files involved, every changed cell, the steps that led there, what was verified, the findings of the checks and the checklist below.
+
+**After writing**, the program shows this checklist, and it is worth following every time:
+
+1. Open the draft in projectLAMBDA and read its log window. A line saying that a map could not be read and that factory values are used instead, or that a cell holds an invalid value, means the program rejected what the file holds there: do not put that tune in the car.
+2. In projectLAMBDA, save the tune under a new name and run the **round-trip check** here with that file. Every cell should come back identical. A difference shows a value that projectLAMBDA rounded, limited or replaced.
+3. Look at each changed map in projectLAMBDA and compare a few cells with the change report.
+4. Keep the previous tune file, so that going back is a matter of writing it again.
+5. On the first drive, log and watch knock correction, the ignition advance multiplier, fuel trims and boost before using full throttle.
+
+## Live
+
+![Live screen with the simulated car](img/live.png)
+
+The Live screen reads values from the ECU through a serial port. With the projectLAMBDA Bluetooth tuner, that is the COM port Windows creates when the tuner is paired.
+
+**Connecting through the Bluetooth tuner**
+
+1. Pair the tuner in Windows as the vendor describes. Windows creates two COM ports for it; use the one listed as **Outgoing** (Bluetooth settings → More Bluetooth settings → COM Ports). If one port does not answer, try the other.
+2. Close projectLAMBDA. Only one program can hold the port at a time.
+3. Switch the ignition on, choose the port here and choose **Connect**.
+
+The program asks the ECU to identify itself, compares the ROM id with the open tune and warns if they do not match, then reads the values you tick. **Simulated car** in the port list is a built-in stand-in for trying the screen without a car.
+
+**What it reads.** Engine speed, airflow, MAF voltage, throttle, temperatures, fuel trims, manifold pressure, ignition timing, knock correction, oxygen sensor, injector pulse width, wastegate duty, battery voltage, vehicle speed and a few switches, as far as the ECU reports them as supported. Every extra value slows the readings down; at this link speed about four or five complete readings arrive per second.
+
+**Recording.** **Record** saves the readings as a CSV file in the `logs` folder of the data folder and opens it under Logs. Record with the tune that is in the car open as the current tune.
+
+**Trouble codes** are read and shown with their meaning where this ECU says it uses the code layout the program can decode. They are not cleared here.
+
+**Limits of the live link**
+
+- It only reads. It sends two kinds of request, "identify yourself" and "read these memory addresses". It has no code that writes to the ECU, clears codes or flashes.
+- It was tested against a simulated ECU. With the real tuner and car it is untested until you try it.
+- Knock correction is the one value found at the standard address. What this ECU reports there is not confirmed, so a recording is used for knock analysis only when that value never goes above zero.
+- It reads the standard diagnostic values only. The projectLAMBDA logger offers more channels for this ECU, among them the boost target, the wastegate correction and the ignition advance multiplier, and it is faster. Prefer its logs for the analyses. (The multiplier can be ticked here as an unverified value for display; the analyses do not use it.)
+- Do not accept an adapter firmware update in projectLAMBDA without reading [vendor-software-scan.md](vendor-software-scan.md#the-bluetooth-tuner): whether third-party serial access works the same after an update is not known.
+
+## Keyboard
+
+In the map table:
+
+| Keys | Action |
+|---|---|
+| Arrow keys | Move; with Shift, extend the selection; with Ctrl, jump to the edge |
+| Ctrl+A | Select the whole table |
+| A digit, minus, point | Start typing a value for every selected cell |
+| Enter or F2 | Edit the cell; Enter confirms and moves down, Esc cancels |
+| Shift+Plus, Shift+Minus | One step up or down |
+| Ctrl+C, Ctrl+V | Copy, paste |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Esc | Reduce the selection to one cell |
+
+Charts can be read with the keyboard as well: focus a chart and use the arrow keys to move the cursor along it.

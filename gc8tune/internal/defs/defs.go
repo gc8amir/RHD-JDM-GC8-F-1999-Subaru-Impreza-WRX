@@ -389,11 +389,18 @@ const (
 	Error = "error"
 )
 
+// Kinds of issue that callers treat as a group.
+const (
+	NoDefinition = "no-definition" // the file holds a map this tool has no definition for
+	NotInFile    = "not-in-file"   // a defined map is absent from the file
+)
+
 // Issue is one finding from checking a tune against the definitions.
 type Issue struct {
 	Severity string `json:"severity"`
 	MapID    string `json:"mapId,omitempty"`
 	Message  string `json:"message"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 // Report is the result of checking a tune against the definitions.
@@ -433,6 +440,7 @@ func (s *Set) Check(t *tune.File) *Report {
 		d := s.byID[tm.ID]
 		if d == nil {
 			add(Info, tm.ID, "no definition for this map; it is shown as plain numbers and left untouched by automatic tuning")
+			r.Issues[len(r.Issues)-1].Kind = NoDefinition
 			continue
 		}
 		ok := true
@@ -475,6 +483,7 @@ func (s *Set) Check(t *tune.File) *Report {
 	sort.Strings(missing)
 	for _, id := range missing {
 		add(Info, id, "this map is not in the file")
+		r.Issues[len(r.Issues)-1].Kind = NotInFile
 	}
 	return r
 }

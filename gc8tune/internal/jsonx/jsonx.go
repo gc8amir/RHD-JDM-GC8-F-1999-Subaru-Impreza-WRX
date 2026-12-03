@@ -3,8 +3,9 @@
 // the layout conventions of the writer that produced the file.
 //
 // The projectLAMBDA .tune files this tool reads are JSON documents that the
-// vendor application also re-reads. If a map in a tune fails to load there,
-// the application silently substitutes factory values for it, so this tool
+// vendor application also re-reads. If a map in a tune cannot be read there,
+// the application carries on with factory values for it (it has a message
+// for that case), so this tool
 // never "pretty prints" on its own terms: it re-emits a document in the exact
 // layout it was read in, and callers verify that with RoundTrips before they
 // are allowed to write.

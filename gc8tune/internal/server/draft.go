@@ -18,7 +18,7 @@ import (
 // Checklist is what has to happen between writing a draft and driving on it.
 // It is shown after writing and repeated in the change report.
 var Checklist = []string{
-	"Open the draft in projectLAMBDA and read its log window. A line saying a map failed to load and factory values are used instead means the program rejected that map: do not put that tune in the car.",
+	"Open the draft in projectLAMBDA and read its log window. A line saying that a map could not be read and that factory values are used instead, or that a cell holds an invalid value, means the program rejected what this file holds there: do not put that tune in the car.",
 	"In projectLAMBDA, save the tune under a new name and run the round-trip check here with that file. It should come back with every cell identical; a difference shows a value the program rounded, limited or replaced.",
 	"Look at each changed map in projectLAMBDA and compare a few cells with the change report.",
 	"Keep the previous tune file, so that going back is a matter of writing it again.",
@@ -352,7 +352,7 @@ func (s *session) roundTrip(index int, name string, data []byte) (*roundTripResu
 	}
 	for _, k := range mine.MetaKeys() {
 		if mine.Meta(k) != theirs.Meta(k) {
-			res.Notes = append(res.Notes, fmt.Sprintf("The description field %q differs. The program is known to alter line ends in comments; this does not affect the engine.", k))
+			res.Notes = append(res.Notes, fmt.Sprintf("The description field %q differs. The published base maps suggest that projectLAMBDA changes the line ends of comments when it saves a file; a difference of that kind does not affect the engine.", k))
 		}
 	}
 	if res.Identical {

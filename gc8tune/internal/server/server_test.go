@@ -1096,3 +1096,246 @@ func TestRecordingKeepsChannelMeaning(t *testing.T) {
 		t.Errorf("load should be derived as airflow × 60 / engine speed, got %v", ld)
 	}
 }
+
+// mapBlock renders one map in the layout of a tune file.
+func mapBlock(id, units string, rows ...string) string {
+	var b strings.Builder
+	b.WriteString("  {\r\n   \"data\": [\r\n")
+	for i, r := range rows {
+		b.WriteString("    \"" + r + "\"")
+		if i < len(rows)-1 {
+			b.WriteString(",")
+		}
+		b.WriteString("\r\n")
+	}
+	b.WriteString("   ],\r\n   \"id\": \"" + id + "\",\r\n   \"units\": \"" + units + "\"\r\n  },\r\n")
+	return b.String()
+}
+
+// withMaps returns src with further maps at the head of its map list.
+func withMaps(t *testing.T, src []byte, blocks ...string) []byte {
+	t.Helper()
+	head := []byte(" \"maps\": [\r\n")
+	i := bytes.Index(src, head)
+	if i < 0 {
+		t.Fatal("no map list in the test tune")
+	}
+	out := append([]byte{}, src[:i+len(head)]...)
+	for _, b := range blocks {
+		out = append(out, b...)
+	}
+	return append(out, src[i+len(head):]...)
+}
+
+// withoutMap returns src with one map taken out of its map list.
+func withoutMap(t *testing.T, src []byte, id string) []byte {
+	t.Helper()
+	at := bytes.Index(src, []byte("   \"id\": \""+id+"\",\r\n"))
+	if at < 0 {
+		t.Fatalf("no map %s in the test tune", id)
+	}
+	start := bytes.LastIndex(src[:at], []byte("  {\r\n"))
+	end := bytes.Index(src[at:], []byte("  },\r\n"))
+	if start < 0 || end < 0 {
+		t.Fatalf("map %s is not a block that can be cut out", id)
+	}
+	end += at + len("  },\r\n")
+	return append(append([]byte{}, src[:start]...), src[end:]...)
+}
+
+type testFindings struct {
+	Findings []struct {
+		Severity  string `json:"severity"`
+		Title     string `json:"title"`
+		Detail    string `json:"detail"`
+		Inherited bool   `json:"inherited"`
+	} `json:"findings"`
+}
+
+func (f testFindings) find(title string) (sev, detail string, ok bool) {
+	for _, x := range f.Findings {
+		if x.Title == title {
+			return x.Severity, x.Detail, true
+		}
+	}
+	return "", "", false
+}
+
+// A tune saved by a newer version of the vendor program can hold maps this
+// program has no description for, while the reference (an older file) lacks
+// them. Such a tune opens, the unknown maps are kept byte for byte, stay
+// locked without expert mode, and every comparison says what it could not
+// compare instead of passing in silence.
+func TestTuneWithMapsFromANewerVersion(t *testing.T) {
+	a := newApp(t)
+	older := plainTune()
+	newer := withMaps(t, older,
+		mapBlock("zz_new_switch", "", "0"),
+		mapBlock("zz_new_table", "%", "1.00, 2.00, 3.00", "4.00, 5.00, 6.00"),
+		mapBlock("zz_new_index", "rpm", "1000, 2000, 3000"))
+	if _, err := tune.Parse(newer); err != nil {
+		t.Fatalf("the test tune with further maps does not parse: %v", err)
+	}
+
+	var st testState
+	a.must("POST", "/api/tune?slot=current", newer, &st)
+	a.must("POST", "/api/tune?slot=reference", older, &st)
+	if st.Reference == nil {
+		t.Fatal("an older file of the same ECU was not accepted as the reference")
+	}
+
+	var ml struct {
+		Maps []struct {
+			ID    string `json:"id"`
+			Known bool   `json:"known"`
+			VsRef int    `json:"vsRef"`
+		} `json:"maps"`
+	}
+	a.must("GET", "/api/maps", nil, &ml)
+	orig, _ := tune.Parse(older)
+	if len(ml.Maps) != len(orig.Maps)+3 {
+		t.Fatalf("%d maps listed, want %d", len(ml.Maps), len(orig.Maps)+3)
+	}
+	unknown := 0
+	for _, m := range ml.Maps {
+		if strings.HasPrefix(m.ID, "zz_new_") {
+			if m.Known {
+				t.Errorf("%s is listed as a known map", m.ID)
+			}
+			unknown++
+		}
+	}
+	if unknown != 3 {
+		t.Fatalf("%d of the 3 further maps are listed", unknown)
+	}
+
+	// The reference has no such map: the view shows none, and does not fail.
+	var mv testMap
+	a.must("GET", "/api/map?id=zz_new_table", nil, &mv)
+	if mv.Reference != nil {
+		t.Errorf("a reference layer is shown for a map the reference does not hold")
+	}
+	a.must("GET", "/api/map?id=base_spark_mt", nil, &mv)
+	if mv.Reference == nil {
+		t.Errorf("no reference layer for a map both files hold")
+	}
+
+	// Locked without expert mode, editable with it, in the cell's own format.
+	cell := []map[string]any{{"r": 1, "c": 2, "v": 6.5}}
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "zz_new_table", "cells": cell}); code != 422 || !strings.Contains(msg, "no description") {
+		t.Errorf("edit of an unknown map without expert mode: %d %q", code, msg)
+	}
+	var ed testEdit
+	a.must("POST", "/api/edit", map[string]any{"mapId": "zz_new_table", "cells": cell, "expert": true}, &ed)
+	if len(ed.Result.Changes) != 1 || ed.Result.Changes[0].New != "6.50" {
+		t.Fatalf("expert edit of an unknown map: %+v", ed.Result)
+	}
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 3, "v": 21.0}}}, nil)
+
+	var lf testFindings
+	a.must("GET", "/api/lint", nil, &lf)
+	if sev, detail, ok := lf.find("Maps without a description"); !ok || sev != "info" ||
+		!strings.Contains(detail, "zz_new_table") || !strings.Contains(detail, "zz_new_switch") || !strings.Contains(detail, "zz_new_index") {
+		t.Errorf("unknown maps are not named in one note: %q %q %v", sev, detail, ok)
+	}
+	if sev, detail, ok := lf.find("Reference lacks maps of this tune"); !ok || sev != "info" || !strings.Contains(detail, "zz_new_table") {
+		t.Errorf("maps the reference lacks are not reported: %q %q %v", sev, detail, ok)
+	}
+	if _, _, ok := lf.find("Reference cannot be compared in every map"); ok {
+		t.Errorf("a warning about known maps although the reference holds all of them")
+	}
+	for _, f := range lf.Findings {
+		if f.Title == "File check" {
+			t.Errorf("unknown maps are still listed one by one: %s", f.Detail)
+		}
+	}
+
+	// The comparisons and the analyses run with such a tune.
+	var df struct {
+		Maps        []struct{ ID string } `json:"maps"`
+		VsReference []struct{ ID string } `json:"vsReference"`
+	}
+	a.must("GET", "/api/diff", nil, &df)
+	changed := map[string]bool{}
+	for _, m := range df.Maps {
+		changed[m.ID] = true
+	}
+	if !changed["zz_new_table"] || !changed["base_spark_mt"] || changed["zz_new_switch"] || changed["zz_new_index"] {
+		t.Errorf("changed maps: %v", changed)
+	}
+	_, _, logs, err := demoData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := logdata.WriteCSV(&buf, logs[0]); err != nil {
+		t.Fatal(err)
+	}
+	var up struct {
+		State testState `json:"state"`
+	}
+	a.must("POST", "/api/logs", buf.Bytes(), &up)
+	st = up.State
+	if len(st.Logs) != 1 {
+		t.Fatalf("log not opened: %+v", st.Logs)
+	}
+	for _, mod := range []string{"maf", "knock", "boost", "fuel"} {
+		a.must("POST", "/api/autotune/run", map[string]any{"module": mod}, nil)
+	}
+	a.must("GET", fmt.Sprintf("/api/project?log=%d&stats=1", st.Logs[0].ID), nil, nil)
+
+	// The written draft still holds every map, and only the edits differ.
+	var wr struct {
+		Result struct {
+			Draft struct {
+				Path  string `json:"path"`
+				Cells int    `json:"cells"`
+			} `json:"draft"`
+		} `json:"result"`
+	}
+	a.must("POST", "/api/draft/write", map[string]any{"name": "newer", "ack": true}, &wr)
+	onDisk, err := os.ReadFile(wr.Result.Draft.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, _ := tune.Parse(newer)
+	back, err := tune.Parse(onDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, structural := tune.Diff(src, back)
+	if len(structural) != 0 || len(cells) != wr.Result.Draft.Cells || len(back.Maps) != len(src.Maps) {
+		t.Errorf("written draft: %d cells (reported %d), %d maps (source %d), %v", len(cells), wr.Result.Draft.Cells, len(back.Maps), len(src.Maps), structural)
+	}
+	for _, c := range cells {
+		if c.MapID == "zz_new_switch" || c.MapID == "zz_new_index" {
+			t.Errorf("an untouched unknown map changed: %+v", c)
+		}
+	}
+
+	// The other way round: the reference is the newer file.
+	b := newApp(t)
+	b.must("POST", "/api/tune?slot=current", older, nil)
+	b.must("POST", "/api/tune?slot=reference", newer, nil)
+	b.must("GET", "/api/lint", nil, &lf)
+	if sev, detail, ok := lf.find("Reference holds maps this tune lacks"); !ok || sev != "info" || !strings.Contains(detail, "zz_new_table") {
+		t.Errorf("maps only the reference holds are not reported: %q %q %v", sev, detail, ok)
+	}
+
+	// A reference without a map this program compares: the skipped check is
+	// a warning, not silence.
+	c := newApp(t)
+	c.must("POST", "/api/tune?slot=current", older, nil)
+	c.must("POST", "/api/tune?slot=reference", withoutMap(t, older, "boost_limit"), nil)
+	c.must("GET", "/api/lint", nil, &lf)
+	if sev, detail, ok := lf.find("Reference cannot be compared in every map"); !ok || sev != "warn" || !strings.Contains(detail, "boost_limit") {
+		t.Errorf("a known map missing from the reference is not a warning: %q %q %v", sev, detail, ok)
+	}
+	// The same file as the current tune: the missing map is a note.
+	d := newApp(t)
+	d.must("POST", "/api/tune?slot=current", withoutMap(t, older, "boost_limit"), nil)
+	d.must("GET", "/api/lint", nil, &lf)
+	if sev, detail, ok := lf.find("Maps missing from this file"); !ok || sev != "info" || !strings.Contains(detail, "boost_limit") {
+		t.Errorf("a map missing from the tune is not reported: %q %q %v", sev, detail, ok)
+	}
+}

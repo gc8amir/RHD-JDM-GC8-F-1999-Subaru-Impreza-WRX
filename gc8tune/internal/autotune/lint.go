@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"strings"
 
+	"gc8tune/internal/defs"
 	"gc8tune/internal/grid"
 	"gc8tune/internal/model"
 	"gc8tune/internal/sim"
@@ -97,12 +99,24 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		add(Danger, "", "Not an AE481 tune", "This file is for calibration %q. This program only knows the AE481 calibration of the 1999 JDM Impreza WRX.", cal.Tune.CalID())
 		return out
 	}
+	var noDef, absent []string
 	for _, is := range cal.Report.Issues {
-		sev := Warn
-		if is.Severity == "error" {
-			sev = Danger
+		switch {
+		case is.Severity == defs.Error:
+			add(Danger, is.MapID, "File check", "%s", is.Message)
+		case is.Kind == defs.NoDefinition:
+			noDef = append(noDef, is.MapID)
+		case is.Kind == defs.NotInFile:
+			absent = append(absent, is.MapID)
+		default:
+			add(Warn, is.MapID, "File check", "%s", is.Message)
 		}
-		add(sev, is.MapID, "File check", "%s", is.Message)
+	}
+	if len(noDef) > 0 {
+		add(Info, "", "Maps without a description", "%d map(s) in this file are not known to this program: %s. They are kept exactly as they are, shown as plain numbers and left out of the analyses and of these checks. A tune saved by a newer projectLAMBDA version can hold such maps.", len(noDef), idList(noDef))
+	}
+	if len(absent) > 0 {
+		add(Info, "", "Maps missing from this file", "%d map(s) this program knows for this calibration are not in the file: %s. Analyses and checks that need them are skipped.", len(absent), idList(absent))
 	}
 
 	// Switches.
@@ -183,6 +197,39 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 	if ref == nil || !ref.Supported() {
 		add(Info, "", "No reference tune", "Load the base map or the stock calibration as a reference to have ignition, fuel, boost and limiter settings compared against it.")
 		return out
+	}
+
+	// A comparison needs the same map in the same size on both sides. Where
+	// the reference lacks one, the checks below skip it; say so instead of
+	// letting silence look like agreement.
+	if cal.Tune != nil && ref.Tune != nil {
+		var known, unknown []string
+		for _, m := range cal.Tune.Maps {
+			rm := ref.Tune.Map(m.ID)
+			if rm != nil && rm.Rows() == m.Rows() && rm.Cols() == m.Cols() {
+				continue
+			}
+			if cal.Defs.Map(m.ID) != nil {
+				known = append(known, m.ID)
+			} else {
+				unknown = append(unknown, m.ID)
+			}
+		}
+		if len(known) > 0 {
+			add(Warn, "", "Reference cannot be compared in every map", "%d map(s) are missing from the reference or have another size there: %s. The checks that compare those maps with the reference were skipped.", len(known), idList(known))
+		}
+		if len(unknown) > 0 {
+			add(Info, "", "Reference lacks maps of this tune", "%d map(s) without a description are not in the reference in the same size: %s. They cannot be compared. That is expected when the two files were saved by different projectLAMBDA versions.", len(unknown), idList(unknown))
+		}
+		var extra []string
+		for _, m := range ref.Tune.Maps {
+			if cal.Tune.Map(m.ID) == nil {
+				extra = append(extra, m.ID)
+			}
+		}
+		if len(extra) > 0 {
+			add(Info, "", "Reference holds maps this tune lacks", "%d map(s) of the reference are not in this tune: %s.", len(extra), idList(extra))
+		}
 	}
 
 	// Comparisons with the reference.
@@ -510,6 +557,15 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		}
 	}
 	return out
+}
+
+// idList writes map ids as a short list, naming at most eight.
+func idList(ids []string) string {
+	const max = 8
+	if len(ids) <= max {
+		return strings.Join(ids, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(ids[:max], ", "), len(ids)-max)
 }
 
 func name(c *model.Cal, id string) string {

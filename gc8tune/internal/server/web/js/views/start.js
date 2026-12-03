@@ -19,11 +19,12 @@ function dropZone(text, accept, multiple, onFiles) {
 
 function issueList(issues) {
   if (!issues || !issues.length) return null;
-  const order = { danger: 0, warn: 1, info: 2 };
+  const order = { error: 0, danger: 0, warn: 1, info: 2 };
   const sorted = [...issues].sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
   const shown = sorted.slice(0, 8);
-  return h('details', { class: 'acc', open: sorted.some((i) => i.severity === 'danger') },
-    h('summary', null, icon(sorted[0].severity === 'danger' ? 'danger' : sorted[0].severity === 'warn' ? 'warn' : 'info'), ' ', plural(issues.length, 'note') + ' from checking this file'),
+  const serious = (i) => i.severity === 'danger' || i.severity === 'error';
+  return h('details', { class: 'acc', open: sorted.some(serious) },
+    h('summary', null, icon(serious(sorted[0]) ? 'danger' : sorted[0].severity === 'warn' ? 'warn' : 'info'), ' ', plural(issues.length, 'note') + ' from checking this file'),
     h('ul', { class: 'plain small' }, shown.map((i) => h('li', { style: { margin: '4px 0' } }, i.mapId ? h('code', { text: i.mapId + ' ' }) : null, i.message))),
     sorted.length > shown.length ? h('div', { class: 'small muted', text: `…and ${sorted.length - shown.length} more.` }) : null);
 }
