@@ -13,11 +13,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,7 +100,28 @@ func (sv *Server) Close() {
 }
 
 // Handler returns the HTTP handler, with the access checks applied.
-func (sv *Server) Handler() http.Handler { return sv.guard(sv.mux) }
+func (sv *Server) Handler() http.Handler { return safely(sv.guard(sv.mux)) }
+
+// safely turns a fault inside a handler into an error reply. The fault is a
+// defect either way, but the page gets an answer it can show, the details go
+// to the program's window, and the open tune and draft stay in memory.
+func safely(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			// The path only: the query can carry the access token.
+			log.Printf("internal error in %s %s: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
+			fail(w, http.StatusInternalServerError, "An internal error stopped this request before it was finished. That is a defect in gc8tune. Look at what the screen shows now before you go on, and please report what you were doing; the program's window holds the details.")
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
 
 // guard lets through only what a browser on this machine, showing this
 // application's own page, would send.

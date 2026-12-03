@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -704,7 +705,8 @@ func TestWriteDraft(t *testing.T) {
 	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 3, "v": 21.0}, {"r": 2, "c": 4, "v": 20.0}}}, nil)
 	a.must("POST", "/api/edit", map[string]any{"mapId": "rev_limit", "cells": []map[string]any{{"r": 0, "c": 0, "v": 7100.0}}}, nil)
 
-	for _, bad := range []string{"../x.tune", "a/b.tune", `c:\x.tune`, ".hidden.tune", "con\x00.tune"} {
+	for _, bad := range []string{"../x.tune", "a/b.tune", `c:\x.tune`, ".hidden.tune", "con\x00.tune",
+		"con", "CON.tune", "nul.tune", "Com1.tune", "lpt9.old.tune", "aux .tune"} {
 		if code, _ := a.errorOf("POST", "/api/draft/write", map[string]any{"name": bad, "ack": true}); code != 422 {
 			t.Errorf("name %q accepted", bad)
 		}
@@ -1014,10 +1016,84 @@ func TestFolderWatch(t *testing.T) {
 	if len(st.Logs) != 2 {
 		t.Errorf("manual import: %d logs", len(st.Logs))
 	}
-	for _, bad := range []string{"../secret.csv", "/etc/passwd", `..\x.csv`, ""} {
+	for _, bad := range []string{"../secret.csv", "/etc/passwd", `..\x.csv`, "", "notes.txt", "tuner_log_old", "nul.csv", "COM1.csv", "c:x.csv", "."} {
 		if code, _ := a.errorOf("POST", "/api/watch/import", map[string]any{"name": bad}); code != 422 {
 			t.Errorf("import of %q accepted", bad)
 		}
+	}
+}
+
+// A fault inside a request must come back as an error the page can show, and
+// the program must go on answering afterwards.
+func TestFaultInARequestIsReported(t *testing.T) {
+	h := safely(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/boom" {
+			var m map[string]int
+			m["x"] = 1 // a nil map: the kind of fault a defect would cause
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}))
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/boom?t=secret-token", nil))
+	if rec.Code != 500 || !strings.Contains(rec.Body.String(), `"error"`) || !strings.Contains(rec.Body.String(), "internal error") {
+		t.Errorf("fault: %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(logged.String(), "/boom") || strings.Contains(logged.String(), "secret-token") {
+		t.Errorf("the program's own record of the fault: %q", logged.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/fine", nil))
+	if rec.Code != 200 {
+		t.Errorf("after a fault: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Log files with something other than a units row under the header once made
+// the importer fail outright. They must open, and a file the importer cannot
+// make sense of must be refused with a message, through every way in.
+func TestOddLogFilesDoNotStopTheProgram(t *testing.T) {
+	a := newApp(t)
+	var st testState
+	a.must("POST", "/api/demo", nil, &st)
+	before := len(st.Logs)
+	for i, src := range []string{
+		"Time,Engine Speed,Engine Load\n\n0.0,1000,0.5\n0.1,1100,0.6\n0.2,1200,0.7\n",
+		"Time,Engine Speed,Engine Load\n# a remark\n0.0,1000,0.5\n0.1,1100,0.6\n0.2,1200,0.7\n",
+		"Time,Engine Speed,Engine Load\ns,rpm\n0.0,1000,0.5\n0.1,1100,0.6\n0.2,1200,0.7\n",
+		"Time,Engine Speed,Engine Load,\n0.0,1000,0.5,\n0.1,1100,0.6,\n0.2,1200,0.7,\n",
+	} {
+		if code := a.call("POST", "/api/logs", []byte(src), nil); code != 200 {
+			t.Errorf("odd file %d refused with %d", i, code)
+		}
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != before+4 {
+		t.Fatalf("%d logs open, want %d", len(st.Logs), before+4)
+	}
+	for _, bad := range []string{"", "\n\n\n", "just words\nand more words\n", "Time,RPM\n", "\x00\x01\x02,\x03\n\xff\xfe"} {
+		if code, msg := a.errorOf("POST", "/api/logs", []byte(bad)); code != 422 || msg == "" {
+			t.Errorf("%q: %d %q", bad, code, msg)
+		}
+	}
+	// The same files through the watched folder.
+	dir := t.TempDir()
+	a.must("POST", "/api/watch", map[string]any{"dir": dir, "on": false}, nil)
+	if err := os.WriteFile(filepath.Join(dir, "gap.csv"), []byte("Time,Engine Speed,Engine Load\n\n0.0,1000,0.5\n0.1,1100,0.6\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "words.csv"), []byte("just words\nand more words\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.must("POST", "/api/watch/import", map[string]any{"name": "gap.csv"}, nil)
+	if code, msg := a.errorOf("POST", "/api/watch/import", map[string]any{"name": "words.csv"}); code != 422 || msg == "" {
+		t.Errorf("words.csv: %d %q", code, msg)
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != before+5 {
+		t.Errorf("%d logs open, want %d", len(st.Logs), before+5)
 	}
 }
 
@@ -1337,5 +1413,52 @@ func TestTuneWithMapsFromANewerVersion(t *testing.T) {
 	d.must("GET", "/api/lint", nil, &lf)
 	if sev, detail, ok := lf.find("Maps missing from this file"); !ok || sev != "info" || !strings.Contains(detail, "boost_limit") {
 		t.Errorf("a map missing from the tune is not reported: %q %q %v", sev, detail, ok)
+	}
+}
+
+// An accepted suggestion passes the same absolute limits as a typed value:
+// one value outside the map's range refuses the whole step and leaves the
+// draft as it was.
+func TestSuggestionsPassTheRangeCheck(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/demo", nil, nil)
+	var p testProposal
+	a.must("POST", "/api/autotune/run", map[string]any{"module": "maf"}, &p)
+	if p.View.Pending < 2 {
+		t.Fatalf("the analysis suggests only %d cells", p.View.Pending)
+	}
+	a.sv.mu.Lock()
+	prop := a.sv.s.proposals["maf"]
+	good := prop.Maps[0].Cells[1].New
+	prop.Maps[0].Cells[1].New = 99999
+	a.sv.mu.Unlock()
+
+	if code, msg := a.errorOf("POST", "/api/autotune/apply", map[string]any{"module": "maf"}); code != 422 || !strings.Contains(msg, "outside the range") {
+		t.Fatalf("a suggestion outside the range: %d %q", code, msg)
+	}
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != 0 || st.Draft.CanUndo {
+		t.Errorf("a refused step left changes behind: %+v", st.Draft)
+	}
+	// The other cells can still be accepted one by one.
+	c := prop.Maps[0].Cells[0]
+	a.must("POST", "/api/autotune/apply", map[string]any{"module": "maf", "cells": []map[string]any{{"mapId": prop.Maps[0].MapID, "row": c.Row, "col": c.Col}}}, &p)
+	if len(p.Result.Changes) != 1 {
+		t.Errorf("accepting a sound cell beside a refused one: %d changes", len(p.Result.Changes))
+	}
+	// Not a number at all.
+	a.sv.mu.Lock()
+	prop.Maps[0].Cells[1].New = math.NaN()
+	a.sv.mu.Unlock()
+	if code, _ := a.errorOf("POST", "/api/autotune/apply", map[string]any{"module": "maf"}); code != 422 {
+		t.Errorf("a suggestion that is not a number: %d", code)
+	}
+	a.sv.mu.Lock()
+	prop.Maps[0].Cells[1].New = good
+	a.sv.mu.Unlock()
+	a.must("POST", "/api/autotune/apply", map[string]any{"module": "maf"}, &p)
+	if p.View.Pending != 0 {
+		t.Errorf("after restoring the suggestion %d cells are still pending", p.View.Pending)
 	}
 }

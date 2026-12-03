@@ -234,11 +234,22 @@ func (s *session) setTokens(cells []tune.Change, useNew bool) error {
 			return errors.New("the draft no longer matches the history; nothing was changed")
 		}
 		if err := m.SetText(c.Row, c.Col, tok); err != nil {
+			for _, d := range done {
+				s.draft.Map(d.MapID).SetText(d.Row, d.Col, back2(d, useNew))
+			}
 			return err
 		}
 		done = append(done, c)
 	}
 	return nil
+}
+
+// back2 is the token a cell held before setTokens moved it.
+func back2(c tune.Change, useNew bool) string {
+	if useNew {
+		return c.Old
+	}
+	return c.New
 }
 
 func (s *session) undoLast() (*editGroup, error) {
@@ -346,6 +357,9 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 		if g, ok := d.OnGrid(v); ok {
 			tol := 0.5 * math.Pow(10, -float64(d.Dec))
 			if d.Snap {
+				if g < lo || g > hi {
+					return nil, fmt.Errorf("cell %d,%d: the nearest value the ECU can store (%v) is outside the range this tool accepts for this map (%v to %v %s)", c.R+1, c.C+1, g, lo, hi, d.Units)
+				}
 				if math.Abs(g-v) > 1e-9 {
 					res.Snapped++
 				}
@@ -582,12 +596,22 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 		if dm.ReadOnly != "" {
 			return nil, fmt.Errorf("%s cannot be edited: %s", mc.MapID, dm.ReadOnly)
 		}
+		// A suggestion passes the same absolute limits as a typed value.
+		// The analyses keep to them; this is the last gate before the draft.
+		dd := defSet.Describe(dm)
+		lo, hi := dd.Bounds()
 		for _, c := range mc.Cells {
 			if c.Row < 0 || c.Row >= dm.Rows() || c.Col < 0 || c.Col >= dm.Cols() {
 				return nil, fmt.Errorf("%s: a suggested cell is outside the map", mc.MapID)
 			}
 			if !selected(mc.MapID, c.Row, c.Col) {
 				continue
+			}
+			if !isNumberToken(dm.Text(c.Row, c.Col)) {
+				return nil, fmt.Errorf("%s: cell %d,%d holds %q, which is not a number this tool will replace", dd.Name, c.Row+1, c.Col+1, dm.Text(c.Row, c.Col))
+			}
+			if math.IsNaN(c.New) || math.IsInf(c.New, 0) || c.New < lo || c.New > hi {
+				return nil, fmt.Errorf("%s: the suggestion for cell %d,%d (%v) is outside the range this tool accepts for this map (%v to %v %s). Nothing was changed; run the analysis again, and report this if it repeats", dd.Name, c.Row+1, c.Col+1, c.New, lo, hi, dd.Units)
 			}
 			newTok, err := dm.Format(c.Row, c.Col, c.New)
 			if err != nil {

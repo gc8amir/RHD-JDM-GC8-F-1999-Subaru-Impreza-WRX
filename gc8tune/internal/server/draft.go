@@ -27,6 +27,28 @@ var Checklist = []string{
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()\-]{0,119}$`)
 
+// Windows treats these names as devices whatever extension follows, so a
+// file of that name would be written to the console or a port.
+var deviceName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
+
+// reservedName reports whether Windows would take name for a device.
+func reservedName(name string) bool {
+	stem := name
+	if i := strings.IndexByte(stem, '.'); i >= 0 {
+		stem = stem[:i]
+	}
+	return deviceName.MatchString(strings.TrimSpace(stem))
+}
+
+// usableName reports whether name is a plain file name that means the same
+// file on every system this program runs on.
+func usableName(name string) bool {
+	if !safeName.MatchString(name) || strings.Contains(name, "..") {
+		return false
+	}
+	return !reservedName(name)
+}
+
 type writeRequest struct {
 	Name     string  `json:"name"`
 	Note     string  `json:"note"`
@@ -167,8 +189,8 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".tune") {
 		name += ".tune"
 	}
-	if !safeName.MatchString(name) || strings.Contains(name, "..") {
-		return nil, errors.New("use a plain file name: letters, digits, spaces, dots, dashes, underscores and brackets")
+	if !usableName(name) {
+		return nil, errors.New("use a plain file name: letters, digits, spaces, dots, dashes, underscores and brackets, and not a name Windows keeps for a device (CON, NUL, COM1 and the like)")
 	}
 	dir := filepath.Join(sv.cfg.DataDir, "drafts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -189,7 +211,16 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if err := out.WriteNew(path); err != nil {
 		return nil, err
 	}
-	verified, err := verifyWritten(s.current.File, out, path, commentsEdited)
+	// A fault inside the comparison counts as a failed comparison: the file
+	// must not stay under its name unless every check has passed.
+	verified, err := func() (v []string, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				v, err = nil, fmt.Errorf("the comparison itself failed (%v)", p)
+			}
+		}()
+		return verifyWritten(s.current.File, out, path, commentsEdited)
+	}()
 	if err != nil {
 		// Leave nothing behind that could be mistaken for a good draft.
 		bad := path + ".REJECTED"

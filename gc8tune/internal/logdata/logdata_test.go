@@ -480,3 +480,101 @@ func TestVendorLoggerNames(t *testing.T) {
 		t.Errorf("a second wideband sensor was adopted as %s", k)
 	}
 }
+
+// A line directly under the header that is not a units row (blank, a
+// comment, a stray word, a units row that is too short) must not be read as
+// one; such files once made the importer fail outright.
+func TestLinesUnderTheHeader(t *testing.T) {
+	cases := []struct {
+		name, src string
+		rows      int
+		warn      bool
+		rpmUnits  string
+	}{
+		{"blank line", "Time,RPM,Load\n\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
+		{"comment", "Time,RPM,Load\n# recorded today\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
+		{"stray word", "Time,RPM,Load\nx\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, true, ""},
+		{"short units row", "Time,RPM,Load\ns,rpm\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, true, ""},
+		{"units row", "Time,RPM,Load\ns,rpm,g/rev\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, "rpm"},
+		{"units row with a trailing comma", "Time,RPM,Load\ns,rpm,g/rev,\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, "rpm"},
+		{"trailing comma in the header only", "Time,RPM,Load,\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
+		{"trailing comma in the rows only", "Time,RPM,Load\n0.0,1000,0.5,\n0.1,1100,0.6,\n", 2, false, ""},
+		{"trailing comma everywhere", "Time,RPM,Load,\n0.0,1000,0.5,\n0.1,1100,0.6,\n", 2, false, ""},
+		{"last value empty", "Time,RPM,Load\n0.0,1000,\n0.1,1100,0.6\n", 2, false, ""},
+		{"header is the last line but one", "Time,RPM,Load\n0.0,1000,0.5\n", 1, false, ""},
+	}
+	for _, c := range cases {
+		l, err := ParseCSV("x.csv", []byte(c.src), Options{})
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if l.Len() != c.rows {
+			t.Errorf("%s: %d rows, want %d", c.name, l.Len(), c.rows)
+		}
+		if (len(l.Warnings) > 0) != c.warn {
+			t.Errorf("%s: warnings = %v, want warning: %v", c.name, l.Warnings, c.warn)
+		}
+		rpm := l.Get(RPM)
+		if len(rpm) != c.rows || rpm[0] != 1000 {
+			t.Errorf("%s: rpm = %v", c.name, rpm)
+		}
+		if len(l.Channels) < 2 {
+			t.Errorf("%s: %d channels", c.name, len(l.Channels))
+			continue
+		}
+		for _, ch := range l.Channels {
+			if ch.Key == RPM && ch.SrcUnits != c.rpmUnits {
+				t.Errorf("%s: rpm units read as %q, want %q", c.name, ch.SrcUnits, c.rpmUnits)
+			}
+			if ch.Name == "" {
+				t.Errorf("%s: a column without a name was kept", c.name)
+			}
+		}
+	}
+	// The time column is still found, and clock times still read, when only
+	// that column is kept as text.
+	l, err := ParseCSV("c.csv", []byte("Time,RPM\n\n12:00:00.0,1000\n12:00:00.5,1100\n12:00:01.0,1200\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Len() != 3 || !near(l.Time[2], 1.0, 1e-9) {
+		t.Errorf("clock times: %v", l.Time)
+	}
+}
+
+// Whatever bytes a file holds, reading it must end in a log or an error.
+func FuzzParseCSV(f *testing.F) {
+	for _, s := range []string{
+		"Time,RPM,Load\n0.0,1000,0.5\n0.1,1100,0.6\n",
+		"Time,RPM,Load\n\n0.0,1000,0.5\n",
+		"Time (ms);Engine Speed (rpm)\n0;1000\n100;1100\n",
+		"a\tb\n1\t2\n",
+		"Time,\"Knock, Feedback\"\ns,°\n0,0\n1,-1.4\n",
+		"Time,RPM\n12:00:00,1\n11:59:59,2\n",
+		",,\n,,\n1,2,3\n",
+		"\"\n\"\"\n1,2\n",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		l, err := ParseCSV("f.csv", data, Options{})
+		if err != nil {
+			return
+		}
+		n := l.Len()
+		if len(l.Gap) != n {
+			t.Fatalf("gap flags %d, samples %d", len(l.Gap), n)
+		}
+		for _, c := range l.Channels {
+			if len(c.Data) != n {
+				t.Fatalf("channel %q has %d values, log has %d samples", c.Name, len(c.Data), n)
+			}
+		}
+		for i := 1; i < n; i++ {
+			if l.Time[i] < l.Time[i-1] {
+				t.Fatalf("time goes backwards at sample %d", i)
+			}
+		}
+	})
+}

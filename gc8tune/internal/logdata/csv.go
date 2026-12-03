@@ -126,13 +126,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			continue
 		}
 		for _, d := range []byte{',', ';', '\t'} {
-			f := splitLine(ln, d)
+			f := headerFields(ln, d)
 			if len(f) < 2 || numericShare(f, d) > 0.5 {
 				continue
 			}
 			for k := i + 1; k < len(lines) && k <= i+2; k++ {
-				g := splitLine(lines[k], d)
-				if len(g) == len(f) && numericShare(g, d) >= 0.5 {
+				if g, ok := rowFields(lines[k], d, len(f)); ok && numericShare(g, d) >= 0.5 {
 					hdr, delim = i, d
 					break
 				}
@@ -145,52 +144,22 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	if hdr < 0 {
 		return nil, errors.New("no header row followed by numeric data was found; is this a CSV data log?")
 	}
-	heads := splitLine(lines[hdr], delim)
-	first := hdr + 1
-	var unitRow []string
-	if g := splitLine(lines[first], delim); numericShare(g, delim) < 0.5 {
-		unitRow = g
-		first++
-	}
-
+	heads := headerFields(lines[hdr], delim)
 	ncol := len(heads)
-	cols := make([][]float64, ncol)
-	texts := make([][]string, ncol) // raw text kept for the time column only
-	skipped := 0
-	rows := 0
-	for i := first; i < len(lines); i++ {
-		ln := lines[i]
-		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
-			continue
+	first := hdr + 1
+	// A units row, where there is one, sits directly under the header and
+	// has one field per column. Any other line there (blank, a comment, a
+	// stray word) is left to the row loop below, which skips it.
+	var unitRow []string
+	if first < len(lines) {
+		if g, ok := rowFields(lines[first], delim, ncol); ok && numericShare(g, delim) < 0.5 {
+			unitRow = g
+			first++
 		}
-		f := splitLine(ln, delim)
-		if len(f) != ncol {
-			// A trailing delimiter adds one empty field; accept that.
-			if len(f) == ncol+1 && strings.TrimSpace(f[ncol]) == "" {
-				f = f[:ncol]
-			} else {
-				skipped++
-				continue
-			}
-		}
-		if rows >= maxRows {
-			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read", maxRows))
-			break
-		}
-		for c := 0; c < ncol; c++ {
-			cols[c] = append(cols[c], parseNumber(f[c], delim))
-			texts[c] = append(texts[c], f[c])
-		}
-		rows++
-	}
-	if rows == 0 {
-		return nil, errors.New("the file has a header but no data rows")
-	}
-	if skipped > 0 {
-		l.Warnings = append(l.Warnings, fmt.Sprintf("%d row(s) with a different number of fields were skipped", skipped))
 	}
 
-	// Time column.
+	// Names, units and the time column come from the header alone, so they
+	// are settled before the rows are read.
 	tcol := -1
 	names := make([]string, ncol)
 	units := make([]string, ncol)
@@ -206,8 +175,42 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			tcol = c
 		}
 	}
-	l.Time, l.Gap = buildTime(l, tcol, cols, texts, units, rows)
-	texts = nil
+
+	cols := make([][]float64, ncol)
+	var timeText []string // the time column as written, for clock times
+	skipped := 0
+	rows := 0
+	for i := first; i < len(lines); i++ {
+		ln := lines[i]
+		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
+			continue
+		}
+		f, ok := rowFields(ln, delim, ncol)
+		if !ok {
+			skipped++
+			continue
+		}
+		if rows >= maxRows {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read", maxRows))
+			break
+		}
+		for c := 0; c < ncol; c++ {
+			cols[c] = append(cols[c], parseNumber(f[c], delim))
+		}
+		if tcol >= 0 {
+			timeText = append(timeText, f[tcol])
+		}
+		rows++
+	}
+	if rows == 0 {
+		return nil, errors.New("the file has a header but no data rows")
+	}
+	if skipped > 0 {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("%d row(s) with a different number of fields were skipped", skipped))
+	}
+
+	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows)
+	timeText = nil
 
 	// Channels.
 	taken := map[string]string{}
@@ -322,7 +325,7 @@ func canonicalise(ch *Channel, key string) error {
 	return nil
 }
 
-func buildTime(l *Log, tcol int, cols [][]float64, texts [][]string, units []string, rows int) ([]float64, []bool) {
+func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []string, rows int) ([]float64, []bool) {
 	t := make([]float64, rows)
 	gap := make([]bool, rows)
 	if tcol < 0 {
@@ -336,14 +339,14 @@ func buildTime(l *Log, tcol int, cols [][]float64, texts [][]string, units []str
 	// Clock times such as 12:34:56.789.
 	clock := 0
 	for i := 0; i < rows && i < 50; i++ {
-		if _, ok := parseClock(texts[tcol][i]); ok {
+		if _, ok := parseClock(timeText[i]); ok {
 			clock++
 		}
 	}
 	k := 1.0
 	if clock > 0 && clock >= min(rows, 50)/2 {
 		for i := 0; i < rows; i++ {
-			if v, ok := parseClock(texts[tcol][i]); ok {
+			if v, ok := parseClock(timeText[i]); ok {
 				raw[i] = v
 			} else {
 				raw[i] = math.NaN()
@@ -450,6 +453,27 @@ func parseClock(s string) (float64, bool) {
 		total = total*60 + v
 	}
 	return total, true
+}
+
+// headerFields splits a header line. A delimiter at the end of the line
+// leaves an empty last field, which is not a column.
+func headerFields(ln string, delim byte) []string {
+	f := splitLine(ln, delim)
+	if n := len(f); n > 1 && strings.TrimSpace(f[n-1]) == "" {
+		f = f[:n-1]
+	}
+	return f
+}
+
+// rowFields splits a line under the header and reports whether it has one
+// field per column. One extra empty field from a trailing delimiter is
+// accepted and dropped.
+func rowFields(ln string, delim byte, ncol int) ([]string, bool) {
+	f := splitLine(ln, delim)
+	if len(f) == ncol+1 && strings.TrimSpace(f[ncol]) == "" {
+		f = f[:ncol]
+	}
+	return f, len(f) == ncol
 }
 
 // splitLine splits one CSV line, honouring double quotes.

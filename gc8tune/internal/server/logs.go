@@ -2,8 +2,11 @@ package server
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -72,8 +75,39 @@ func logView(e *logEntry) *logData {
 	return ld
 }
 
+// parseLog reads a log file's bytes. A log is whatever another program wrote,
+// so a fault while reading one is reported like any other unreadable file
+// and never ends the program, which may be holding an unsaved draft.
+func parseLog(name string, data []byte) (l *logdata.Log, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("internal error while reading %s: %v\n%s", name, v, debug.Stack())
+			l, err = nil, fmt.Errorf("its layout is one this program fails on (%v); that is a defect in gc8tune, please report it", v)
+		}
+	}()
+	return logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes})
+}
+
+// readLog reads a log file from disk, refusing one that is larger than the
+// limit even if it grew after it was listed.
+func readLog(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxLogBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxLogBytes {
+		return nil, fmt.Errorf("%s is larger than %d MB", filepath.Base(path), maxLogBytes>>20)
+	}
+	return data, nil
+}
+
 func (s *session) importLog(name, source, key string, data []byte) (*logEntry, error) {
-	l, err := logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes})
+	l, err := parseLog(name, data)
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read as a log: %w", name, err)
 	}
@@ -165,7 +199,7 @@ func (sv *Server) scan() {
 			continue
 		}
 		path := filepath.Join(w.Dir, f.Name)
-		data, err := os.ReadFile(path)
+		data, err := readLog(path)
 		if err != nil {
 			w.Error = err.Error()
 			continue
@@ -188,25 +222,41 @@ func (sv *Server) watchLoop() {
 		case <-sv.done:
 			return
 		case <-t.C:
-			sv.scan()
+			sv.scanSafely()
 		}
 	}
 }
 
-// importFromFolder opens one file of the watched folder by name.
+// scanSafely keeps a fault in one look at the folder from ending the
+// program: this loop runs on its own, outside any request.
+func (sv *Server) scanSafely() {
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("internal error while looking for new logs: %v\n%s", v, debug.Stack())
+		}
+	}()
+	sv.scan()
+}
+
+// importFromFolder opens one file of the watched folder by name. Only what
+// the folder list offers is accepted: a plain name ending in .csv.
 func (sv *Server) importFromFolder(name string) (*logEntry, error) {
-	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) {
-		return nil, fmt.Errorf("not a file name")
+	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\:`) ||
+		!strings.EqualFold(filepath.Ext(name), ".csv") || reservedName(name) {
+		return nil, fmt.Errorf("not the name of a log file in this folder")
 	}
 	path := filepath.Join(sv.watch.Dir, name)
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if fi.Size() > maxLogBytes {
-		return nil, fmt.Errorf("%s is too large", name)
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", name)
 	}
-	data, err := os.ReadFile(path)
+	if fi.Size() > maxLogBytes {
+		return nil, fmt.Errorf("%s is larger than %d MB", name, maxLogBytes>>20)
+	}
+	data, err := readLog(path)
 	if err != nil {
 		return nil, err
 	}
