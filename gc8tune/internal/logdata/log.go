@@ -1,0 +1,296 @@
+// Package logdata reads data logs (CSV) into a common vocabulary of channels
+// and units, so that every analysis works the same way whichever program
+// recorded the log.
+package logdata
+
+import (
+	"math"
+	"sort"
+)
+
+// StandardBaro is the atmospheric pressure assumed when a log has no
+// barometric channel, kPa.
+const StandardBaro = 101.325
+
+// Channel is one column of a log.
+type Channel struct {
+	Name     string    // column name as written in the file, without units
+	SrcUnits string    // units as written in the file
+	Key      string    // canonical key, or "" when the column is not mapped
+	Units    string    // units of Data: canonical when Key is set, else SrcUnits
+	Note     string    // conversion or assumption applied while importing
+	Derived  bool      // computed from other channels rather than read from the file
+	Data     []float64 // one value per sample; NaN when missing
+}
+
+// Log is a time series of channels sampled together.
+type Log struct {
+	Name     string
+	Time     []float64 // seconds from the first sample, never decreasing
+	Gap      []bool    // Gap[i] reports a discontinuity between sample i-1 and i
+	Channels []*Channel
+	Warnings []string
+
+	byKey map[string]*Channel
+}
+
+// Len returns the number of samples.
+func (l *Log) Len() int { return len(l.Time) }
+
+// Duration returns the logged time span in seconds.
+func (l *Log) Duration() float64 {
+	if len(l.Time) == 0 {
+		return 0
+	}
+	return l.Time[len(l.Time)-1] - l.Time[0]
+}
+
+// Channel returns the channel mapped to a canonical key, or nil.
+func (l *Log) Channel(key string) *Channel {
+	if l.byKey == nil {
+		l.reindex()
+	}
+	return l.byKey[key]
+}
+
+// Get returns the samples of a canonical channel, or nil when the log does
+// not have it.
+func (l *Log) Get(key string) []float64 {
+	if c := l.Channel(key); c != nil {
+		return c.Data
+	}
+	return nil
+}
+
+// Has reports whether the log has every listed canonical channel.
+func (l *Log) Has(keys ...string) bool {
+	for _, k := range keys {
+		if l.Channel(k) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Missing returns the listed canonical channels the log does not have.
+func (l *Log) Missing(keys ...string) []string {
+	var out []string
+	for _, k := range keys {
+		if l.Channel(k) == nil {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// Keys returns the canonical keys present, sorted.
+func (l *Log) Keys() []string {
+	if l.byKey == nil {
+		l.reindex()
+	}
+	out := make([]string, 0, len(l.byKey))
+	for k := range l.byKey {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (l *Log) reindex() {
+	l.byKey = map[string]*Channel{}
+	for _, c := range l.Channels {
+		if c.Key != "" {
+			if _, dup := l.byKey[c.Key]; !dup {
+				l.byKey[c.Key] = c
+			}
+		}
+	}
+}
+
+// Add appends a channel and makes it available by key. A key that is already
+// taken is cleared on the new channel so the first mapping stays in effect.
+func (l *Log) Add(c *Channel) {
+	if l.byKey == nil {
+		l.reindex()
+	}
+	if c.Key != "" {
+		if _, dup := l.byKey[c.Key]; dup {
+			c.Key = ""
+		} else {
+			l.byKey[c.Key] = c
+		}
+	}
+	l.Channels = append(l.Channels, c)
+}
+
+// SampleInterval returns the median time between consecutive samples,
+// ignoring gaps, or 0 when it cannot be determined.
+func (l *Log) SampleInterval() float64 {
+	var d []float64
+	for i := 1; i < len(l.Time); i++ {
+		if l.Gap != nil && l.Gap[i] {
+			continue
+		}
+		if dt := l.Time[i] - l.Time[i-1]; dt > 0 {
+			d = append(d, dt)
+		}
+	}
+	if len(d) == 0 {
+		return 0
+	}
+	sort.Float64s(d)
+	return d[len(d)/2]
+}
+
+// Rate returns the time derivative of a channel (units per second) using
+// central differences. Samples next to a gap, and samples whose neighbours are
+// missing, are NaN: a rate is never computed across a discontinuity.
+func (l *Log) Rate(key string) []float64 {
+	v := l.Get(key)
+	if v == nil {
+		return nil
+	}
+	n := len(v)
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = math.NaN()
+	}
+	gap := func(i int) bool { return l.Gap != nil && i >= 0 && i < n && l.Gap[i] }
+	for i := 0; i < n; i++ {
+		lo, hi := i-1, i+1
+		if lo < 0 || gap(i) {
+			lo = i
+		}
+		if hi >= n || gap(hi) {
+			hi = i
+		}
+		if lo == hi {
+			continue
+		}
+		dt := l.Time[hi] - l.Time[lo]
+		if dt <= 0 || math.IsNaN(v[hi]) || math.IsNaN(v[lo]) {
+			continue
+		}
+		out[i] = (v[hi] - v[lo]) / dt
+	}
+	return out
+}
+
+// Shifted returns a channel as it would read if it had been recorded delay
+// seconds earlier: out[i] is the value the channel shows at Time[i]+delay.
+// It compensates for sensors that report late, such as a wideband mounted
+// downstream of the turbine. Values are linearly interpolated and are NaN
+// where the shifted time falls outside the segment.
+func (l *Log) Shifted(key string, delay float64) []float64 {
+	v := l.Get(key)
+	if v == nil {
+		return nil
+	}
+	n := len(v)
+	out := make([]float64, n)
+	if delay == 0 {
+		copy(out, v)
+		return out
+	}
+	// Segment boundaries: a shifted lookup never crosses a gap.
+	segEnd := make([]int, n) // last index of the segment containing i
+	segStart := make([]int, n)
+	start := 0
+	for i := 0; i < n; i++ {
+		if i > 0 && l.Gap != nil && l.Gap[i] {
+			for j := start; j < i; j++ {
+				segEnd[j] = i - 1
+			}
+			start = i
+		}
+		segStart[i] = start
+	}
+	for j := start; j < n; j++ {
+		segEnd[j] = n - 1
+	}
+	j := 0
+	for i := 0; i < n; i++ {
+		t := l.Time[i] + delay
+		lo, hi := segStart[i], segEnd[i]
+		if t < l.Time[lo] || t > l.Time[hi] {
+			out[i] = math.NaN()
+			continue
+		}
+		if j < lo {
+			j = lo
+		}
+		if j > hi-1 {
+			j = hi - 1
+		}
+		if j < lo {
+			j = lo
+		}
+		for j > lo && l.Time[j] > t {
+			j--
+		}
+		for j < hi-1 && l.Time[j+1] < t {
+			j++
+		}
+		if lo == hi {
+			out[i] = v[lo]
+			continue
+		}
+		t0, t1 := l.Time[j], l.Time[j+1]
+		if t1 <= t0 {
+			out[i] = v[j]
+			continue
+		}
+		f := (t - t0) / (t1 - t0)
+		if f < 0 {
+			f = 0
+		} else if f > 1 {
+			f = 1
+		}
+		out[i] = v[j] + f*(v[j+1]-v[j])
+	}
+	return out
+}
+
+// derive fills in channels that can be computed from the ones present. Each
+// derived channel records what it was computed from.
+func (l *Log) derive() {
+	n := l.Len()
+	mk := func(key, note string, f func(i int) float64) {
+		info, _ := InfoFor(key)
+		c := &Channel{Name: info.Name, Key: key, Units: info.Units, Note: note, Derived: true, Data: make([]float64, n)}
+		for i := 0; i < n; i++ {
+			c.Data[i] = f(i)
+		}
+		l.Add(c)
+	}
+	baro := l.Get(Baro)
+	baroAt := func(i int) float64 {
+		if baro != nil && !math.IsNaN(baro[i]) && baro[i] > 50 && baro[i] < 110 {
+			return baro[i]
+		}
+		return StandardBaro
+	}
+	baroNote := "logged atmospheric pressure"
+	if baro == nil {
+		baroNote = "standard atmosphere (101.3 kPa); no atmospheric pressure channel in the log"
+	}
+	if m := l.Get(MAP); m != nil && !l.Has(Boost) {
+		mk(Boost, "manifold absolute pressure minus "+baroNote, func(i int) float64 { return m[i] - baroAt(i) })
+	} else if b := l.Get(Boost); b != nil && !l.Has(MAP) {
+		mk(MAP, "relative pressure plus "+baroNote, func(i int) float64 { return b[i] + baroAt(i) })
+	}
+	rpm := l.Get(RPM)
+	if maf := l.Get(MAF); maf != nil && rpm != nil && !l.Has(Load) {
+		mk(Load, "mass airflow × 60 ÷ engine speed", func(i int) float64 {
+			if !(rpm[i] > 0) {
+				return math.NaN()
+			}
+			return maf[i] * 60 / rpm[i]
+		})
+	} else if load := l.Get(Load); load != nil && rpm != nil && !l.Has(MAF) {
+		mk(MAF, "engine load × engine speed ÷ 60", func(i int) float64 { return load[i] * rpm[i] / 60 })
+	}
+	if pw := l.Get(InjPW); pw != nil && rpm != nil && !l.Has(InjDuty) {
+		mk(InjDuty, "pulse width × engine speed ÷ 1200 (one injection per cycle)", func(i int) float64 { return pw[i] * rpm[i] / 1200 })
+	}
+}

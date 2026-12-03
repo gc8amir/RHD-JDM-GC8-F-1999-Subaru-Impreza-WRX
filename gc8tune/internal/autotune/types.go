@@ -1,0 +1,248 @@
+// Package autotune turns data logs into suggested changes to a tune. Every
+// suggestion carries the evidence it rests on, nothing is applied until the
+// caller asks, and each pass is limited in how far it may move a cell.
+//
+// The modules work from what the stock sensors of this car can show: fuel
+// trims for the MAF calibration, knock retard for ignition timing, and the
+// wastegate correction for boost control. Open-loop fuelling is only judged
+// when a wideband channel is present.
+package autotune
+
+import (
+	"fmt"
+	"math"
+	"sort"
+
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/tune"
+)
+
+// Severity levels of a finding.
+const (
+	Info   = "info"
+	Warn   = "warn"
+	Danger = "danger"
+)
+
+// Finding is an observation about the logs or the tune that the user should
+// read. Findings never change the tune by themselves.
+type Finding struct {
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	MapID    string `json:"mapId,omitempty"`
+}
+
+// Evidence summarises the log samples attributed to one table cell.
+type Evidence struct {
+	Weight  float64 `json:"weight"`  // sample-equivalents
+	Seconds float64 `json:"seconds"` // time spent on the cell
+	Mean    float64 `json:"mean"`    // mean of the measured quantity
+	Std     float64 `json:"std"`
+	Min     float64 `json:"min"`
+	Max     float64 `json:"max"`
+	Events  float64 `json:"events,omitempty"` // discrete events (knock)
+}
+
+// CellChange is a suggested new value for one cell.
+type CellChange struct {
+	Row    int     `json:"row"`
+	Col    int     `json:"col"`
+	Old    float64 `json:"old"`
+	New    float64 `json:"new"`
+	Reason string  `json:"reason"`
+}
+
+// MapChange holds the suggestions and evidence for one map.
+type MapChange struct {
+	MapID    string       `json:"mapId"`
+	Quantity string       `json:"quantity"` // what Evidence.Mean measures, e.g. "fuel trim %"
+	Cells    []CellChange `json:"cells"`
+	Evidence [][]Evidence `json:"evidence"` // rows × cols, same shape as the map
+}
+
+// Proposal is the output of one auto-tune module.
+type Proposal struct {
+	Module   string         `json:"module"`
+	Title    string         `json:"title"`
+	Summary  string         `json:"summary"`
+	Maps     []*MapChange   `json:"maps"`
+	Findings []Finding      `json:"findings"`
+	Samples  SampleCounts   `json:"samples"`
+	Options  any            `json:"options"`
+	Extra    map[string]any `json:"extra,omitempty"`
+}
+
+// SampleCounts explains what happened to the log samples a module looked at.
+type SampleCounts struct {
+	Total    int            `json:"total"`
+	Used     int            `json:"used"`
+	Rejected map[string]int `json:"rejected"` // reason → count
+}
+
+func (s *SampleCounts) reject(reason string) {
+	if s.Rejected == nil {
+		s.Rejected = map[string]int{}
+	}
+	s.Rejected[reason]++
+}
+
+func (p *Proposal) find(sev, title, format string, a ...any) {
+	p.Findings = append(p.Findings, Finding{Severity: sev, Title: title, Detail: fmt.Sprintf(format, a...)})
+}
+
+// Changes returns the number of cells the proposal would change.
+func (p *Proposal) Changes() int {
+	n := 0
+	for _, m := range p.Maps {
+		n += len(m.Cells)
+	}
+	return n
+}
+
+// Apply writes a proposal's cell changes into a tune. Values are stored with
+// the file's own number of decimals, so the stored value can differ slightly
+// from the suggestion; the returned changes list what was actually written.
+// Cells whose stored text does not change are left out.
+func Apply(t *tune.File, p *Proposal) ([]tune.Change, error) {
+	var out []tune.Change
+	for _, mc := range p.Maps {
+		m := t.Map(mc.MapID)
+		if m == nil {
+			return out, fmt.Errorf("map %q is not in the tune", mc.MapID)
+		}
+		for _, c := range mc.Cells {
+			if c.Row < 0 || c.Row >= m.Rows() || c.Col < 0 || c.Col >= m.Cols() {
+				return out, fmt.Errorf("%s: cell %d,%d is outside the map", mc.MapID, c.Row, c.Col)
+			}
+			oldTok, oldVal := m.Text(c.Row, c.Col), m.Value(c.Row, c.Col)
+			tok, err := m.Set(c.Row, c.Col, c.New)
+			if err != nil {
+				return out, fmt.Errorf("%s[%d][%d]: %w", mc.MapID, c.Row, c.Col, err)
+			}
+			if tok != oldTok {
+				out = append(out, tune.Change{MapID: mc.MapID, Row: c.Row, Col: c.Col, Old: oldTok, New: tok, OldValue: oldVal, NewValue: m.Value(c.Row, c.Col)})
+			}
+		}
+	}
+	return out, nil
+}
+
+// prepared holds per-sample helpers computed once per log.
+type prepared struct {
+	log   *logdata.Log
+	n     int
+	dt    []float64 // time represented by each sample, seconds
+	quiet []float64 // seconds since the last transient (throttle or airflow)
+}
+
+// prepare computes sample durations and time-since-transient. A transient is
+// a throttle movement faster than tpsRate (%/s) or an airflow change faster
+// than airRate (fraction of the reading per second).
+func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
+	n := l.Len()
+	p := &prepared{log: l, n: n, dt: make([]float64, n), quiet: make([]float64, n)}
+	typ := l.SampleInterval()
+	if typ <= 0 {
+		typ = 0.1
+	}
+	for i := 0; i < n; i++ {
+		d := typ
+		if i+1 < n && !l.Gap[i+1] {
+			if v := l.Time[i+1] - l.Time[i]; v > 0 && v < 5*typ {
+				d = v
+			}
+		}
+		p.dt[i] = d
+	}
+	tr := l.Rate(logdata.TPS)
+	var ar []float64
+	air := l.Get(logdata.MAF)
+	if air == nil {
+		air = l.Get(logdata.MAFVolts)
+	}
+	if air != nil {
+		key := logdata.MAF
+		if l.Get(logdata.MAF) == nil {
+			key = logdata.MAFVolts
+		}
+		ar = l.Rate(key)
+	}
+	q := 0.0
+	for i := 0; i < n; i++ {
+		if l.Gap[i] {
+			q = 0
+		}
+		transient := false
+		if tr != nil && !math.IsNaN(tr[i]) && math.Abs(tr[i]) > tpsRate {
+			transient = true
+		}
+		if ar != nil && !math.IsNaN(ar[i]) && air[i] > 0 && math.Abs(ar[i])/math.Max(air[i], 1) > airRate {
+			transient = true
+		}
+		if transient {
+			q = 0
+		} else if i > 0 {
+			q += l.Time[i] - l.Time[i-1]
+		}
+		p.quiet[i] = q
+	}
+	return p
+}
+
+// active reports, for each sample, whether a channel is moving: its range
+// over a window of ±half seconds exceeds minRange. Short-term fuel trim that
+// sits perfectly still means the ECU is not correcting, i.e. open loop.
+func active(l *logdata.Log, v []float64, half, minRange float64) []bool {
+	n := len(v)
+	out := make([]bool, n)
+	lo := 0
+	hi := 0
+	for i := 0; i < n; i++ {
+		for lo < i && (l.Time[i]-l.Time[lo] > half) {
+			lo++
+		}
+		if hi < i {
+			hi = i
+		}
+		for hi+1 < n && l.Time[hi+1]-l.Time[i] <= half {
+			hi++
+		}
+		mn, mx := math.Inf(1), math.Inf(-1)
+		for j := lo; j <= hi; j++ {
+			if math.IsNaN(v[j]) {
+				continue
+			}
+			mn, mx = math.Min(mn, v[j]), math.Max(mx, v[j])
+		}
+		out[i] = mx-mn > minRange
+	}
+	return out
+}
+
+func nan(v ...float64) bool {
+	for _, x := range v {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func at(v []float64, i int) float64 {
+	if v == nil {
+		return math.NaN()
+	}
+	return v[i]
+}
+
+func roundStep(x, step float64) float64 { return math.Round(x/step) * step }
+
+func sortedKeys(m map[string]int) []string {
+	k := make([]string, 0, len(m))
+	for s := range m {
+		k = append(k, s)
+	}
+	sort.Strings(k)
+	return k
+}
