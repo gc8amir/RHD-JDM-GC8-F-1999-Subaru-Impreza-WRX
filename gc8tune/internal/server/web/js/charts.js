@@ -175,23 +175,35 @@ export class XYChart {
     for (const t of ticks) padL = Math.max(padL, ctx.measureText(tf(t)).width);
     padL += 12 + (o.yLabel ? 16 : 0);
     const lineSeries = o.series.filter((s) => s.type !== 'bars' && s.type !== 'points');
-    let padR = 14;
-    if (o.directLabels) {
-      let m = 0;
-      for (const s of lineSeries) m = Math.max(m, ctx.measureText(s.name).width);
-      padR += m + 12;
-    }
     const padT = 10;
     const padB = 24 + (o.xLabel ? 16 : 0);
-    const pw = Math.max(10, w - padL - padR);
     const ph = Math.max(10, H - padT - padB);
+    const yp = (v) => padT + (1 - (v - lo) / (hi - lo)) * ph;
+    // Names at the line ends are only drawn when the ends are far enough
+    // apart to tell which name belongs to which line; the legend above the
+    // chart always carries them. Room on the right is kept only when the
+    // names will be there.
+    let ends = [];
+    if (o.directLabels && lineSeries.length <= 4) {
+      for (const s of lineSeries) {
+        for (let i = n - 1; i >= 0; i--) if (finite(s.y[i])) { ends.push({ s, y: yp(s.y[i]), i }); break; }
+      }
+      ends.sort((a, b) => a.y - b.y);
+      for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) { ends = []; break; }
+    }
+    let padR = 14;
+    if (ends.length) {
+      let m = 0;
+      for (const e of ends) m = Math.max(m, ctx.measureText(e.s.name).width);
+      padR += m + 12;
+    }
+    const pw = Math.max(10, w - padL - padR);
     const band = pw / Math.max(1, n);
     const numeric = !!o.x && n > 1 && o.x.every(finite) && (o.x[n - 1] - o.x[0]) !== 0 && !o.series.some((s) => s.type === 'bars');
     const xp = (i) => {
       if (numeric) return padL + ((o.x[i] - o.x[0]) / (o.x[n - 1] - o.x[0])) * pw;
       return padL + band * (i + 0.5);
     };
-    const yp = (v) => padT + (1 - (v - lo) / (hi - lo)) * ph;
     this.geom = { xp, n, padL, pw, padT, ph };
 
     // grid and y ticks
@@ -293,21 +305,12 @@ export class XYChart {
       ctx.fill();
     }
 
-    // direct labels at the line ends, only when they do not collide
-    if (o.directLabels && lineSeries.length <= 4) {
-      const ends = [];
-      for (const s of lineSeries) {
-        for (let i = n - 1; i >= 0; i--) if (finite(s.y[i])) { ends.push({ s, y: yp(s.y[i]), x: xp(i) }); break; }
-      }
-      ends.sort((a, b) => a.y - b.y);
-      let ok = ends.length > 0;
-      for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ok = false;
-      if (ok) {
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = tk.text2;
-        for (const e of ends) ctx.fillText(e.s.name, e.x + 10, e.y);
-      }
+    // names at the line ends (see above for when)
+    if (ends.length) {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = tk.text2;
+      for (const e of ends) ctx.fillText(e.s.name, xp(e.i) + 10, e.y);
     }
 
     // hover: a hairline at the nearest position, markers lifted
