@@ -57,8 +57,57 @@ type Map struct {
 	IsAxis  bool     `json:"isAxis,omitempty"` // the map holds breakpoints for other maps
 	Known   bool     `json:"known"`            // false for maps this tool has no definition for
 
+	// Step and Grid describe the values the ECU appears able to store for
+	// this map, worked out from the values in the published base maps. Snap
+	// says the inference is firm enough to round new values onto the grid;
+	// without it the grid is only used for a warning.
+	Step    float64   `json:"step,omitempty"`
+	Grid    string    `json:"grid,omitempty"` // "recip256": value = 256/(256+k)
+	Snap    bool      `json:"snap,omitempty"`
+	Mirror  []string  `json:"mirror,omitempty"`  // variant maps normally kept identical to this one
+	Special []Special `json:"special,omitempty"` // values with a meaning of their own
+
 	axisName    string
 	axisChannel string
+}
+
+// Special is a stored value that stands for something other than a setting.
+type Special struct {
+	Value float64 `json:"v"`
+	Note  string  `json:"note"`
+}
+
+// OnGrid returns the value nearest to v that the ECU appears able to store,
+// and whether a grid is known for this map at all.
+func (m *Map) OnGrid(v float64) (float64, bool) {
+	switch {
+	case m.Grid == "recip256":
+		if !(v > 0) {
+			return v, true
+		}
+		k := math.Round(256/v - 256)
+		if k < 0 {
+			k = 0
+		}
+		if k > 255 {
+			k = 255
+		}
+		return 256 / (256 + k), true
+	case m.Step > 0:
+		return math.Round(v/m.Step) * m.Step, true
+	}
+	return v, false
+}
+
+// SpecialNote returns the note for a stored value that has a meaning of its
+// own (for example "limiter switched off"), or "".
+func (m *Map) SpecialNote(v float64) string {
+	for _, s := range m.Special {
+		if math.Abs(s.Value-v) < 1e-9 {
+			return s.Note
+		}
+	}
+	return ""
 }
 
 // Rows and Cols give the shape the definition expects.
@@ -105,20 +154,25 @@ type rawAxis struct {
 }
 
 type rawMap struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Cat     string   `json:"cat"`
-	Units   string   `json:"units"`
-	Dec     int      `json:"dec"`
-	Desc    string   `json:"desc"`
-	X       string   `json:"x"`
-	Y       string   `json:"y"`
-	Flag    bool     `json:"flag"`
-	Variant string   `json:"variant"`
-	Twin    string   `json:"twin"`
-	Min     *float64 `json:"min"`
-	Max     *float64 `json:"max"`
-	Axis    *rawAxis `json:"axis"`
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Cat     string    `json:"cat"`
+	Units   string    `json:"units"`
+	Dec     int       `json:"dec"`
+	Desc    string    `json:"desc"`
+	X       string    `json:"x"`
+	Y       string    `json:"y"`
+	Flag    bool      `json:"flag"`
+	Variant string    `json:"variant"`
+	Twin    string    `json:"twin"`
+	Min     *float64  `json:"min"`
+	Max     *float64  `json:"max"`
+	Axis    *rawAxis  `json:"axis"`
+	Step    float64   `json:"step"`
+	Grid    string    `json:"grid"`
+	Snap    bool      `json:"snap"`
+	Mirror  []string  `json:"mirror"`
+	Special []Special `json:"special"`
 }
 
 type rawSet struct {
@@ -202,7 +256,16 @@ func parse(data []byte) (*Set, error) {
 		if !cats[rm.Cat] {
 			return nil, fmt.Errorf("map %q: unknown category %q", rm.ID, rm.Cat)
 		}
-		m := &Map{ID: rm.ID, Name: rm.Name, Cat: rm.Cat, Units: rm.Units, Dec: rm.Dec, Desc: rm.Desc, Flag: rm.Flag, Variant: rm.Variant, Twin: rm.Twin, Min: rm.Min, Max: rm.Max, Known: true}
+		m := &Map{ID: rm.ID, Name: rm.Name, Cat: rm.Cat, Units: rm.Units, Dec: rm.Dec, Desc: rm.Desc, Flag: rm.Flag, Variant: rm.Variant, Twin: rm.Twin, Min: rm.Min, Max: rm.Max, Known: true,
+			Step: rm.Step, Grid: rm.Grid, Snap: rm.Snap, Mirror: rm.Mirror, Special: rm.Special}
+		if m.Grid != "" && m.Grid != "recip256" {
+			return nil, fmt.Errorf("map %q: unknown grid %q", rm.ID, m.Grid)
+		}
+		for _, id := range m.Mirror {
+			if _, ok := raws[id]; !ok {
+				return nil, fmt.Errorf("map %q: mirror %q is not defined", rm.ID, id)
+			}
+		}
 		var err error
 		if m.X, err = axis(rm.ID, rm.X); err != nil {
 			return nil, err

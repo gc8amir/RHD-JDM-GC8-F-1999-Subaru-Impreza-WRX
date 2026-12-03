@@ -1,6 +1,7 @@
 package defs
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,6 +58,25 @@ func TestEmbeddedDefinitions(t *testing.T) {
 	maf := s.Map("maf_scale")
 	if maf == nil || maf.X == nil || maf.X.Count != 64 || maf.X.Values[1] != 0.08 || maf.X.Values[63] != 5.04 || maf.X.Channel != "maf_v" {
 		t.Errorf("maf_scale axis = %+v", maf.X)
+	}
+	// Grids.
+	if v, ok := s.Map("wg_base").OnGrid(35.0); !ok || math.Abs(v-35.15625) > 1e-9 {
+		t.Errorf("wg_base grid: 35.0 -> %v, %v", v, ok)
+	}
+	if v, ok := s.Map("pe_initial").OnGrid(0.80); !ok || math.Abs(v-256.0/320) > 1e-12 {
+		t.Errorf("pe_initial grid: 0.80 -> %v, %v", v, ok)
+	}
+	if v, _ := s.Map("pe_initial").OnGrid(1.05); v != 1 {
+		t.Errorf("pe_initial grid: 1.05 -> %v, want the lean end of the scale (1.0)", v)
+	}
+	if _, ok := s.Map("maf_scale").OnGrid(12.34); ok {
+		t.Error("maf_scale should have no grid")
+	}
+	if n := s.Map("speed_limit").SpecialNote(510); n == "" {
+		t.Error("speed_limit 510 should be a special value")
+	}
+	if len(s.Map("base_spark_mt").Mirror) != 2 || s.Map("base_spark_mt").Snap {
+		t.Errorf("base_spark_mt: mirror %v snap %v", s.Map("base_spark_mt").Mirror, s.Map("base_spark_mt").Snap)
 	}
 	if !s.Supports("AE481") || s.Supports("AE480") {
 		t.Error("Supports is wrong")
@@ -136,6 +156,13 @@ func TestRealTunes(t *testing.T) {
 					}
 					if v < lo || v > hi {
 						t.Errorf("%s: %s[%d][%d] = %v is outside the bounds %v..%v", filepath.Base(p), m.ID, r, c, v, lo, hi)
+					}
+					// A grid must reproduce every published value exactly,
+					// otherwise it is not the ECU's grid.
+					if g, ok := m.OnGrid(v); ok {
+						if tok, err := tm.Format(r, c, g); err != nil || tok != tm.Text(r, c) {
+							t.Errorf("%s: %s[%d][%d] = %s is not on the map's grid (nearest grid value formats as %s)", filepath.Base(p), m.ID, r, c, tm.Text(r, c), tok)
+						}
 					}
 				}
 			}

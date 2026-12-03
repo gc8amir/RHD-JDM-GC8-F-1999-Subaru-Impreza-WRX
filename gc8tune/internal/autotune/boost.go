@@ -266,7 +266,10 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 				capped++
 				reason += "; held at the maximum duty table"
 			}
-			nv = roundStep(nv, 0.1)
+			nv = storable(cal.Defs.Map(model.WGBase), nv)
+			if nv > old && wmax != nil && r < len(wmax.Z) && c < len(wmax.Z[r]) && nv > wmax.Z[r][c] {
+				nv = old // rounding onto the value grid must not lift it past the ceiling
+			}
 			if nv == old {
 				continue
 			}

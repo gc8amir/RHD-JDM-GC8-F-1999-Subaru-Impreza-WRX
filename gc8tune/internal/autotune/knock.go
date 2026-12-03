@@ -19,7 +19,7 @@ type KnockOptions struct {
 	Step        float64 `json:"step"`        // ° granularity of a change
 	Margin      float64 `json:"margin"`      // ° removed on top of what the ECU needed
 	Target      string  `json:"target"`      // "auto", "base" or "learned": which map gives up the timing
-	MirrorB     bool    `json:"mirrorB"`     // keep map set B identical where it was identical before
+	MirrorB     bool    `json:"mirrorB"`     // keep the variant spark maps identical where they were identical before
 	Advance     bool    `json:"advance"`     // restore timing towards the reference where there is no knock
 	AdvanceStep float64 `json:"advanceStep"` // ° restored per pass
 	AdvanceTime float64 `json:"advanceTime"` // s of knock-free running needed on a cell before restoring
@@ -354,32 +354,15 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.Maps = append(p.Maps, lm)
 	}
 
-	// Keep map set B in step where it was identical.
+	// Keep the variant maps (map set B, traction control) in step where they
+	// were identical.
 	if opt.MirrorB {
-		differs := 0
-		for _, pair := range [][2]string{{model.SparkBase, model.SparkBaseB}, {model.SparkLearned, model.SparkLearnedB}} {
-			src := bm
-			if pair[0] == model.SparkLearned {
-				src = lm
-			}
-			tw := cal.Table(pair[1])
-			if tw == nil || len(src.Cells) == 0 {
-				continue
-			}
-			mc := &MapChange{MapID: pair[1], Quantity: src.Quantity, Evidence: src.Evidence}
-			for _, ch := range src.Cells {
-				if ch.Row < len(tw.Z) && ch.Col < len(tw.Z[ch.Row]) && tw.Z[ch.Row][ch.Col] == ch.Old {
-					mc.Cells = append(mc.Cells, CellChange{Row: ch.Row, Col: ch.Col, Old: ch.Old, New: ch.New, Reason: "kept identical to map set A: " + ch.Reason})
-				} else {
-					differs++
-				}
-			}
-			if len(mc.Cells) > 0 {
-				p.Maps = append(p.Maps, mc)
-			}
+		differs := mirror(p, cal, bm)
+		if len(lm.Cells) > 0 {
+			differs += mirror(p, cal, lm)
 		}
 		if differs > 0 {
-			p.find(Info, "Map set B differs", "%d of the changed cells hold a different value in map set B, so they were not mirrored there. Set B is only used when the calibration is configured to use it; review it separately.", differs)
+			p.find(Info, "Variant maps differ", "%d of the changed cells hold a different value in a variant map (map set B or the traction-control spark map), so they were not repeated there. Those variants are only used when the calibration is configured to use them; review them separately.", differs)
 		}
 	}
 

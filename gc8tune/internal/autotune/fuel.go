@@ -251,7 +251,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 				reason += fmt.Sprintf("; limited to %.0f %% per pass", opt.MaxChange)
 			}
 			old := fb.Z[r][c]
-			nv := roundStep(grid.Clamp(old*(1+d/100), lo, hi), 0.1)
+			nv := storable(cal.Defs.Map(model.FuelBase), grid.Clamp(old*(1+d/100), lo, hi))
 			if nv == old {
 				continue
 			}
@@ -264,6 +264,9 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 		}
 	}
 	p.Maps = []*MapChange{mc}
+	if n := mirror(p, cal, mc); n > 0 {
+		p.find(Info, "Variant map differs", "%d of the changed cells hold a different value in the traction-control fuel map, so they were not repeated there.", n)
+	}
 
 	// Findings.
 	if leanSecs > 0 {

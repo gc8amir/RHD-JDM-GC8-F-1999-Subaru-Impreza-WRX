@@ -12,8 +12,11 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 
+	"gc8tune/internal/defs"
 	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
 	"gc8tune/internal/tune"
 )
 
@@ -237,6 +240,55 @@ func at(v []float64, i int) float64 {
 }
 
 func roundStep(x, step float64) float64 { return math.Round(x/step) * step }
+
+// storable returns v as the tune file will hold it: moved onto the map's
+// value grid where that grid is known firmly, and rounded to the map's
+// decimals the same way the file writer rounds.
+func storable(d *defs.Map, v float64) float64 {
+	if d == nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return v
+	}
+	if d.Snap {
+		if g, ok := d.OnGrid(v); ok {
+			v = g
+		}
+	}
+	out, err := strconv.ParseFloat(strconv.FormatFloat(v, 'f', d.Dec, 64), 64)
+	if err != nil {
+		return v
+	}
+	return out
+}
+
+// mirror repeats a map's changes in its variant maps (for example map set B
+// of the spark tables) wherever the variant held the same value as the main
+// map before the change, so that maps which were identical stay identical.
+// It returns the number of changed cells whose variant differed and was
+// therefore left alone.
+func mirror(p *Proposal, cal *model.Cal, src *MapChange) (differs int) {
+	d := cal.Defs.Map(src.MapID)
+	if d == nil || len(src.Cells) == 0 {
+		return 0
+	}
+	for _, id := range d.Mirror {
+		tw := cal.Table(id)
+		if tw == nil {
+			continue
+		}
+		mc := &MapChange{MapID: id, Quantity: src.Quantity, Evidence: src.Evidence}
+		for _, ch := range src.Cells {
+			if ch.Row < len(tw.Z) && ch.Col < len(tw.Z[ch.Row]) && tw.Z[ch.Row][ch.Col] == ch.Old {
+				mc.Cells = append(mc.Cells, CellChange{Row: ch.Row, Col: ch.Col, Old: ch.Old, New: ch.New, Reason: "kept identical to " + name(cal, src.MapID) + ": " + ch.Reason})
+			} else {
+				differs++
+			}
+		}
+		if len(mc.Cells) > 0 {
+			p.Maps = append(p.Maps, mc)
+		}
+	}
+	return differs
+}
 
 func sortedKeys(m map[string]int) []string {
 	k := make([]string, 0, len(m))
