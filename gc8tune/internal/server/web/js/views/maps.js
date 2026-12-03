@@ -94,7 +94,10 @@ export default {
 
     async function loadTrace() {
       const ids = app.state.logs.map((l) => l.id);
-      const key = mapId + '|' + ids.join(',') + '|' + tunesKey();
+      // The driving is placed on the axes the table shows, so a moved
+      // breakpoint (or its undo) must fetch the placement again.
+      const axes = mv ? [mv.x, mv.y].map((a) => (a && a.values ? a.values.join(',') : '')).join('/') : '';
+      const key = mapId + '|' + ids.join(',') + '|' + tunesKey() + '|' + axes;
       if (!ids.length) { trace = null; traceKey = ''; return; }
       if (key === traceKey) return;
       traceKey = key;

@@ -1817,3 +1817,64 @@ func jsArgument(s string) (arg string, commas int, cond, ok bool) {
 	}
 	return "", 0, false, false
 }
+
+// The shading "where the logs ran" is drawn on the table the map view shows,
+// which has the draft's axes. After a breakpoint is moved the driving must be
+// placed on the moved axis, and back again after an undo.
+func TestTraceFollowsTheDraftAxes(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/demo", nil, nil)
+	type trace struct {
+		Seconds [][]float64 `json:"seconds"`
+		Total   float64     `json:"total"`
+	}
+	get := func() trace {
+		var tv trace
+		a.must("GET", "/api/trace?map=base_spark_mt", nil, &tv)
+		return tv
+	}
+	column := func(tv trace, c int) float64 {
+		sum := 0.0
+		for _, row := range tv.Seconds {
+			sum += row[c]
+		}
+		return sum
+	}
+	before := get()
+	if before.Total <= 0 {
+		t.Fatal("the demonstration drives were not placed on the spark map")
+	}
+	// Find a load breakpoint with driving on both sides and pull it down
+	// almost onto its lower neighbour: less driving then falls between the
+	// two, so the lower column loses time.
+	var ax testMap
+	a.must("GET", "/api/map?id=base_spark_map_index", nil, &ax)
+	c := -1
+	for i := 1; i+1 < len(ax.Draft.Value[0]); i++ {
+		if column(before, i-1) > 5 && column(before, i) > 5 && column(before, i+1) > 5 {
+			c = i
+			break
+		}
+	}
+	if c < 0 {
+		t.Fatal("no load breakpoint with driving around it")
+	}
+	lower, old := *ax.Draft.Value[0][c-1], *ax.Draft.Value[0][c]
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_map_index", "expert": true, "cells": []map[string]any{{"r": 0, "c": c, "v": lower + 0.01}}}, nil)
+	after := get()
+	if math.Abs(after.Total-before.Total) > 1e-6 {
+		t.Errorf("the amount of driving placed changed: %.1f s before, %.1f s after", before.Total, after.Total)
+	}
+	if !(column(after, c-1) < column(before, c-1)-1) {
+		t.Errorf("breakpoint %d moved from %.2f down to %.2f, but the column below it still holds %.1f s (before: %.1f s): the driving was not placed on the draft's axis", c+1, old, lower+0.01, column(after, c-1), column(before, c-1))
+	}
+	a.must("POST", "/api/undo", nil, nil)
+	back := get()
+	for r := range before.Seconds {
+		for cc := range before.Seconds[r] {
+			if math.Abs(back.Seconds[r][cc]-before.Seconds[r][cc]) > 1e-9 {
+				t.Fatalf("after the undo cell %d,%d holds %.3f s, before the edit %.3f s", r, cc, back.Seconds[r][cc], before.Seconds[r][cc])
+			}
+		}
+	}
+}

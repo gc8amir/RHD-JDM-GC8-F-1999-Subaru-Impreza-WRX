@@ -64,7 +64,7 @@ For each file the screen shows the calibration, ROM id and car id stored in it, 
 
 ![The same map shown as draft minus current](img/maps-difference.png)
 
-**Marks in the table.** An orange corner means the draft changed that cell; a green corner means it differs from the reference. **Shading** colours the cells by value (or by difference, in a difference view), or by how long the open logs spent on each cell, which shows which part of a table your driving has reached.
+**Marks in the table.** An orange corner means the draft changed that cell; a green corner means it differs from the reference. **Shading** colours the cells by value (or by difference, in a difference view), or by how long the open logs spent on each cell, which shows which part of a table your driving has reached. The driving is placed on the axes the table shows, which are the draft's; they are the current tune's unless the draft has moved a breakpoint.
 
 ![Shading by time in the open logs, dark theme](img/maps-log-time-dark.png)
 

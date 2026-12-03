@@ -275,13 +275,19 @@ func channelFor(l *logdata.Log, cal *model.Cal, key string) []float64 {
 }
 
 // trace attributes log time to the cells of a map using the same
-// interpolation weights the ECU's table lookup uses. Positions come from the
-// current tune: that is the tune the logs were recorded with.
+// interpolation weights the model's table lookup uses.
+//
+// The breakpoints are those of the draft, because the map view shows the
+// draft's axes: the answer is "which cells of the table on screen does this
+// driving fall on". They are the current tune's breakpoints unless the draft
+// has moved an axis. Engine load and MAF voltage, where a log does not carry
+// them, are worked out with the current tune, which is the tune the logs
+// were recorded with.
 func (s *session) trace(id string, logs []*logdata.Log) (*traceView, error) {
 	if s.draft == nil {
 		return nil, errors.New("no tune is open")
 	}
-	m := s.current.File.Map(id)
+	m := s.draft.Map(id)
 	if m == nil {
 		return nil, fmt.Errorf("the tune has no map %q", id)
 	}
@@ -290,12 +296,12 @@ func (s *session) trace(id string, logs []*logdata.Log) (*traceView, error) {
 	var xs, ys []float64
 	var err error
 	if d.X != nil {
-		if xs, err = defSet.AxisValues(s.current.File, d.X); err != nil {
+		if xs, err = defSet.AxisValues(s.draft, d.X); err != nil {
 			return nil, err
 		}
 	}
 	if d.Y != nil {
-		if ys, err = defSet.AxisValues(s.current.File, d.Y); err != nil {
+		if ys, err = defSet.AxisValues(s.draft, d.Y); err != nil {
 			return nil, err
 		}
 	}
