@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 14:17 UTC.
+Last updated: 2026-12-04, 14:34 UTC.
 
 ## Done
 
@@ -210,17 +210,33 @@ current tune's text exactly.
      zero". (medium)
 
    Ignition analysis:
-   - [ ] A reading that is missing or not understood (knock, fine learning,
+   - [x] A reading that is missing or not understood (knock, fine learning,
      advance multiplier, coolant) is taken as the favourable value: timing
      is restored from a log with empty knock columns, from cold running
      without a coolant column, and knock on rows next to empty rows goes
-     unseen. (high)
-   - [ ] A cell gains timing from driving that never reached it: knock-free
-     time is added up from small interpolation shares. (medium)
-   - [ ] Restored timing copied into map set B or the traction map can go
-     past the reference there. (low)
-   - [ ] With "take the timing from the learned map", the summary and the
-     reasons announce reductions the cells do not make. (low)
+     unseen. (high) Fixed: a missing reading counts as nothing; a knock
+     reading above zero is left out and reported; a knock event is a step
+     back from the last reading that was understood; nothing is restored
+     unless every log holds knock retard, fine learning, multiplier and
+     coolant, with a knock reading on nine rows in ten and none above zero;
+     logs with empty knock columns are refused.
+   - [x] A cell gains timing from driving that never reached it: knock-free
+     time is added up from small interpolation shares. (medium) Fixed: the
+     time counts for the nearest cell only.
+   - [x] Restored timing copied into map set B or the traction map can go
+     past the reference there. (low) Fixed: a copy follows no further than
+     its own reference.
+   - [x] With "take the timing from the learned map", the summary and the
+     reasons announce reductions the cells do not make. (low) Fixed: both
+     state what the cells give up.
+
+   Added while fixing these, not from the review: a knock step is found
+   also when the row it falls on has no engine speed; a log with the fine
+   learning but without the knock retard is used for what it shows and says
+   what it cannot show; a base map already at its lowest value is reported
+   instead of counted as reduced; two neighbouring cells with their own
+   knock-free running are both restored (before, the one that came first in
+   the map shut the other out).
 
    Boost analysis:
    - [ ] Only the peak sample of a pull marks "overshoot", so duty is raised

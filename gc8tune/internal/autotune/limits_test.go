@@ -160,7 +160,12 @@ func TestKnockRestoreNeedsEvidence(t *testing.T) {
 				continue
 			}
 			gained++
-			if ev[c.Row][c.Col].Seconds < 1 {
+			// Knock-free time counts for the cell the engine ran nearest
+			// to, at least 1 s of it. The nearest of the four cells around
+			// an operating point carries a quarter of it or more, so the
+			// time on the cell, which is weighted by that share, is at
+			// least a quarter of a second.
+			if ev[c.Row][c.Col].Seconds < 0.25 {
 				t.Errorf("%s cell %d,%d gains timing with %.2f s of running on it", mc.MapID, c.Row, c.Col, ev[c.Row][c.Col].Seconds)
 			}
 			if c.New-c.Old > 2+1e-9 {

@@ -322,12 +322,20 @@ func storable(d *defs.Map, v float64) float64 {
 // mirror repeats a map's changes in its variant maps (for example map set B
 // of the spark tables) wherever the variant held the same value as the main
 // map before the change, so that maps which were identical stay identical.
+//
+// allowed, when given, has the last word on each repeated value: it gets the
+// variant map, the cell, the old value and the value the main map moves to,
+// and returns the value the variant may move to. That is how a rule the main
+// change obeys (no further than the reference) is kept in the variant, whose
+// reference can hold something else.
+//
 // It returns the number of changed cells whose variant differed and was
-// therefore left alone.
-func mirror(p *Proposal, cal *model.Cal, src *MapChange) (differs int) {
+// therefore left alone, and the number that allowed held back in part or in
+// full.
+func mirror(p *Proposal, cal *model.Cal, src *MapChange, allowed func(id string, row, col int, old, nv float64) float64) (differs, held int) {
 	d := cal.Defs.Map(src.MapID)
 	if d == nil || len(src.Cells) == 0 {
-		return 0
+		return 0, 0
 	}
 	for _, id := range d.Mirror {
 		tw := cal.Table(id)
@@ -336,17 +344,26 @@ func mirror(p *Proposal, cal *model.Cal, src *MapChange) (differs int) {
 		}
 		mc := &MapChange{MapID: id, Quantity: src.Quantity, Evidence: src.Evidence}
 		for _, ch := range src.Cells {
-			if ch.Row < len(tw.Z) && ch.Col < len(tw.Z[ch.Row]) && tw.Z[ch.Row][ch.Col] == ch.Old {
-				mc.Cells = append(mc.Cells, CellChange{Row: ch.Row, Col: ch.Col, Old: ch.Old, New: ch.New, Reason: "kept identical to " + name(cal, src.MapID) + ": " + ch.Reason})
-			} else {
+			if !(ch.Row < len(tw.Z) && ch.Col < len(tw.Z[ch.Row]) && tw.Z[ch.Row][ch.Col] == ch.Old) {
 				differs++
+				continue
+			}
+			nv, reason := ch.New, "kept identical to "+name(cal, src.MapID)+": "+ch.Reason
+			if allowed != nil {
+				if nv = allowed(id, ch.Row, ch.Col, ch.Old, ch.New); nv != ch.New {
+					held++
+					reason = "following " + name(cal, src.MapID) + " as far as the reference holds in this map: " + ch.Reason
+				}
+			}
+			if nv != ch.Old {
+				mc.Cells = append(mc.Cells, CellChange{Row: ch.Row, Col: ch.Col, Old: ch.Old, New: nv, Reason: reason})
 			}
 		}
 		if len(mc.Cells) > 0 {
 			p.Maps = append(p.Maps, mc)
 		}
 	}
-	return differs
+	return differs, held
 }
 
 func sortedKeys(m map[string]int) []string {

@@ -154,8 +154,12 @@ Every time the ECU steps its knock correction, the operating point is noted. Whe
 
 - By default it only removes timing.
 - **Restore timing towards the reference** is off by default. Switched on, it gives timing back only on cells with long knock-free warm running, in small steps, and never past the reference. It needs a reference tune with the same breakpoints on the spark map axes as the current tune; with other breakpoints nothing is restored and the result says why.
-- The timing is taken from the learned advance map first and from the base map after that, unless you choose otherwise.
-- Each change is repeated in the map copies where they held the same value.
+  - Knock-free running counts for the cell the engine ran nearest to, and only on rows that show all of it: a knock retard reading of zero, no learned retard, the advance multiplier at 1 and a warm engine. A reading that is missing counts as nothing, not as zero.
+  - Nothing is restored unless every ticked log holds the knock retard, the fine knock learning, the advance multiplier and the coolant temperature, holds a knock reading on at least nine rows in ten, and holds no knock reading above zero. The result names what is missing.
+  - A cell next to one that knocked, shows retard or loses timing is left alone.
+- A row without a knock reading is neither knock nor knock-free running. The same goes for a knock reading above zero: retard is zero or negative, so such a reading is not understood. The result counts these rows and warns about them; knock on such a row cannot be seen. A knock event is a step back from the last reading that was understood, also when rows without a reading lie between. Logs in which the knock columns are there but empty are refused.
+- The timing is taken from the learned advance map first and from the base map after that, unless you choose otherwise. Where the advance multiplier was below 0.95 at the knock events, or was not read, it is taken from the base map: that timing is in effect whatever the multiplier is. With the learned map chosen as the only target, a cell gives up no more than that map holds there. The summary and the reason on each cell state what the cell gives up, and a warning counts the cells that needed more.
+- Each change is repeated in the map copies where they held the same value. Restored timing is repeated in a copy no further than the reference holds in that copy.
 - The event list under the result shows every knock event with engine speed, load, advance multiplier and intake temperature, and **Show in the log** jumps to it.
 
 ### Boost control
