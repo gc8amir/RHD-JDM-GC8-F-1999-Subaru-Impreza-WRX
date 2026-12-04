@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, about 12:30 UTC.
+Last updated: 2026-12-04, about 12:45 UTC.
 
 ## Done
 
@@ -70,9 +70,41 @@ worked out separately. They agreed to within 3e-14 in every cell.
    believes about a log and what its checks warn about; whether the documents
    say what the code and the evidence show), each followed by a second agent
    that tries to refute every finding. It was started on 2026-12-03 and cut
-   off by the account's usage limit before any reviewer reported. It has to be
-   run again; every confirmed finding then needs to be reproduced, fixed with
-   a test, and the documents brought in line.
+   off by the account's usage limit before any reviewer reported. Two of the
+   five had begun and left tests behind; what those tests show is listed
+   below. Three never started. It has to be run again after the fixes below;
+   every confirmed finding then needs to be reproduced, fixed with a test, and
+   the documents brought in line.
+
+   Leads from the two reviewers that had begun, each reproduced by their
+   tests, **not fixed yet** unless marked:
+
+   - [ ] **Demonstration left open.** After the demonstration, opening a real
+     tune keeps the demonstration's reference tune and its two made-up logs
+     open. The analyses then run on the made-up logs against the real tune,
+     and the overlays and checks compare with the made-up reference.
+   - [ ] **Variant maps pass on values without the range check.** A value
+     typed into a copy of a map (for example the traction-control spark map)
+     is repeated in the main maps without their own range check: 75° went
+     into the main spark maps, which refuse 75° typed directly.
+   - [ ] **No finding without a reference.** With no reference open, that
+     draft was written without any warning. To check: what the draft checks
+     compare with when there is no reference.
+   - [ ] **Fuel analysis stops on a log with a wideband but without the
+     commanded mixture** (an internal error instead of a result).
+   - [ ] **Fuel analysis can go against the wideband.** With the wideband 5 %
+     leaner than commanded and a long-term trim of -8 % in the log, it works
+     out "richer than commanded" and, with removal of fuel allowed, suggests
+     less fuel in that cell.
+   - [ ] **Airflow analysis: smoothing can go against a cell's own data.** A
+     cell with 60 samples showing +4 % next to a cell with 4,000 samples
+     showing -10 % was given -8 %, and the reason printed for it still said
+     +4 %.
+   - [ ] **Maps without a range accept anything.** Maps whose unit has no
+     default range took 1e300 (written as a number with 303 digits), a
+     negative engine displacement, a negative gear ratio.
+   - [ ] **A cell sent without a value is set to 0** (not reachable from the
+     page, which always sends numbers; the program should still refuse it).
 2. **Browser check again** after the last fix (the check itself is a script
    outside the repository; it needs Playwright).
 3. **"Take reference" in the map editor** sends the reference's numbers
