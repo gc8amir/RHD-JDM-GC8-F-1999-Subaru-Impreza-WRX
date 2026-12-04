@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
 	"gc8tune/internal/sim"
 	"gc8tune/internal/ssm"
 	"gc8tune/internal/tune"
@@ -34,16 +35,47 @@ type app struct {
 
 func newApp(t *testing.T) *app {
 	t.Helper()
+	return newAppWith(t, nil)
+}
+
+func newAppWith(t *testing.T, mod func(*Config)) *app {
+	t.Helper()
 	dir := t.TempDir()
 	watch := filepath.Join(dir, "vendor-logs")
 	os.MkdirAll(watch, 0o755)
-	sv, err := New(Config{DataDir: filepath.Join(dir, "data"), WatchDir: watch, Token: "test-token", WatchInterval: 30 * time.Millisecond})
+	cfg := Config{DataDir: filepath.Join(dir, "data"), WatchDir: watch, Token: "test-token", WatchInterval: 30 * time.Millisecond}
+	if mod != nil {
+		mod(&cfg)
+	}
+	sv, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(sv.Handler())
 	t.Cleanup(func() { sv.Close(); ts.Close() })
 	return &app{t, sv, ts, dir}
+}
+
+// testCarPort is a port name that stands for the owner's adapter in tests.
+// Opening it gives a simulated ECU, but the program is not told so: to the
+// program it is a serial port like any other, with a car behind it.
+const testCarPort = "COM7"
+
+// newAppWithCar is newApp with a car on testCarPort.
+func newAppWithCar(t *testing.T) *app {
+	t.Helper()
+	return newAppWith(t, func(cfg *Config) {
+		cfg.OpenPort = func(name string) (ssm.Port, error) {
+			if name != testCarPort {
+				return nil, fmt.Errorf("no such port: %s", name)
+			}
+			f, err := tune.Parse(plainTune())
+			if err != nil {
+				return nil, err
+			}
+			return ssm.NewSimCar(model.Bind(f), 1), nil
+		}
+	})
 }
 
 // call sends a request and decodes the JSON answer. It returns the status.
@@ -1129,7 +1161,7 @@ func TestRefusesOtherFiles(t *testing.T) {
 }
 
 func TestLiveSimulatedCar(t *testing.T) {
-	a := newApp(t)
+	a := newAppWithCar(t)
 	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
 	var ports struct {
 		Ports []struct {
@@ -1162,7 +1194,7 @@ func TestLiveSimulatedCar(t *testing.T) {
 		}
 		close(events)
 	}()
-	a.must("POST", "/api/live/connect", map[string]any{"port": "sim"}, nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": testCarPort}, nil)
 	type status struct {
 		State    string `json:"state"`
 		ROMCheck string `json:"romCheck"`
@@ -1267,9 +1299,9 @@ drain:
 // A recording that is still running when the link is closed must be kept,
 // and two recordings begun in the same second must not share a file.
 func TestRecordingSurvivesDisconnect(t *testing.T) {
-	a := newApp(t)
+	a := newAppWithCar(t)
 	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
-	a.must("POST", "/api/live/connect", map[string]any{"port": "sim"}, nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": testCarPort}, nil)
 	type status struct {
 		State string `json:"state"`
 		Polls int    `json:"polls"`
@@ -1319,8 +1351,8 @@ func TestRecordingSurvivesDisconnect(t *testing.T) {
 		a.sv.live.mu.Lock()
 		a.sv.live.rec = r
 		a.sv.live.mu.Unlock()
-		if _, saved, err := a.sv.stopRecording(); err != nil || saved == "" {
-			t.Fatalf("recording %d: saved %q, %v", i, saved, err)
+		if _, saved, note, err := a.sv.stopRecording(); err != nil || saved == "" || note != "" {
+			t.Fatalf("recording %d: saved %q, note %q, %v", i, saved, note, err)
 		}
 	}
 	files, _ = filepath.Glob(filepath.Join(a.dir, "data", "logs", "live_*.csv"))

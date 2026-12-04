@@ -50,7 +50,7 @@ For each file the screen shows the calibration, ROM id and car id stored in it, 
 
 **Log folder.** Enter the folder projectLAMBDA saves its logs in and choose **Use this folder**. The logs in it are listed and can be opened one by one. With **Open new logs as they appear** ticked, a log that appears there is opened by itself. Nothing in that folder is changed.
 
-**Demonstration data.** **Try it with demonstration data** loads a made-up tune, a made-up reference and two simulated drives. A banner stays on screen while they are loaded, and a draft made from them cannot be written. Opening a tune of your own as the current tune ends the demonstration: its reference and its drives are closed, so that your tune is never compared with made-up numbers or analysed against a drive that never happened.
+**Demonstration data.** **Try it with demonstration data** loads a made-up tune, a made-up reference and two simulated drives. A banner stays on screen while they are loaded, and a draft made from them cannot be written. Opening a tune of your own as the current tune ends the demonstration: its reference and its drives are closed (a recording of the simulated car on the Live screen counts as one of them), so that your tune is never compared with made-up numbers or analysed against a drive that never happened.
 
 ## Maps
 
@@ -244,11 +244,13 @@ The Live screen reads values from the ECU through a serial port. With the projec
 2. Close projectLAMBDA. Only one program can hold the port at a time.
 3. Switch the ignition on, choose the port here and choose **Connect**.
 
-The program asks the ECU to identify itself, compares the ROM id with the open tune and warns if they do not match, then reads the values you tick. **Simulated car** in the port list is a built-in stand-in for trying the screen without a car.
+The program asks the ECU to identify itself, compares the ROM id with the open tune and warns if they do not match, then reads the values you tick. **Simulated car** in the port list is a built-in stand-in for trying the screen without a car. Every value it gives is made up; a label next to the link status says so while it is connected.
 
 **What it reads.** Engine speed, airflow, MAF voltage, throttle, temperatures, fuel trims, manifold pressure, ignition timing, knock correction, oxygen sensor, injector pulse width, wastegate duty, battery voltage, vehicle speed and a few switches, as far as the ECU reports them as supported. Every extra value slows the readings down; at this link speed about four or five complete readings arrive per second.
 
-**Recording.** **Record** saves the readings as a CSV file in the `logs` folder of the data folder and opens it under Logs. Record with the tune that is in the car open as the current tune.
+**Recording.** **Record** saves the readings as a CSV file in the `logs` folder of the data folder and opens it under Logs. Record with the tune that is in the car open as the current tune. If the file cannot be written, the readings are still opened under Logs and the message says that no file holds them; they are then lost when the program ends.
+
+A recording of the simulated car is demonstration data, like the two simulated drives. Its name and its first note say what it is, it is not saved to a file, and it is closed when you open a tune of your own. While a tune of your own is open, the simulated car is not recorded at all, so a made-up drive cannot end up among your logs or be read by an analysis of your tune.
 
 **Trouble codes** are read and shown with their meaning where this ECU says it uses the code layout the program can decode. They are not cleared here.
 

@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 15:03 UTC.
+Last updated: 2026-12-04, 15:17 UTC.
 
 ## Done
 
@@ -94,6 +94,16 @@ browser console. A second script opened every screen and all 183 maps with
 demonstration data and with a tune in the real layout and found no misprinted
 value ("null", "undefined", "NaN") and no console error. Both scripts are
 outside the repository; they need Playwright.
+
+Both were run once more on 2026-12-04 at 15:05 UTC against the code of commit
+`850b313`, after the fixes of the second review: again 9,437 comparisons with
+none failed, all 183 maps and every screen without a misprinted value, no
+error in the browser console. The four page defects of the second review were
+checked in the browser with the reviewer's own script: a pasted block with an
+empty cell is refused with a message, "Revert" on one axis breakpoint is
+refused when it would put the breakpoints out of order, the confirmation tick
+is cleared (and the write button off) when a second serious warning appears,
+and the comment text of one tune no longer goes into the draft of another.
 
 **"Take reference" stays on the common path.** It sends the reference's
 values through the same checks as typed values (range, value steps), so no
@@ -299,9 +309,27 @@ current tune's text exactly.
      in what guards a written file.
 
    Each is followed by a second agent that tries to refute its findings,
-   except the documents reviewer. **Outcome: not in yet.** When it is, every
-   confirmed finding goes into a list here and is reproduced, fixed with a
-   test, and ticked, as for the second run.
+   except the documents reviewer. **Outcome: not complete yet.** Findings
+   are taken up as the reviewers write them down; each is reproduced, fixed
+   with a test, and ticked here, as for the second run.
+
+   Findings of the third run so far:
+
+   - [x] A recording of the built-in simulated car (Live screen) was saved
+     as `live_<date>.csv` and kept as a real log: it stayed open when a tune
+     of the owner's was opened, and the analyses of that tune read it.
+     (medium; the earlier fix closed only the demonstration's two drives)
+     Fixed: such a recording is demonstration data. Its name and first note
+     say so, no file is written, it is closed when a tune of the owner's is
+     opened, and with a tune of the owner's open the simulated car is not
+     recorded at all (a recording still running at that moment is dropped
+     when it ends). Checked in a browser as well.
+
+   Added while fixing these:
+
+   - A recording from a real port that could not be written to a file was
+     reported as "Recording saved". The message and a note on the log now
+     say that no file holds it.
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
    commit, with its SHA-256. The file is handed over directly and is not

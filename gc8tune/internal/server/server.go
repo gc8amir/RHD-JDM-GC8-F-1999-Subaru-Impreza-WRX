@@ -1020,21 +1020,25 @@ func (sv *Server) hRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.On {
-		if err := sv.live.startRecording(); err != nil {
+		if err := sv.startRecording(); err != nil {
 			fail(w, 422, err.Error())
 			return
 		}
 		writeJSON(w, 200, map[string]any{"live": sv.live.status()})
 		return
 	}
-	e, saved, err := sv.stopRecording()
+	e, saved, note, err := sv.stopRecording()
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"log": summarise(e), "saved": saved, "state": sv.state()})
+	out := map[string]any{"log": nil, "saved": saved, "note": note, "state": sv.state()}
+	if e != nil {
+		out["log"] = summarise(e)
+	}
+	writeJSON(w, 200, out)
 }
 
 func (sv *Server) hCodes(w http.ResponseWriter, r *http.Request) {

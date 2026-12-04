@@ -93,7 +93,15 @@ export default {
       if (!r) return;
       if (on) { app.state.live = r.live; drawRecord(); return; }
       app.setState(r.state);
-      app.toast('ok', `Recording saved: ${r.log.samples.toLocaleString('en-US')} samples, ${fmtDuration(r.log.duration)}. ${r.saved ? 'File: ' + r.saved : ''}`, { label: 'Open the log', run: () => app.go('logs', String(r.log.id)) });
+      if (!r.log) {
+        // nothing was kept; the program says why
+        app.toast('info', r.note || 'The recording was not kept.');
+      } else {
+        const size = `${r.log.samples.toLocaleString('en-US')} samples, ${fmtDuration(r.log.duration)}`;
+        const open = { label: 'Open the log', run: () => app.go('logs', String(r.log.id)) };
+        if (r.saved) app.toast('ok', `Recording saved: ${size}. File: ${r.saved}`, open);
+        else app.toast(st().sim ? 'info' : 'danger', `Recording opened as a log: ${size}. ${r.note || 'It was not saved to a file.'}`, open);
+      }
       drawRecord();
     }
 
@@ -194,12 +202,22 @@ export default {
       clear(recordCard);
       recordCard.hidden = !on;
       if (!on) return;
+      // The simulated car gives made-up values. A recording of it belongs to
+      // the demonstration and is not made next to a tune of the owner's.
+      const cur = app.state.current;
+      const ownTune = !!cur && !cur.demo;
+      const blocked = s.sim && ownTune && !s.recording;
+      const about = !s.sim
+        ? 'The recording is saved as a CSV file in the data folder and opened under Logs, where the analyses can use it like any other log. Record with the tune that is currently in the car open here.'
+        : (ownTune
+          ? 'The simulated car is not recorded while a tune of your own is open: its values are made up, and a recording would sit among your logs like a drive that happened. To try recording, choose "Try it with demonstration data" on the start page.'
+          : 'A recording of the simulated car is demonstration data: it is opened under Logs, it is not saved to a file, and it is closed when you open a tune of your own.');
       add(recordCard, [
         h('div', { class: 'row' }, h('h3', { text: 'Record a log' }),
           s.recording ? [h('span', { class: 'status' }, h('span', { class: 'dot rec' }), 'Recording'), h('span', { id: 'live-rec', class: 'num', text: `${(s.recSamples || 0).toLocaleString('en-US')} samples` })] : null,
           h('span', { class: 'spacer' }),
-          s.recording ? h('button', { class: 'primary', text: 'Stop and open as a log', on: { click: () => record(false) } }) : h('button', { text: 'Start recording', on: { click: () => record(true) } })),
-        h('p', { class: 'small muted', text: 'The recording is saved as a CSV file in the data folder and opened under Logs, where the analyses can use it like any other log. Record with the tune that is currently in the car open here.' })]);
+          s.recording ? h('button', { class: 'primary', text: 'Stop and open as a log', on: { click: () => record(false) } }) : h('button', { text: 'Start recording', disabled: blocked, on: { click: () => record(true) } })),
+        h('p', { class: 'small muted', text: about })]);
     }
 
     function drawCodes() {

@@ -48,6 +48,7 @@ Short version:
 - If any of that fails, the file is renamed to `.REJECTED` and an error is shown.
 - The demonstration tune can never be written.
 - When a tune of your own is opened as the current tune, the demonstration's made-up reference and its simulated drives are closed with it. A reference or a log you opened yourself stays.
+- A recording of the simulated car (the stand-in on the Live screen) is treated as one of the demonstration's drives: its name and first note say that it is made up, it is never saved to a file, it is closed when a tune of your own is opened, and while a tune of your own is open the simulated car is not recorded at all. A recording from a real port that cannot be saved is still opened, with a message and a note that no file holds it.
 - A draft with a serious warning from the checks is written only after you confirm that you have read the warnings. The confirmation counts for the serious warnings that were on the screen when you gave it. If the draft or the reference changes so that the serious warnings are different ones, the tick is cleared and the write is refused until you confirm again.
 - A draft whose axis breakpoints are out of order, where the current tune has them in order, is not written at all. The program refuses every edit that would cause this, so it should not arise; the writer checks it all the same.
 

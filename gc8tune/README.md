@@ -69,7 +69,7 @@ If your Documents folder is somewhere else (for example redirected to a cloud dr
 
 - Drafts: `<data>/drafts/<name>.tune`, each with `<name>.changes.md` beside it. A draft never replaces a file; an existing name is refused.
 - A written file that fails its read-back check is renamed to `<name>.tune.REJECTED`.
-- Live recordings: `<data>/logs/live_<date>-<time>.csv`.
+- Live recordings: `<data>/logs/live_<date>-<time>.csv`. (A recording of the simulated car is not saved.)
 - The tune and logs you open are read and never modified.
 
 ## Privacy and network

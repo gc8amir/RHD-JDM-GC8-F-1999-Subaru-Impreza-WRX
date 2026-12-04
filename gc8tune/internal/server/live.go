@@ -99,6 +99,7 @@ type liveStatus struct {
 
 type recording struct {
 	start  time.Time
+	sim    bool // read from the built-in simulated car, not from an ECU
 	t      []float64
 	cols   [][]float64
 	params []ssm.Param
@@ -413,6 +414,36 @@ func (sv *Server) disconnect() {
 	l.publish("status", l.status())
 }
 
+// simNotKept says why a recording of the simulated car has no place next to
+// a tune of the owner's.
+const simNotKept = "The simulated car is not your car: every value it gives is made up. " +
+	"A recording of it is kept only with the demonstration data, never next to a tune of your own, where it would sit among your logs like a drive that happened. " +
+	"To try recording, choose \"Try it with demonstration data\" on the start page."
+
+// simLogNote is the first note on a recording of the simulated car.
+const simLogNote = "Recorded from the built-in simulated car, not from an ECU: every reading in it is made up. " +
+	"It is demonstration data. It is not saved to a file, and it is closed when a tune of your own is opened."
+
+// simNotSaved is what the page is told in place of a file name.
+const simNotSaved = "It came from the simulated car, so it is demonstration data: it is not saved to a file, and it is closed when a tune of your own is opened."
+
+// ownTune reports whether the current tune is one of the owner's, as
+// opposed to none or the demonstration.
+func (sv *Server) ownTune() bool {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	return sv.s.current != nil && !sv.s.current.Demo
+}
+
+// startRecording begins a recording of the values being read. The simulated
+// car is not recorded while a tune of the owner's is open.
+func (sv *Server) startRecording() error {
+	if sv.live.status().Sim && sv.ownTune() {
+		return errors.New(simNotKept)
+	}
+	return sv.live.startRecording()
+}
+
 func (l *live) startRecording() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -422,7 +453,7 @@ func (l *live) startRecording() error {
 	if l.rec != nil {
 		return errors.New("already recording")
 	}
-	r := &recording{start: time.Now(), params: l.plan.Params}
+	r := &recording{start: time.Now(), sim: l.st.Sim, params: l.plan.Params}
 	r.cols = make([][]float64, len(r.params))
 	l.rec = r
 	return nil
@@ -449,15 +480,20 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// stopRecording ends the recording, saves it and opens it as a log.
-func (sv *Server) stopRecording() (*logEntry, string, error) {
+// stopRecording ends the recording, saves it and opens it as a log. It
+// returns the log, the file it was saved as, and a note for the owner where
+// there is no such file (or no log): what happened to the recording instead.
+func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	l := sv.live
 	l.mu.Lock()
 	r := l.rec
 	l.rec = nil
 	l.mu.Unlock()
 	if r == nil {
-		return nil, "", errors.New("not recording")
+		return nil, "", "", errors.New("not recording")
+	}
+	if r.sim {
+		return sv.keepSimRecording(r)
 	}
 	dir := filepath.Join(sv.cfg.DataDir, "logs")
 	mkErr := os.MkdirAll(dir, 0o755)
@@ -473,27 +509,61 @@ func (sv *Server) stopRecording() (*logEntry, string, error) {
 	}
 	data, err := recordingLog(r, name)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	path := filepath.Join(dir, name)
-	saved := path
-	if mkErr != nil {
-		saved = ""
-	} else if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
-		saved = ""
-	} else {
-		_, werr := f.Write(data)
-		if cerr := f.Close(); werr != nil || cerr != nil {
-			saved = ""
+	saved = path
+	saveErr := mkErr
+	if saveErr == nil {
+		var f *os.File
+		if f, saveErr = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); saveErr == nil {
+			_, saveErr = f.Write(data)
+			if cerr := f.Close(); saveErr == nil {
+				saveErr = cerr
+			}
 		}
+	}
+	if saveErr != nil {
+		// The readings are still worth having: the log is opened from
+		// memory, and the owner is told that no file holds it.
+		saved = ""
+		note = fmt.Sprintf("It could NOT be saved to a file (%v). It is open under Logs for now and is lost when the program ends.", saveErr)
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	e, err := sv.s.importLog(name, "live", path, data)
+	e, err = sv.s.importLog(name, "live", path, data)
 	if err == nil && e != nil && e.Log != nil {
 		e.Log.Warnings = append(e.Log.Warnings, liveLogNote)
+		if saveErr != nil {
+			e.Log.Warnings = append(e.Log.Warnings, "This recording could not be saved to a file. It is lost when the program ends.")
+		}
 	}
-	return e, saved, err
+	return e, saved, note, err
+}
+
+// keepSimRecording deals with a recording of the simulated car. It is
+// made-up data and is treated as part of the demonstration: it says what it
+// is in its name and in its first note, it is closed when a tune of the
+// owner's is opened, and it is never written to a file, where a later
+// session would take it for a real drive. Next to a tune of the owner's it
+// is not kept at all.
+func (sv *Server) keepSimRecording(r *recording) (*logEntry, string, string, error) {
+	name := "simulated-car_" + r.start.Format("20060102-150405") + ".csv"
+	data, err := recordingLog(r, name)
+	if err != nil {
+		return nil, "", "", err
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if sv.s.current != nil && !sv.s.current.Demo {
+		return nil, "", "The recording was not kept. " + simNotKept, nil
+	}
+	e, err := sv.s.importLog(name, "demo", "", data)
+	if err != nil {
+		return nil, "", "", err
+	}
+	e.Log.Warnings = append([]string{simLogNote}, e.Log.Warnings...)
+	return e, "", simNotSaved, nil
 }
 
 // liveLogNote is attached to every log recorded over the diagnostic link.
