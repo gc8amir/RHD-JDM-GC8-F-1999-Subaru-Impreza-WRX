@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 12:35 UTC.
+Last updated: 2026-12-04, 12:46 UTC.
 
 ## Done
 
@@ -86,7 +86,20 @@ were reproduced, fixed and given a test:
 percent, interpolate (across, down, both), smooth and paste (all five modes,
 block at the edge of a map, column into a list) were run in a real browser on
 demonstration data, and the numbers the page sends were compared with numbers
-worked out separately. They agreed to within 3e-14 in every cell.
+worked out separately. They agreed to within 3e-14 in every cell. Run again
+on 2026-12-04 against the code of commit `32bc195`, now also comparing what
+the draft holds afterwards (unchanged cells keep their text, the others hold
+the nearest value step): 9,437 comparisons, none failed, no error in the
+browser console. A second script opened every screen and all 183 maps with
+demonstration data and with a tune in the real layout and found no misprinted
+value ("null", "undefined", "NaN") and no console error. Both scripts are
+outside the repository; they need Playwright.
+
+**"Take reference" stays on the common path.** It sends the reference's
+values through the same checks as typed values (range, value steps), so no
+value from another file reaches the draft unchecked. The user guide says what
+that means for a reference value between two steps. "Revert" copies the
+current tune's text exactly.
 
 ## Open
 
@@ -101,17 +114,20 @@ worked out separately. They agreed to within 3e-14 in every cell.
    never started. **It still has to be run to the end**; every confirmed
    finding then needs to be reproduced, fixed with a test, and the documents
    brought in line.
-2. **Browser check again** after the last fix (the check itself is a script
-   outside the repository; it needs Playwright).
-3. **"Take reference" in the map editor** sends the reference's numbers
-   through the same path as typed values, so a reference value between two of
-   the ECU's steps would be moved to a step. Decide whether it should copy the
-   reference's text exactly, as "Revert" does with the current tune.
-4. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
+
+   A second run was started on 2026-12-04 at 12:38 UTC on the code of commit
+   `32bc195`. This time every reviewer writes each finding to a file the
+   moment it has one, so a cut-off loses nothing. Those files are not in the
+   repository; they are in the session's scratch folder under `review2/`
+   (one folder per reviewer, `FINDINGS.md` and `COVERED.md` in each). If this
+   log still says "started" and nothing below says what came of it, the run
+   was cut off again: read those files first, then start the reviewers that
+   left no `COVERED.md`.
+2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
    commit, with its SHA-256. The file is handed over directly and is not
    committed.
-5. **Final report** with everything listed under "Not verified" below.
+3. **Final report** with everything listed under "Not verified" below.
 
 ## Not verified
 

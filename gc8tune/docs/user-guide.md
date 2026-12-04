@@ -83,8 +83,8 @@ Select cells by clicking and dragging, or with Shift and the arrow keys. Then:
 | **Step −** / **+** | Moves every selected cell one step down or up: the next value the ECU can store where that is known, otherwise the last decimal shown |
 | **Interpolate across / down / both** | Keeps the ends (or the four corners) of the selection and fills in the cells between along the axis values |
 | **Smooth** | Averages each selected cell with its neighbours once |
-| **Take reference** | Puts the reference's values into the selected cells |
-| **Revert** | Puts the current tune's values back into the selected cells |
+| **Take reference** | Puts the reference's values into the selected cells. They are checked like typed values (range, the ECU's value steps): a reference value between two steps is stored as the nearest step, and the message says how many values were moved |
+| **Revert** | Puts the current tune's values back into the selected cells, exactly as the file holds them |
 | Ctrl+C, Ctrl+V | Copy and paste blocks of numbers, also to and from a spreadsheet. **Paste** chooses whether pasted numbers replace the cells, are added to them, subtracted from them, multiply or divide them |
 
 What the program does with a value before it enters the draft:
