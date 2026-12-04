@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, about 13:40 UTC.
+Last updated: 2026-12-04, 12:35 UTC.
 
 ## Done
 
@@ -56,6 +56,32 @@ where this program stands on each point),
   value step when they sat between two steps, and counted values as moved that
   the file holds exactly as typed
 
+**Leads from the independent review that was cut off** (see "Open", item 1).
+Two of its five reviewers had begun and left tests behind. All eight leads
+were reproduced, fixed and given a test:
+
+- after the demonstration, opening a real tune kept the demonstration's
+  made-up reference and drives open; they are now closed
+- a value typed into a copy of a map was repeated in the main maps without
+  their range check; the copies now have the range of their main map and a
+  repeated value is checked against the range of the map it lands in
+- with no reference open, 12° more timing, a much leaner power-mode target
+  and 40 kPa more boost passed without a warning; the draft is now compared
+  with the current tune by the same rules
+- maps without a range accepted any number; every map now has a closed range
+- a cell sent without a value was set to 0; it is now refused
+- the fuelling analysis stopped with an internal error on a log that has a
+  wideband reading but not the commanded mixture; it now says what is missing
+- the fuelling analysis could suggest less fuel where the wideband measured
+  lean, when the log held a negative long-term trim; the wideband now decides
+  the direction, and the size is taken from whichever figure (as measured, or
+  with the trim taken out) leaves more fuel in. The airflow analysis had the
+  same fault in its power-mode samples and was fixed the same way
+- airflow smoothing could overrule a cell's own data (a cell showing +4 % was
+  given -8 % because of its neighbour); smoothing now moves a cell by no more
+  than 1 %, the printed reason says when it did, and neighbouring cells 5 %
+  or more apart are reported
+
 **Editor arithmetic checked in a browser.** Set, add, multiply, divide,
 percent, interpolate (across, down, both), smooth and paste (all five modes,
 block at the edge of a map, column into a list) were run in a real browser on
@@ -70,50 +96,11 @@ worked out separately. They agreed to within 3e-14 in every cell.
    believes about a log and what its checks warn about; whether the documents
    say what the code and the evidence show), each followed by a second agent
    that tries to refute every finding. It was started on 2026-12-03 and cut
-   off by the account's usage limit before any reviewer reported. Two of the
-   five had begun and left tests behind; what those tests show is listed
-   below. Three never started. It has to be run again after the fixes below;
-   every confirmed finding then needs to be reproduced, fixed with a test, and
-   the documents brought in line.
-
-   Leads from the two reviewers that had begun, each reproduced by their
-   tests, **not fixed yet** unless marked:
-
-   - [x] **Demonstration left open.** Fixed: the demonstration's reference
-     and drives are closed when a tune of the owner's is opened.
-     What it was: After the demonstration, opening a real
-     tune keeps the demonstration's reference tune and its two made-up logs
-     open. The analyses then run on the made-up logs against the real tune,
-     and the overlays and checks compare with the made-up reference.
-   - [x] **Variant maps pass on values without the range check.** Fixed: the
-     copies have the range of their main map, and a value repeated in a copy
-     is checked against the copy's own range. What it was: A value
-     typed into a copy of a map (for example the traction-control spark map)
-     is repeated in the main maps without their own range check: 75° went
-     into the main spark maps, which refuse 75° typed directly.
-   - [x] **No finding without a reference.** Fixed: with no reference open
-     the draft is compared with the current tune by the same rules. What it
-     was: 12° more timing, a much leaner power-mode target and 40 kPa more
-     boost target passed without a warning and were written without the
-     confirmation that serious warnings need.
-   - [ ] **Fuel analysis stops on a log with a wideband but without the
-     commanded mixture** (an internal error instead of a result).
-   - [ ] **Fuel analysis can go against the wideband.** With the wideband 5 %
-     leaner than commanded and a long-term trim of -8 % in the log, it works
-     out "richer than commanded" and, with removal of fuel allowed, suggests
-     less fuel in that cell.
-   - [ ] **Airflow analysis: smoothing can go against a cell's own data.** A
-     cell with 60 samples showing +4 % next to a cell with 4,000 samples
-     showing -10 % was given -8 %, and the reason printed for it still said
-     +4 %.
-   - [x] **Maps without a range accept anything.** Fixed: the twelve maps
-     got a range, and a backstop closes every side that is still open (ten
-     times the largest number in the map, at least what sixteen bits hold).
-     What it was: Maps whose unit has no
-     default range took 1e300 (written as a number with 303 digits), a
-     negative engine displacement, a negative gear ratio.
-   - [x] **A cell sent without a value is set to 0.** Fixed: refused. (It was
-     not reachable from the page, which always sends numbers.)
+   off by the account's usage limit before any reviewer reported. The leads
+   of the two reviewers that had begun are fixed (see "Done"). Three reviewers
+   never started. **It still has to be run to the end**; every confirmed
+   finding then needs to be reproduced, fixed with a test, and the documents
+   brought in line.
 2. **Browser check again** after the last fix (the check itself is a script
    outside the repository; it needs Playwright).
 3. **"Take reference" in the map editor** sends the reference's numbers

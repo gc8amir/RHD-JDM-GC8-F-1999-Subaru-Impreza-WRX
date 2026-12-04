@@ -51,12 +51,23 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 	rows, cols := len(fb.Y), len(fb.X)
 	closed := make([][]grid.Accumulator, rows)
 	open := make([][]grid.Accumulator, rows)
+	// open holds the power-mode error as measured: wideband lambda against
+	// the commanded lambda, with whatever trims the ECU applied at the time.
+	// openAdj is the same with the long-term trim of the moment taken out:
+	// what the wideband would have shown had the ECU applied no learned
+	// correction. Whether this ECU applies that trim in power mode is not
+	// known here, so openAdj never starts a suggestion. It is a second
+	// opinion that has to agree before fuel is taken out.
+	openAdj := make([][]grid.Accumulator, rows)
 	secs := make([][]float64, rows)
 	for r := 0; r < rows; r++ {
 		closed[r] = make([]grid.Accumulator, cols)
 		open[r] = make([]grid.Accumulator, cols)
+		openAdj[r] = make([]grid.Accumulator, cols)
 		secs[r] = make([]float64, cols)
 	}
+	var noTarget float64
+	var peTrim grid.Accumulator
 	var usedLogs, wbLogs, nbLogs int
 	var leanSecs, leanWorstV, leanRPM, leanLoad float64
 	leanWorstV = math.Inf(1)
@@ -169,20 +180,32 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 			if ltft != nil && !nan(ltft[i]) {
 				lt = ltft[i]
 			}
-			var e float64
+			var e, adj float64
 			var dst [][]grid.Accumulator
 			switch {
-			case inPE && lamM != nil && !nan(lamM[i], lamT[i]):
+			case inPE && lamM != nil && !nan(lamM[i]):
+				if lamT == nil || nan(lamT[i]) || lamT[i] <= 0 {
+					// A measured mixture without the commanded one cannot
+					// be judged: the tune holds several power-mode targets
+					// and the log does not say which one applied.
+					noTarget += dt
+					p.Samples.reject("power mode with a wideband reading but no commanded mixture in the log")
+					continue
+				}
 				if pr.quiet[i] < 0.3 {
 					p.Samples.reject("transient")
 					continue
 				}
-				e = ((lamM[i]/lamT[i])*(1+lt/100) - 1) * 100
+				// The evidence is what was measured against what was
+				// commanded, with whatever trims the ECU applied at the
+				// time. That is what the engine ran on.
+				e = (lamM[i]/lamT[i] - 1) * 100
+				adj = ((lamM[i]/lamT[i])*(1+lt/100) - 1) * 100
 				dst = open
-				if raw := (lamM[i]/lamT[i] - 1) * 100; raw > 4 && load[i] >= opt.HighLoad {
+				if e > 4 && load[i] >= opt.HighLoad {
 					wbLean += dt
-					if raw > wbLeanErr {
-						wbLeanErr, wbLeanRPM, wbLeanLoad = raw, rpm[i], load[i]
+					if e > wbLeanErr {
+						wbLeanErr, wbLeanRPM, wbLeanLoad = e, rpm[i], load[i]
 					}
 				}
 			case inPE:
@@ -203,7 +226,13 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 			p.Samples.Used++
 			for _, c := range cells {
 				dst[c.Row][c.Col].Add(e, c.Weight)
+				if inPE {
+					openAdj[c.Row][c.Col].Add(adj, c.Weight)
+				}
 				secs[c.Row][c.Col] += dt * c.Weight
+			}
+			if inPE {
+				peTrim.Add(lt, dt)
 			}
 		}
 	}
@@ -213,7 +242,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 
 	mc := &MapChange{MapID: model.FuelBase, Quantity: "fuelling error, % (positive = more fuel was needed)", Evidence: make([][]Evidence, rows)}
 	lo, hi := cal.Defs.Map(model.FuelBase).Bounds()
-	richer, leaner, skippedLean, wanted := 0, 0, 0, 0
+	richer, leaner, skippedLean, heldByTrim, wanted := 0, 0, 0, 0, 0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -242,13 +271,37 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 			if math.Abs(e) < opt.Deadband {
 				continue
 			}
-			if e < 0 && !opt.AllowLeaner {
-				skippedLean++
-				continue
+			reason := fmt.Sprintf("measured lambda was %+.1f %% away from the target over %.0f samples", e, b.W)
+			// The wideband decides whether a cell changes and in which
+			// direction. How much is a second question: this program does
+			// not know whether this ECU applies the long-term trim in
+			// power mode, nor whether that trim will still be there after
+			// the MAF curve has been corrected. So the size is taken from
+			// whichever of the two figures leaves more fuel in: the larger
+			// one where fuel is added, the smaller one where it comes out.
+			adj := openAdj[r][c].Mean()
+			if e < 0 {
+				if !opt.AllowLeaner {
+					skippedLean++
+					continue
+				}
+				// Where a trim that adds fuel is what keeps the cell rich,
+				// taking fuel out would leave it lean the day that trim is
+				// gone.
+				if adj > -opt.Deadband {
+					heldByTrim++
+					continue
+				}
+				if adj > e {
+					reason += fmt.Sprintf("; with the long-term trim of that time taken out it is %+.1f %%, and the smaller figure is used", adj)
+					e = adj
+				}
+			} else if adj > e {
+				reason += fmt.Sprintf("; with the long-term trim of that time taken out it is %+.1f %%, and the larger figure is used", adj)
+				e = adj
 			}
 			wanted++
 			d := e * opt.Gain
-			reason := fmt.Sprintf("measured lambda was %+.1f %% away from the target over %.0f samples", e, b.W)
 			if math.Abs(d) > opt.MaxChange {
 				d = math.Copysign(opt.MaxChange, d)
 				reason += fmt.Sprintf("; limited to %.0f %% per pass", opt.MaxChange)
@@ -322,6 +375,15 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 	}
 	if opt.Correct && wbLogs == 0 {
 		p.find(Warn, "No suggestions without a wideband", "Changes to open-loop fuelling are only suggested from measured lambda.")
+	}
+	if noTarget >= 0.3 {
+		p.find(Warn, "Wideband reading without the commanded mixture", "For %.1f s in power mode the logs hold a wideband reading but not the mixture the ECU commanded, so the reading could not be judged: the tune has several power-mode targets and the log does not say which one applied. Log the commanded mixture as well. This program reads it from a column named, for example, \"Lambda target\" or \"Power Mode - Fuel Ratio Target\".", noTarget)
+	}
+	if heldByTrim > 0 {
+		p.find(Info, "Fuel left in where a trim adds it", "%d cell(s) read richer than commanded while the long-term trim was adding fuel. With that trim taken out they would be on target or lean, so no fuel is taken out there.", heldByTrim)
+	}
+	if peTrim.W > 0 && math.Abs(peTrim.Mean()) >= 3 {
+		p.find(Info, "Long-term trim during power mode", "While the wideband samples were taken the long-term trim averaged %+.1f %%. This program does not know whether this ECU applies that trim in power mode. If it does, part of what the wideband shows comes from the trim and moves when the MAF curve is corrected. Suggestions here are sized so that the mixture comes out on target or richer either way, never leaner. Better still: correct the MAF curve first, log again, and only then change this map.", peTrim.Mean())
 	}
 	if skippedLean > 0 {
 		p.find(Info, "Richer-than-target cells left alone", "%d cell(s) ran richer than commanded. Suggestions that remove fuel are off by default; switch them on only if you trust the wideband and its placement.", skippedLean)

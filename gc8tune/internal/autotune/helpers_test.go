@@ -86,3 +86,27 @@ func TestActiveWithAStoppedClock(t *testing.T) {
 		t.Error("a moving value was reported as still")
 	}
 }
+
+// handLog builds a log sampled every 0.1 s from named columns.
+func handLog(name string, n int, cols map[string]func(i int) float64) *logdata.Log {
+	l := &logdata.Log{Name: name}
+	l.Time = make([]float64, n)
+	l.Gap = make([]bool, n)
+	for i := range l.Time {
+		l.Time[i] = float64(i) * 0.1
+	}
+	for _, info := range logdata.Known {
+		f, ok := cols[info.Key]
+		if !ok {
+			continue
+		}
+		d := make([]float64, n)
+		for i := range d {
+			d[i] = f(i)
+		}
+		l.Add(&logdata.Channel{Name: info.Name, Key: info.Key, Units: info.Units, SrcUnits: info.Units, Data: d})
+	}
+	return l
+}
+
+func konst(v float64) func(int) float64 { return func(int) float64 { return v } }

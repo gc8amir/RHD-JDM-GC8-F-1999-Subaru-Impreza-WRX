@@ -65,6 +65,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	secs := make([]float64, n)
 	var missingLTFT, noECT, usedVolts, usedAir, openUsed int
 	var maxAbsTrim float64
+	var openTrim grid.Accumulator // long-term trim during the power-mode samples
 
 	for _, l := range logs {
 		rpm, tps, ect := l.Get(logdata.RPM), l.Get(logdata.TPS), l.Get(logdata.ECT)
@@ -166,13 +167,20 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					continue
 				}
 				// lambda measured / target = real air / air the ECU fuelled
-				// for, after the long-term trim it kept applying.
-				e := ((lamM[i]/lamT[i])*(1+lt/100) - 1) * 100
-				if math.Abs(e) > opt.MaxTrim {
+				// for. If the ECU kept applying its long-term trim, the
+				// airflow error is that ratio with the trim taken out; if
+				// it did not, the ratio alone. Which of the two this ECU
+				// does is not known here, so both are worked out and the
+				// one that reads more air is used. The other one would
+				// mean less fuel on the strength of an assumption.
+				ratio := lamM[i] / lamT[i]
+				e := math.Max((ratio-1)*100, (ratio*(1+lt/100)-1)*100)
+				if math.Abs(e) > opt.MaxTrim || math.IsNaN(e) {
 					p.Samples.reject("implausible reading")
 					continue
 				}
 				add(open, pos, e, 1, pr.dt[i])
+				openTrim.Add(lt, 1)
 				p.Samples.Used++
 				openUsed++
 				continue
@@ -248,7 +256,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	raw := append([]float64(nil), corr...)
 
-	// Smooth between neighbouring cells that both have data.
+	// Smooth between neighbouring cells that both have data. Smoothing is
+	// there to even out noise, not to overrule a cell: a cell with enough
+	// data of its own stays within smoothReach of what that data shows,
+	// however much more data the cell next to it has.
 	if opt.Smooth {
 		sm := append([]float64(nil), corr...)
 		for i := 0; i < n; i++ {
@@ -262,9 +273,22 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					sx += weight[j] * corr[j]
 				}
 			}
-			sm[i] = sx / sw
+			sm[i] = grid.Clamp(sx/sw, corr[i]-smoothReach, corr[i]+smoothReach)
 		}
 		corr = sm
+	}
+	// Neighbouring cells whose own data is far apart.
+	jumps, worst, worstAt := 0, 0.0, -1
+	for i := 0; i+1 < n; i++ {
+		if !have[i] || !have[i+1] {
+			continue
+		}
+		if d := math.Abs(raw[i] - raw[i+1]); d >= neighbourJump {
+			jumps++
+			if d > worst {
+				worst, worstAt = d, i
+			}
+		}
 	}
 	reason := make([]string, n)
 	beyond := 0 // cells with data whose error is outside the deadband
@@ -277,6 +301,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			continue
 		}
 		beyond++
+		evened := ""
+		if math.Abs(corr[i]-raw[i]) >= 0.05 {
+			evened = fmt.Sprintf("; evened out with the neighbouring cells to %+.1f %%", corr[i])
+		}
 		c := corr[i] * opt.Gain
 		lim := ""
 		if math.Abs(c) > opt.MaxChange {
@@ -284,7 +312,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			lim = fmt.Sprintf("; limited to %.0f %% per pass", opt.MaxChange)
 		}
 		corr[i] = c
-		reason[i] = fmt.Sprintf("measured error %+.1f %% over %.0f samples%s", raw[i], weight[i], lim)
+		reason[i] = fmt.Sprintf("measured error %+.1f %% over %.0f samples%s%s", raw[i], weight[i], evened, lim)
 	}
 	// Fill short gaps between corrected cells by interpolation, and fade the
 	// correction out into longer gaps and past the ends of the logged range,
@@ -430,7 +458,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		p.find(Warn, "Fuel trim reached its limit", "Total trim reached %.0f %%. Samples beyond ±%.0f %% were ignored. Trims that large point to a fault (intake leak, fuel delivery, sensor) rather than a calibration error.", maxAbsTrim, opt.MaxTrim)
 	}
 	if openUsed > 0 {
-		p.find(Info, "Wideband data used", "%d power-mode samples were judged from measured versus commanded lambda (wideband delayed by %.2f s).", openUsed, opt.WidebandDelay)
+		p.find(Info, "Wideband data used", "%d power-mode samples were judged from measured versus commanded lambda (wideband delayed by %.2f s). The long-term trim averaged %+.1f %% while they were taken. This program does not know whether this ECU keeps applying that trim in power mode, so each sample was worked out both ways and the result that reads more air was used. Where the trim is large, the top of the curve can come out a little rich on this pass, never lean; the next log shows what is left.", openUsed, opt.WidebandDelay, openTrim.Mean())
+	}
+	if jumps > 0 {
+		p.find(Warn, "Neighbouring cells disagree", "At %.2f V the data shows %+.1f %% and at %.2f V, the next point of the curve, %+.1f %% (%d such pair(s) in all). A sensor curve does not jump like that from one point to the next, so at least one of the two is probably not a calibration error: too little data, a transient, or a leak that shows at one airflow only. Each cell follows its own data here; smoothing moves a cell by no more than %.0f %%. Look at both cells before accepting.", tbl.X[worstAt], raw[worstAt], tbl.X[worstAt+1], raw[worstAt+1], jumps, smoothReach)
 	}
 	patterns(p, tbl.X, raw, have, bias, old)
 	switch {
@@ -445,6 +476,14 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	return p, nil
 }
+
+// smoothReach is how far, in percentage points, smoothing may move a cell
+// away from what its own data shows.
+const smoothReach = 1.0
+
+// neighbourJump is the difference, in percentage points, between the data of
+// two neighbouring cells of the MAF curve that is reported.
+const neighbourJump = 5.0
 
 func count(b []bool) int {
 	n := 0

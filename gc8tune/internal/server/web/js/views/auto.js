@@ -23,7 +23,7 @@ const OPTIONS = {
     deadband: N('Leave alone below (%)', 'An error smaller than this is treated as noise.', 0.1),
     maxChange: N('Largest change per pass (%)', 'A cell never moves further than this in one run.', 0.5),
     gain: N('Share of the error applied', '1 corrects the whole measured error, 0.5 half of it.', 0.05),
-    smooth: B('Smooth between neighbouring cells', 'Keeps the curve from becoming jagged where cells have little data.'),
+    smooth: B('Smooth between neighbouring cells', 'Evens out noise between neighbouring cells. A cell is never moved more than 1 % away from what its own data shows.'),
     fillGap: N('Bridge gaps up to (cells)', 'Short runs of cells without data are filled in from their neighbours.', 1),
     taper: N('Fade out beyond the data (cells)', 'An upward correction at the top of the logged range fades out over this many cells.', 1),
     settleTime: N('Steady running required (s)', 'Time after a throttle or airflow change before samples count.', 0.1),

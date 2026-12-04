@@ -139,7 +139,8 @@ In closed loop the ECU trims fuel until the mixture is right, so a steady trim a
 - Cells with too little data are not changed, with two exceptions. A short run of such cells between two corrected cells is filled in from both sides. And an upward correction at either end of the logged range fades out over a few cells instead of ending in a step; a reduction is not faded into cells without data.
 - If the corrected curve would no longer rise with voltage, cells are moved until it does. That can touch a cell without data; a warning says how many cells were moved.
 - A cell never moves further than the limit per pass, and a total trim beyond a set size is treated as a fault, not as calibration error.
-- With a wideband lambda channel in the log, power-mode running can be used as well.
+- With a wideband lambda channel in the log, power-mode running can be used as well. Each of those samples is worked out twice: as the wideband measured it, and with the long-term trim of that moment taken out. The program does not know whether this ECU keeps applying that trim in power mode, so it uses the result that reads more air. A wideband reading leaner than commanded therefore never ends in less airflow; where the trim is large the top of the curve can come out a little rich on one pass, and the next log shows what is left.
+- Smoothing evens out noise between neighbouring cells. It moves a cell by no more than 1 % away from what the cell's own data shows, however much more data the cell next to it has. Where the data of two neighbouring cells is 5 % or more apart, a warning names them: a sensor curve does not jump like that, so one of the two is probably not a calibration error.
 - The analysis refuses a tune that blends in speed-density airflow or has the MAF disabled, and one with short-term trim switched off: the trims would not isolate the MAF curve.
 
 ### Ignition timing
@@ -171,6 +172,11 @@ While holding boost on target, the ECU adds a correction to the base wastegate d
 With the stock narrow-band sensor the mixture in power mode cannot be measured, only checked for reading rich. The analysis reports lean readings under load, injectors near full duty, the MAF sensor near the end of its range and large fuel trims.
 
 With a wideband lambda channel in the log it compares measured with commanded lambda cell by cell. It suggests corrections only if you switch that on, and by default those suggestions only ever add fuel.
+
+- The wideband decides whether a cell changes and which way. A cell that read leaner than commanded is never given less fuel, a cell that read richer never more, and a cell on target is left alone.
+- The size also looks at the long-term trim in the log. Each cell has two figures: the error as measured, and the error with the long-term trim of that time taken out. The program does not know whether this ECU applies that trim in power mode, nor whether the trim will still be there once the MAF curve is corrected. So fuel is added by the larger of the two figures, and taken out only where both say rich, by the smaller. Where a trim that adds fuel is what keeps a cell rich, nothing is taken out and the result says so.
+- The log has to hold the commanded mixture as well as the wideband reading. Without it the reading cannot be judged, because the tune has several power-mode targets; the result says so and names the column to add.
+- Correct the MAF curve first and log again. An error in the MAF curve shows up here too, and this map is for what remains at particular engine speeds and loads.
 
 ## Review & write
 

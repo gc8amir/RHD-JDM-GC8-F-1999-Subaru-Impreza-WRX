@@ -353,7 +353,11 @@ func TestFuelCheck(t *testing.T) {
 				continue
 			}
 			seen++
-			if ev.Mean < 4.5 || ev.Mean > 10 {
+			// In closed loop the trims carry the whole error, about
+			// +7.5 %. In power mode the simulated ECU keeps applying
+			// its long-term trim, which covers part of the error, and
+			// the wideband shows what is left.
+			if ev.Mean < 3 || ev.Mean > 10 {
 				t.Errorf("%.0f rpm / %.2f g/rev: measured error %+.1f %%, planted about +7.5", fb.Y[r], fb.X[c], ev.Mean)
 			}
 		}

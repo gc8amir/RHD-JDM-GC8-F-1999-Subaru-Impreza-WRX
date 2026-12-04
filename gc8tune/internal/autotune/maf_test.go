@@ -1,6 +1,7 @@
 package autotune
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -280,5 +281,129 @@ func TestMAFKeepsCurveRising(t *testing.T) {
 	}
 	if model.Bind(f).Table(model.MAFScale) == nil {
 		t.Fatal("the proposal broke the curve's monotonicity")
+	}
+}
+
+// Smoothing evens out noise; it does not overrule a cell. A cell with enough
+// data of its own showing that airflow reads low must not be given less
+// airflow because the cell next to it has far more data showing the opposite.
+func TestMAFSmoothingKeepsToTheCellsOwnData(t *testing.T) {
+	_, cal := synth(t)
+	tbl := cal.Table(model.MAFScale)
+	bias := cal.MAFBiasValue()
+	const heavy, light = 30, 31
+	nH, nL := 4000, 60
+	l := handLog("hand", nH+nL, map[string]func(int) float64{
+		logdata.MAFVolts: func(i int) float64 {
+			if i < nH {
+				return tbl.X[heavy]
+			}
+			return tbl.X[light]
+		},
+		logdata.STFT: func(i int) float64 {
+			if i < nH {
+				return -10 + 0.5*math.Sin(float64(i))
+			}
+			return +4 + 0.5*math.Sin(float64(i))
+		},
+		logdata.LTFT:         konst(0),
+		logdata.ECT:          konst(90),
+		logdata.RPM:          konst(2500),
+		logdata.TPS:          konst(12),
+		logdata.LambdaTarget: konst(1),
+	})
+	for _, smooth := range []bool{true, false} {
+		opt := DefaultMAFOptions()
+		opt.Smooth = smooth
+		p, err := MAF(cal, []*logdata.Log{l}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev := p.Maps[0].Evidence[0]
+		if ev[light].Weight < opt.MinWeight || ev[light].Mean < 3.4 || ev[light].Mean > 4.6 {
+			t.Fatalf("the light cell does not hold the data the test planted: %+v", ev[light])
+		}
+		var got *CellChange
+		for i, c := range p.Maps[0].Cells {
+			if c.Col == light {
+				got = &p.Maps[0].Cells[i]
+			}
+		}
+		if got == nil {
+			t.Fatalf("smooth %v: the cell whose data shows %+.1f %% is left unchanged", smooth, ev[light].Mean)
+		}
+		pc := ((got.New-bias)/(got.Old-bias) - 1) * 100
+		if pc < ev[light].Mean-smoothReach-0.3 || pc > ev[light].Mean+smoothReach+0.3 {
+			t.Errorf("smooth %v: airflow changes by %+.2f %% where the cell's own data shows %+.1f %%", smooth, pc, ev[light].Mean)
+		}
+		if !strings.Contains(got.Reason, fmt.Sprintf("%+.1f %%", ev[light].Mean)) {
+			t.Errorf("smooth %v: the reason does not give the cell's own data: %s", smooth, got.Reason)
+		}
+		if smooth && math.Abs(pc-ev[light].Mean) > 0.3 && !strings.Contains(got.Reason, "evened out") {
+			t.Errorf("the value was moved by smoothing and the reason does not say so: %s", got.Reason)
+		}
+		if !hasFinding(p.Findings, "Neighbouring cells disagree") {
+			t.Errorf("smooth %v: two neighbouring cells 14 %% apart go unmentioned: %v", smooth, p.Findings)
+		}
+	}
+}
+
+// In power mode the airflow error is worked out with and without the
+// long-term trim, and the result that reads more air is used. A wideband
+// reading leaner than commanded never ends in less airflow.
+func TestMAFPowerModeNeverGoesAgainstTheWideband(t *testing.T) {
+	_, cal := synth(t)
+	tbl := cal.Table(model.MAFScale)
+	bias := cal.MAFBiasValue()
+	cell := len(tbl.X) - 8
+	if tbl.Z[0][cell]-bias <= 0 {
+		t.Fatal("the test cell has no airflow")
+	}
+	run := func(ratio, ltft float64) (float64, float64, bool) {
+		t.Helper()
+		l := handLog("wb", 400, map[string]func(int) float64{
+			logdata.MAFVolts:     konst(tbl.X[cell]),
+			logdata.RPM:          konst(4500),
+			logdata.Load:         konst(2.0),
+			logdata.TPS:          konst(100),
+			logdata.ECT:          konst(90),
+			logdata.STFT:         konst(0),
+			logdata.LTFT:         konst(ltft),
+			logdata.LambdaTarget: konst(0.80),
+			logdata.Lambda:       konst(0.80 * ratio),
+		})
+		p, err := MAF(cal, []*logdata.Log{l}, DefaultMAFOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasFinding(p.Findings, "Wideband data used") {
+			t.Fatalf("the wideband samples were not used: %v, rejected %v", p.Findings, p.Samples.Rejected)
+		}
+		for _, c := range p.Maps[0].Cells {
+			if c.Col == cell {
+				return p.Maps[0].Evidence[0][cell].Mean, ((c.New-bias)/(c.Old-bias) - 1) * 100, true
+			}
+		}
+		return p.Maps[0].Evidence[0][cell].Mean, 0, false
+	}
+	near := func(got, want float64) bool { return math.Abs(got-want) < 0.3 }
+	// 5 % leaner than commanded while the trim takes 8 % out: with the trim
+	// taken out the figure is -3.4 %. More air, not less.
+	if ev, pc, ok := run(1.05, -8); !near(ev, 5) || !ok || !near(pc, 5) {
+		t.Errorf("lean 5 %%, trim -8 %%: evidence %+.2f, change %+.2f %% (%v)", ev, pc, ok)
+	}
+	// 4 % leaner while the trim adds 3.4 %: with the trim taken out, 7.5 %.
+	if ev, pc, ok := run(1.04, 3.4); !near(ev, 7.5) || !ok || !near(pc, 7.5) {
+		t.Errorf("lean 4 %%, trim +3.4 %%: evidence %+.2f, change %+.2f %% (%v)", ev, pc, ok)
+	}
+	// 5 % richer while the trim adds 6 %: with the trim taken out it is on
+	// target, so no air is taken out.
+	if ev, pc, ok := run(0.95, 6); ok || !near(ev, 0.7) {
+		t.Errorf("rich 5 %%, trim +6 %%: evidence %+.2f, change %+.2f %% (%v)", ev, pc, ok)
+	}
+	// 5 % richer while the trim takes 8 % out: rich both ways, and the
+	// smaller figure, the measured one, is used.
+	if ev, pc, ok := run(0.95, -8); !near(ev, -5) || !ok || !near(pc, -5) {
+		t.Errorf("rich 5 %%, trim -8 %%: evidence %+.2f, change %+.2f %% (%v)", ev, pc, ok)
 	}
 }
