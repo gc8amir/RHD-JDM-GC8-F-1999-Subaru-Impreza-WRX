@@ -25,17 +25,31 @@ type Channel struct {
 
 // Log is a time series of channels sampled together.
 type Log struct {
-	Name     string
-	Time     []float64 // seconds from the first sample, never decreasing
-	Gap      []bool    // Gap[i] reports a discontinuity between sample i-1 and i
+	Name string
+	Time []float64 // seconds from the first sample, never decreasing
+	Gap  []bool    // Gap[i] reports a discontinuity between sample i-1 and i
+	// Restart[i] is set where a new recording begins at sample i (the time
+	// in the file went backwards). How long lies between sample i-1 and i
+	// is then not known, whatever Time says. Nil when there is none.
+	Restart  []bool
 	Channels []*Channel
 	Warnings []string
+	// TimeEstimated is set when the times of the rows are not what the file
+	// says: it has no usable time column, or one that is coarser than the
+	// logging rate. How long something lasted is then an estimate, and
+	// nothing that needs that as evidence is drawn from the log.
+	TimeEstimated bool
 
 	byKey map[string]*Channel
 }
 
 // Len returns the number of samples.
 func (l *Log) Len() int { return len(l.Time) }
+
+// Restarts reports whether a new recording begins at sample i.
+func (l *Log) Restarts(i int) bool {
+	return i >= 0 && i < len(l.Restart) && l.Restart[i]
+}
 
 // Duration returns the logged time span in seconds.
 func (l *Log) Duration() float64 {

@@ -5,7 +5,31 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 15:42 UTC.
+Last updated: 2026-12-04, 19:35 UTC.
+
+## Progress
+
+**About 83 % (estimate).** The figure is points done out of points in the
+plan. The points are an estimate of effort, not a measurement. When a review
+turns up more work than its line allows for, the total grows and the figure
+is worked out again; the change is noted under the table.
+
+| Part | Points | State |
+|---|---|---|
+| Vendor downloads and scan, file format, 183 map definitions, editor with the three-way overlay, log import, four analyses, draft checks and writer, Bluetooth live link, documents, fixes from the first two review rounds | 79 | done |
+| 1. Third review run: coarse time column, knock event placement, retard already in place | 3 | done |
+| 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | open |
+| 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | open |
+| 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | open |
+| 5. Third review run: the random-log test does not reach two of the promises it names | 2 | open |
+| 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | open |
+| 7. Fix what they confirm | 3 | a guess until step 6 has reported |
+| 8. Browser check of the final page | 1 | open |
+| 9. Windows build, hash, hand-over | 1 | open |
+| 10. Final report | 2 | open |
+| **Total** | **100** | **82 done, rounded to "about 83 %" with the part of step 4 that is already in** |
+
+Changes to the plan: none yet.
 
 ## Done
 
@@ -309,11 +333,24 @@ current tune's text exactly.
      in what guards a written file.
 
    Each is followed by a second agent that tries to refute its findings,
-   except the documents reviewer. **Outcome: not complete yet.** Findings
-   are taken up as the reviewers write them down; each is reproduced, fixed
-   with a test, and ticked here, as for the second run.
+   except the documents reviewer. **Outcome: cut off by the usage limit at
+   about 15:40 UTC.**
 
-   Findings of the third run so far:
+   - "who can talk to the program and what it can say to the car": six
+     findings written down before the cut-off, and a list of what it looked
+     at without finding anything (the request guard, the page, the frames
+     sent to the car, the JSON reader).
+   - "break the fixes in the four analyses and the log import": six
+     findings written down, and the same kind of list.
+   - "whether the documents say what the code shows", "what ends up in the
+     written file" and "break the fixes in the draft checks": never
+     started. **Still to run** (step 6 of the table at the top).
+   - No second agent ran. Each finding below was reproduced with the
+     reviewer's own test, or with one of mine that fails on the code as it
+     was, before it was fixed.
+
+   Findings of the third run (a tick means reproduced, fixed, given a test
+   in the repository, and the documents brought in line):
 
    - [x] A recording of the built-in simulated car (Live screen) was saved
      as `live_<date>.csv` and kept as a real log: it stayed open when a tune
@@ -347,6 +384,42 @@ current tune's text exactly.
      the second run covered only samples inside the limit) Fixed: such a
      sample sizes nothing but holds the points of the curve it falls on,
      and a warning gives the reading; from 15 % lean it is a serious one.
+
+   - [x] A time column coarser than the logging rate (a clock in whole
+     seconds, written ten times a second) was accepted without a note.
+     Every row then counted for a whole second, and timing was restored on
+     0.4 s of running. (high) Fixed: the rows that share a time are spread
+     evenly up to the next one, the log says so and is marked as having
+     estimated times, and nothing is restored from a log with estimated or
+     assumed times.
+   - [x] A knock step found across many rows without a reading was placed
+     half way between two far-apart operating points: timing came out of
+     cells the engine never ran on, and the cells it knocked on kept
+     theirs. (medium) Fixed: midway only between two readings no more than
+     1.5 s apart with no pause between; otherwise where the retard was
+     read, marked "already in place" in the list and counted in the result.
+   - [x] Retard in plain view without a visible step (after a logger stall
+     of just over a second, after one reading above zero, at the start of a
+     recording) gave "No knock activity". (medium) Fixed: a pause or a
+     reading that is not understood no longer forgets the last reading;
+     with nothing read in the last five seconds, retard that is in place
+     counts as an event. The same holds at the start of a second recording
+     in one file, which the importer now marks.
+
+   Third run, still open:
+
+   - [ ] Airflow analysis: a wideband logged without the column for the
+     commanded mixture is dropped without a word, and the cell loses
+     airflow where that wideband read lean in power mode. (medium)
+   - [ ] The folder watcher follows symbolic links and can wait on a pipe
+     while it holds the session lock. (low/medium)
+   - [ ] No limit on the number of columns of a log: a small file with a
+     million columns takes gigabytes. (low)
+   - [ ] A recording that cannot be written: said on "Stop" now (see
+     below), but not when it is ended by Disconnect, by connecting again or
+     by closing the program; a file written part-way is left behind. (low)
+   - [ ] The random-log test never restores timing and almost never raises
+     duty, so it does not test what it names for those two paths. (low)
 
    Added while fixing these:
 

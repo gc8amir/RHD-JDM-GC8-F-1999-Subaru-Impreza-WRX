@@ -403,6 +403,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		for i := range t {
 			t[i] = float64(i) * 0.1
 		}
+		l.TimeEstimated = true
 		return t, gap
 	}
 	if tcol < 0 {
@@ -521,6 +522,10 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			offset += prev - cur + typical
 			cur = prev + typical
 			gap[i] = true
+			if l.Restart == nil {
+				l.Restart = make([]bool, rows)
+			}
+			l.Restart[i] = true
 			back++
 		case cur-prev > 10*typical && cur-prev > 1.0:
 			gap[i] = true
@@ -531,7 +536,137 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	if back > 0 {
 		l.Warnings = append(l.Warnings, fmt.Sprintf("time restarts %d time(s) in this file; the recordings were joined end to end", back))
 	}
+	// A time column coarser than the logging rate: a clock that counts
+	// whole seconds, written ten times a second.
+	if shared, guessed, pace := spreadStamps(t, gap); shared > rows/10 {
+		l.TimeEstimated = true
+		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread evenly up to the next (about %s apart), so times within a step are estimates. Rates of change are approximate, and timing is not restored from this log", shared, rows, seconds(typical), seconds(pace))
+		if guessed > 0 {
+			note += fmt.Sprintf(". %d rows lie where the column changes too rarely to tell how far apart they are; they were laid out at that pace as a guess", guessed)
+		}
+		l.Warnings = append(l.Warnings, note)
+	}
 	return t, gap
+}
+
+// seconds prints a length of time for a note.
+func seconds(v float64) string {
+	switch {
+	case v >= 10:
+		return fmt.Sprintf("%.0f s", v)
+	case v >= 1:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + " s"
+	default:
+		return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.3f", v), "0"), ".") + " s"
+	}
+}
+
+// spreadStamps deals with rows that carry the same time as the row before.
+// Left alone, each of them would count for a whole step of the clock. The
+// rows of one stamp are spread evenly up to the next stamp instead. A stamp
+// cut short by the start of a stretch is laid out so that it ends where the
+// next one begins, and one cut short by the end runs on from its stamp, both
+// at the pace of the stamps that are complete. It returns the number of rows
+// that shared their time with the row before, how many rows lie in a stretch
+// without a complete stamp (their pace is a guess), and the pace used: the
+// time between two rows.
+func spreadStamps(t []float64, gap []bool) (shared, guessed int, pace float64) {
+	n := len(t)
+	type run struct{ at, count int }
+	var stretches [][]run
+	for a := 0; a < n; {
+		b := a + 1
+		for b < n && !gap[b] {
+			b++
+		}
+		var runs []run
+		for i := a; i < b; {
+			j := i + 1
+			for j < b && t[j] == t[i] {
+				j++
+			}
+			runs = append(runs, run{i, j - i})
+			shared += j - i - 1
+			i = j
+		}
+		stretches = append(stretches, runs)
+		a = b
+	}
+	if shared == 0 {
+		return 0, 0, 0
+	}
+	// The pace: time per row in the stamps that have a stamp before and
+	// after them. Where there is none, the fuller of two stamps that are
+	// both cut short is the better guide; failing that, a tenth of a second.
+	var paces, rough []float64
+	for _, runs := range stretches {
+		for k := 1; k+1 < len(runs); k++ {
+			paces = append(paces, (t[runs[k+1].at]-t[runs[k].at])/float64(runs[k].count))
+		}
+		if len(runs) == 2 {
+			rough = append(rough, (t[runs[1].at]-t[runs[0].at])/float64(max(runs[0].count, runs[1].count)))
+		}
+	}
+	known := len(paces) > 0
+	switch {
+	case known:
+		sort.Float64s(paces)
+		pace = paces[len(paces)/2]
+	case len(rough) > 0:
+		sort.Float64s(rough)
+		pace = rough[len(rough)/2]
+	default:
+		pace = 0.1
+	}
+	for _, runs := range stretches {
+		rows, repeats := 0, false
+		stamps := make([]float64, len(runs))
+		for k, r := range runs {
+			stamps[k] = t[r.at]
+			rows += r.count
+			repeats = repeats || r.count > 1
+		}
+		if !repeats {
+			continue
+		}
+		if !known || len(runs) < 3 {
+			guessed += rows
+		}
+		for k, r := range runs {
+			switch {
+			case k > 0 && k+1 < len(runs):
+				step := (stamps[k+1] - stamps[k]) / float64(r.count)
+				for j := 0; j < r.count; j++ {
+					t[r.at+j] = stamps[k] + float64(j)*step
+				}
+			case k+1 < len(runs):
+				step := math.Min(pace, (stamps[k+1]-stamps[k])/float64(r.count))
+				for j := 0; j < r.count; j++ {
+					t[r.at+j] = stamps[k+1] - float64(r.count-j)*step
+				}
+			default:
+				for j := 0; j < r.count; j++ {
+					t[r.at+j] = stamps[k] + float64(j)*pace
+				}
+			}
+		}
+	}
+	// Time starts at zero and never runs backwards, across stretches too.
+	if n > 0 && t[0] != 0 {
+		first := t[0]
+		for i := range t {
+			t[i] -= first
+		}
+	}
+	shift := 0.0
+	for i := 1; i < n; i++ {
+		t[i] += shift
+		if t[i] < t[i-1] {
+			shift += t[i-1] - t[i]
+			t[i] = t[i-1]
+		}
+	}
+	return shared, guessed, pace
 }
 
 // fillTimes gives the rows of raw that hold no time (NaN) one, where the

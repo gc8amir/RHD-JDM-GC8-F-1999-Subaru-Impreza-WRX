@@ -42,7 +42,24 @@ type KnockEvent struct {
 	Depth float64 `json:"depth"` // ° of knock correction in effect after the step (positive number)
 	IAM   float64 `json:"iam"`
 	IAT   float64 `json:"iat"`
+	// InPlace is set when the retard was already there when it was first
+	// read: at the start of a recording, after a pause, or after a stretch
+	// of rows without a reading. The event is placed where the retard was
+	// read; where the knock began is not known.
+	InPlace bool `json:"inPlace,omitempty"`
 }
+
+// knockMemory is how long, in seconds, a knock reading stays the one the
+// next reading is compared with. Feedback retard is taken to be zero while
+// the ECU is not correcting, so a reading with nothing fresh before it is
+// compared with zero: retard that is in place then counts as knock.
+const knockMemory = 5.0
+
+// knockNear is the longest time, in seconds, between two knock readings for
+// which a step between them is placed midway between the two. It leaves
+// room for a log written once a second. A step found against an older
+// reading is placed where the retard was read and marked as such.
+const knockNear = 1.5
 
 // Knock suggests ignition timing changes from the knock corrections the ECU
 // logged.
@@ -90,6 +107,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		count[r] = make([]int, cols)
 	}
 	var events []KnockEvent
+	inPlace := 0 // events whose retard was already there when first read
 	var usedLogs, noIAM, noFine, noECT, noKnock, emptyCol int
 	minIAM := 1.0
 	hitLimit := 0
@@ -97,6 +115,9 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	// Logs whose knock column is thin or holds values this module does not
 	// understand. Either one rules out restoring timing.
 	var sparse, above []string
+	// Logs whose row times are estimates. How long the engine ran on a cell
+	// is the evidence for restoring timing, so they rule it out as well.
+	var estimated []string
 	iamUnknown := mk() // weight of knock events on a cell for which the multiplier is not known
 
 	// filled returns a channel that holds at least one reading. A column that
@@ -139,19 +160,29 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		if ect == nil {
 			noECT++
 		}
+		if l.TimeEstimated {
+			estimated = append(estimated, l.Name)
+		}
 		pr := prepare(l, 1e9, 1e9)
 		// rowsPlaced counts the rows that can be placed on the spark map,
 		// rowsKnock those of them with a knock retard reading (understood or
 		// not), rowsAbove those whose reading is above zero.
 		rowsPlaced, rowsKnock, rowsAbove, maxAbove := 0, 0, 0, 0.0
-		// The last knock reading that was understood, and its row. A knock
-		// event is a step back from that reading, also when rows without a
-		// reading, or rows that cannot be placed, lie in between.
-		lastK, lastAt := math.NaN(), -1
+		// The last knock reading that was understood, its row, and whether
+		// the recording paused since. A knock event is a step back from
+		// that reading, also when rows without a reading, rows that cannot
+		// be placed, a reading that is not understood or a pause lie in
+		// between. A reading with nothing fresh before it is compared with
+		// zero, and so is the first reading of a new recording in the same
+		// file: how long lies between the two is not known.
+		lastK, lastAt, paused := math.NaN(), -1, false
 		for i := 0; i < l.Len(); i++ {
 			p.Samples.Total++
 			if l.Gap[i] {
-				lastK, lastAt = math.NaN(), -1 // a new recording
+				paused = true
+			}
+			if l.Restarts(i) {
+				lastK, lastAt = math.NaN(), -1
 			}
 			if nan(rpm[i], load[i]) || rpm[i] < 400 {
 				p.Samples.reject("engine not running or no reading")
@@ -168,17 +199,16 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			// knock nor knock-free running.
 			kOK := kn != nil && !nan(kn[i])
 			up := kOK && kn[i] > knockAboveZero
-			prevK, prevAt := lastK, lastAt
+			prevK, prevAt, prevPaused := lastK, lastAt, paused
 			switch {
 			case up:
 				rowsKnock++
 				rowsAbove++
 				maxAbove = math.Max(maxAbove, kn[i])
-				lastK, lastAt = math.NaN(), -1
 				kOK = false
 			case kOK:
 				rowsKnock++
-				lastK, lastAt = kn[i], i
+				lastK, lastAt, paused = math.Min(0, kn[i]), i, false
 			}
 			k := 0.0
 			if kOK {
@@ -232,18 +262,36 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			if warm && kOK && k == 0 && fOK && f >= 0 && im >= 0.999 {
 				clean[near.Row][near.Col] += pr.dt[i]
 			}
-			// A knock event: the feedback retard stepped further back.
-			if !kOK || nan(prevK) {
+			// A knock event: the feedback retard stepped further back than
+			// the reading before it, or is in place with no fresh reading
+			// before it.
+			if !kOK {
 				continue
 			}
-			if drop := prevK - kn[i]; drop >= 0.25 {
-				// The knock happened between the two readings; place it midway.
+			before, age := 0.0, math.Inf(1)
+			if prevAt >= 0 {
+				age = l.Time[i] - l.Time[prevAt]
+			}
+			if age <= knockMemory {
+				before = prevK
+			}
+			if drop := before - k; drop >= 0.25 {
+				// The reading before this one is fresh when it is at most
+				// knockNear old and the recording did not pause in between.
+				// The knock then happened between the two readings, and the
+				// event is placed midway between them. Otherwise it is
+				// placed where the retard was read. It was in effect there;
+				// where it began the log does not say.
+				late := prevPaused || age > knockNear
 				er, el := rpm[i], load[i]
-				if !nan(rpm[prevAt], load[prevAt]) {
+				if !late {
 					er, el = (rpm[i]+rpm[prevAt])/2, (load[i]+load[prevAt])/2
 				}
 				depth := math.Abs(k + math.Min(0, f))
-				ev := KnockEvent{Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i)}
+				ev := KnockEvent{Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i), InPlace: late}
+				if late {
+					inPlace++
+				}
 				events = append(events, ev)
 				if el < opt.MinLoad {
 					lowLoadEvents++
@@ -345,6 +393,8 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			p.find(Warn, "Nothing restored", "Timing is not restored while a log holds knock readings above zero (%s): what that column means there is not understood.", nameList(above, 4))
 		case len(sparse) > 0:
 			p.find(Warn, "Nothing restored", "Timing is not restored while a log holds a knock reading on fewer than nine rows in ten (%s): knock between two readings can go unseen.", nameList(sparse, 4))
+		case len(estimated) > 0:
+			p.find(Warn, "Nothing restored", "Timing is only restored on the strength of how long the engine ran on a cell without knock, and in %s the times of the rows are estimates: the time column is missing, cannot be read, or is coarser than the logging rate (see the notes on the log). Log with a time column that changes on every row.", nameList(estimated, 4))
 		case !sameAxes(ref.Table(model.SparkBase), base) || !sameAxes(ref.Table(model.SparkLearned), learned):
 			// "No further than the reference" is a cell-by-cell limit. With
 			// other breakpoints a cell of the reference is another engine
@@ -552,12 +602,16 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		if w.Depth >= 2*math.Abs(attack) && w.Load >= 1.2 {
 			sev = Danger
 		}
-		p.find(sev, "Knock events", "%d knock event(s) in the logs. The deepest left %.1f° of correction at %.0f rpm and %.2f g/rev (%s, %.1f s).", len(events), math.Abs(w.Depth), w.RPM, w.Load, w.Log, w.Time)
+		late := ""
+		if inPlace > 0 {
+			late = fmt.Sprintf(" In %d of them the retard was already in place when it was first read (the start of a recording, a pause, or rows without a reading before it). Those are placed where the retard was read; where the knock began is not known.", inPlace)
+		}
+		p.find(sev, "Knock events", "%d knock event(s) in the logs. The deepest left %.1f° of correction at %.0f rpm and %.2f g/rev (%s, %.1f s).%s", len(events), math.Abs(w.Depth), w.RPM, w.Load, w.Log, w.Time, late)
 		if hotN > 0 && hot/float64(hotN) >= 50 {
 			p.find(Info, "Hot intake air during knock", "Intake air averaged %.0f °C at the knock events. Heat soak makes an engine knock on timing it is otherwise happy with.", hot/float64(hotN))
 		}
 	} else if usedLogs > 0 {
-		seen := "The feedback retard never stepped back in these logs."
+		seen := "The feedback retard never stepped back in these logs, and none was in place where a recording begins."
 		switch {
 		case noKnock == usedLogs:
 			seen = "None of these logs holds the knock retard channel, so knock events cannot be found in them. Only the fine knock learning was read."

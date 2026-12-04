@@ -780,3 +780,99 @@ func TestKnockIsSeenWhateverTheTimeColumnLooksLike(t *testing.T) {
 		}
 	}
 }
+
+// How long the engine ran on a cell without knock is the evidence for giving
+// timing back. A log whose time column counts whole seconds while the logger
+// writes ten rows a second used to credit every row with a whole second, so
+// four rows (0.4 s) on a cell passed for four seconds and the cell got
+// timing back. The times of such a log are estimates now, and nothing is
+// restored from estimates.
+func TestKnockRestoreNeedsRealTimes(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	cal := model.Bind(f)
+	base := cal.Table(model.SparkBase)
+	const ra, ca, rb, cb = 5, 4, 12, 12
+	build := func(header string, stamp func(i int) string) *logdata.Log {
+		var b bytes.Buffer
+		b.WriteString(header + "Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+		for i := 0; i < 200; i++ {
+			rpm, load := base.Y[ra], base.X[ca]
+			if i >= 100 && i < 104 { // 0.4 s on another cell
+				rpm, load = base.Y[rb], base.X[cb]
+			}
+			fmt.Fprintf(&b, "%s%.0f,%.3f,40,90,0,0,1\r\n", stamp(i), rpm, load)
+		}
+		l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	gains := func(p *Proposal) map[[2]int]float64 {
+		out := map[[2]int]float64{}
+		for _, mc := range p.Maps {
+			if mc.MapID != model.SparkBase {
+				continue
+			}
+			for _, c := range mc.Cells {
+				if c.New > c.Old {
+					out[[2]int{c.Row, c.Col}] = c.New - c.Old
+				}
+			}
+		}
+		return out
+	}
+
+	// A time column that changes on every row: the cell with 19.6 s gets
+	// timing back, the cell with 0.4 s does not.
+	l := build("Time,", func(i int) string { return fmt.Sprintf("7/4/2026 3:30:%04.1f PM,", 20+float64(i)*0.1) })
+	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := gains(p)
+	if len(g) != 1 || g[[2]int{ra, ca}] <= 0 {
+		t.Fatalf("with a time on every row: restored %v, want cell %d,%d only", g, ra, ca)
+	}
+
+	for _, tc := range []struct {
+		name, header string
+		stamp        func(i int) string
+	}{
+		{"whole seconds, 12-hour clock", "Time,", func(i int) string { return fmt.Sprintf("7/4/2026 3:30:%02d PM,", 20+i/10) }},
+		{"whole seconds, 24-hour clock", "Time,", func(i int) string { return fmt.Sprintf("15:30:%02d,", 20+i/10) }},
+		{"whole seconds as a number", "Time,", func(i int) string { return fmt.Sprintf("%d,", i/10) }},
+		{"hours and minutes only", "Time,", func(i int) string { return fmt.Sprintf("7/4/2026 3:%02d PM,", 30+i/100) }},
+		{"no time column", "", func(i int) string { return "" }},
+	} {
+		l := build(tc.header, tc.stamp)
+		if !l.TimeEstimated {
+			t.Errorf("%s: the log is not marked as having estimated times (%q)", tc.name, l.Warnings)
+		}
+		p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g := gains(p); len(g) != 0 {
+			t.Errorf("%s: timing restored on %v", tc.name, g)
+		}
+		if why := nothingRestored(t, p); !strings.Contains(why, "estimates") {
+			t.Errorf("%s: reason given: %s", tc.name, why)
+		}
+		// The seconds shown as evidence are those of the drive, not ten
+		// times as many.
+		if tc.header != "" && tc.name != "hours and minutes only" {
+			total := 0.0
+			for _, row := range p.Maps[0].Evidence {
+				for _, ev := range row {
+					total += ev.Seconds
+				}
+			}
+			if total > 21 {
+				t.Errorf("%s: %.0f s of evidence from a drive of 20 s", tc.name, total)
+			}
+		}
+	}
+}
