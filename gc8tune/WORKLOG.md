@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 14:55 UTC.
+Last updated: 2026-12-04, 15:03 UTC.
 
 ## Done
 
@@ -282,6 +282,26 @@ current tune's text exactly.
    The findings and the tests are in the session's scratch folder under
    `review2/<reviewer>/FINDINGS.md` and `review2/<reviewer>/repro/`. That
    folder does not survive the session; this list does.
+
+   A third run was started on 2026-12-04 at 15:00 UTC on the code of commit
+   `850b313`, with the same write-as-you-go design (scratch folder
+   `review3/<reviewer>/`). Its five reviewers:
+
+   - "who can talk to the program and what it can say to the car" (no
+     earlier reviewer got to report on this);
+   - "whether the documents say what the code and the evidence show" (never
+     run before);
+   - "what ends up in the written file" (the part the earlier reviewer did
+     not reach);
+   - one that tries to break the fixes listed above in the four analyses and
+     the log import;
+   - one that tries to break the fixes listed above in the draft checks and
+     in what guards a written file.
+
+   Each is followed by a second agent that tries to refute its findings,
+   except the documents reviewer. **Outcome: not in yet.** When it is, every
+   confirmed finding goes into a list here and is reproduced, fixed with a
+   test, and ticked, as for the second run.
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
    commit, with its SHA-256. The file is handed over directly and is not
