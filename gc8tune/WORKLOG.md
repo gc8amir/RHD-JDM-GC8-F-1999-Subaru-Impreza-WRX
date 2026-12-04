@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 20:50 UTC.
+Last updated: 2026-12-04, 21:20 UTC.
 
 ## Progress
 
-**About 86 % (estimate).** The figure is points done out of points in the
+**About 87 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -20,14 +20,14 @@ is worked out again; the change is noted under the table.
 | 1. Third review run: coarse time column, knock event placement, retard already in place | 3 | done |
 | 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | done |
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
-| 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | open |
+| 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | open |
 | 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | open |
 | 7. Fix what they confirm | 3 | a guess until step 6 has reported |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **100** | **86 done** |
+| **Total** | **100** | **87 done** |
 
 Changes to the plan: none yet.
 
@@ -434,9 +434,14 @@ current tune's text exactly.
      Fixed: more than 512 columns are refused, more than 20 million
      values are cut at a whole row with a note, and a header in a legacy
      code page no longer takes five times the file size to convert.
-   - [ ] A recording that cannot be written: said on "Stop" now (see
-     below), but not when it is ended by Disconnect, by connecting again or
-     by closing the program; a file written part-way is left behind. (low)
+   - [x] A recording that could not be written was reported as "Recording
+     saved"; ended by Disconnect, by connecting again, by a fault or by
+     closing the program, nothing was said at all; a file written part-way
+     was left behind. (low) Fixed: the answer to "Stop" and a note on the
+     log say that no file holds it; the status of the link carries the
+     outcome of the last recording however it ended, the Live screen shows
+     it, and the console window gets the same line; a file that could only
+     be written in part is removed.
    - [ ] The random-log test never restores timing and almost never raises
      duty, so it does not test what it names for those two paths. (low)
 

@@ -251,6 +251,8 @@ table.data.left td, table.data.left th { text-align: left; }
 .toolbar .lbl { font-size: 12px; color: var(--text-2); }
 .notice { border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: 6px; padding: 8px 10px; background: var(--surface); display: grid; grid-template-columns: 20px 1fr; gap: 8px; }
 .notice.info { border-left-color: var(--axis); }
+.notice.ok { border-left-color: var(--good); }
+.notice.danger { border-left-color: var(--critical); }
 .notice .ico { width: 16px; height: 16px; margin-top: 2px; }
 .gridwrap { overflow: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 table.map { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; font-size: 12.5px; user-select: none; }

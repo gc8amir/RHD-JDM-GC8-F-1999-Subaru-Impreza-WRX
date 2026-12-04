@@ -172,6 +172,9 @@ function openStream() {
     app.state.live = s;
     if (!before || before.state !== s.state || before.recording !== s.recording) renderTop();
     for (const fn of app.liveHandlers) fn('status', s);
+    // A recording that ended without this page asking for it (the link
+    // failed, or was closed from another window) has become a log.
+    if (before && before.recording && !s.recording) app.refresh().catch(() => {});
   });
   es.addEventListener('sample', (e) => {
     try { app.liveSample = JSON.parse(e.data); } catch (err) { return; }

@@ -105,6 +105,22 @@ export default {
       drawRecord();
     }
 
+    // What became of the recording that ended last. It is shown here, not
+    // only in the message after "Stop", because a recording can also end
+    // with the link: a fault on it, or "Disconnect" from another window.
+    function lastRecording(s) {
+      const r = s.lastRecording;
+      if (!r || s.recording) return null;
+      const size = `${(r.samples || 0).toLocaleString('en-US')} readings`;
+      let kind = 'ok';
+      let text;
+      if (r.saved) text = `The last recording (${size}) was saved and is open under Logs. File: ${r.saved}`;
+      else if (!r.name) { kind = 'info'; text = `The last recording (${size}) was not kept. ${r.note || ''}`; }
+      else if (r.sim) { kind = 'info'; text = `The last recording (${size}) is open under Logs as ${r.name}. ${r.note || ''}`; }
+      else { kind = 'danger'; text = `The last recording (${size}) is open under Logs as ${r.name}, but no file holds it. ${r.note || ''}`; }
+      return h('div', { class: 'notice ' + kind, style: { marginTop: '10px' } }, icon(kind), h('div', { text: text.trim() }));
+    }
+
     async function readCodes() {
       const r = await app.run(() => api.get('/api/live/codes'));
       if (r) { mem.codes = r; drawCodes(); }
@@ -127,6 +143,7 @@ export default {
           h('label', { class: 'check small', title: 'A few values are read from addresses taken from open-source definitions for related ECUs that could not be confirmed for this one. They may show nonsense.' },
             h('input', { type: 'checkbox', checked: mem.unverified, disabled: on, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too')),
         s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: s.error })) : null,
+        lastRecording(s),
         on ? h('dl', { class: 'kv small' },
           h('dt', { text: 'ECU firmware id' }), h('dd', null, h('code', { text: s.romId || '–' }), ' ', s.romCheck === 'match' ? h('span', { class: 'status' }, icon('ok'), s.romNote) : s.romCheck === 'mismatch' ? h('span', { class: 'status' }, icon('danger'), s.romNote) : h('span', { class: 'muted', text: s.romNote || '' })),
           h('dt', { text: 'Reading' }), h('dd', { id: 'live-rate', text: rateText(s) })) : null,

@@ -275,6 +275,13 @@ func TestFaultOnTheLinkKeepsTheRecording(t *testing.T) {
 	if len(state.Logs) != 1 || len(files) != 1 {
 		t.Errorf("after the fault: logs %+v, files %v", state.Logs, files)
 	}
+	// The status says what became of the recording: no answer to a request
+	// could.
+	var out outcomeStatus
+	a.must("GET", "/api/live/status", nil, &out)
+	if out.LastRecording == nil || len(files) != 1 || out.LastRecording.Saved != files[0] || out.LastRecording.Samples < 1 {
+		t.Errorf("outcome of the recording after the fault: %+v, files %v", out.LastRecording, files)
+	}
 	// The program still answers and the link can be used again.
 	book.mu.Lock()
 	book.panicAt = 0

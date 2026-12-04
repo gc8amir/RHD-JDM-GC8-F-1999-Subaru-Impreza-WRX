@@ -95,6 +95,18 @@ type liveStatus struct {
 	RecSamples int         `json:"recSamples"`
 	RecSeconds float64     `json:"recSeconds"`
 	CodeFormat bool        `json:"codeFormat"` // trouble codes can be decoded
+	// LastRecording says what became of the recording that ended last,
+	// however it ended: by "Stop", with the link, or with a fault on it.
+	LastRecording *lastRecording `json:"lastRecording,omitempty"`
+}
+
+// lastRecording is the outcome of a recording.
+type lastRecording struct {
+	Name    string `json:"name,omitempty"`  // as listed under Logs; empty when it was not kept
+	Samples int    `json:"samples"`         // readings in it
+	Saved   string `json:"saved,omitempty"` // the file that holds it, when one was written
+	Note    string `json:"note,omitempty"`  // why no file holds it, or why it was not kept
+	Sim     bool   `json:"sim,omitempty"`   // a recording of the simulated car
 }
 
 type recording struct {
@@ -116,8 +128,11 @@ type live struct {
 	ended  chan struct{}
 	subs   map[chan []byte]bool
 	rec    *recording
-	last   []float64
-	lastAt time.Time
+	// lastRec outlives the link it was made on: the status of a link that
+	// is off still says what became of its recording.
+	lastRec *lastRecording
+	last    []float64
+	lastAt  time.Time
 }
 
 func newLive() *live {
@@ -133,6 +148,7 @@ func (l *live) status() liveStatus {
 		st.RecSamples = len(l.rec.t)
 		st.RecSeconds = time.Since(l.rec.start).Seconds()
 	}
+	st.LastRecording = l.lastRec
 	return st
 }
 
@@ -530,6 +546,7 @@ func (l *live) startRecording() error {
 	r := &recording{start: time.Now(), sim: l.st.Sim, params: l.plan.Params}
 	r.cols = make([][]float64, len(r.params))
 	l.rec = r
+	l.lastRec = nil
 	return nil
 }
 
@@ -557,6 +574,14 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 // stopRecording ends the recording, saves it and opens it as a log. It
 // returns the log, the file it was saved as, and a note for the owner where
 // there is no such file (or no log): what happened to the recording instead.
+// errNotRecording is the answer to "Stop" when nothing is being recorded.
+var errNotRecording = errors.New("not recording")
+
+// stopRecording ends the recording, saves it and opens it as a log. What
+// became of it is kept in the status of the link and written to the
+// program's own output, so that it is known however the recording ended:
+// by "Stop", by "Disconnect", by a fault on the link or when the program is
+// closed, when no page is there to show an answer.
 func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	l := sv.live
 	l.mu.Lock()
@@ -564,8 +589,52 @@ func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	l.rec = nil
 	l.mu.Unlock()
 	if r == nil {
-		return nil, "", "", errors.New("not recording")
+		return nil, "", "", errNotRecording
 	}
+	e, saved, note, err = sv.endRecording(r)
+	out := &lastRecording{Samples: len(r.t), Saved: saved, Note: note, Sim: r.sim}
+	if e != nil {
+		out.Name = e.Name
+	}
+	if err != nil {
+		out.Note = "The recording could not be kept: " + err.Error()
+	}
+	l.mu.Lock()
+	l.lastRec = out
+	l.mu.Unlock()
+	switch {
+	case saved != "":
+		log.Printf("recording saved: %d readings in %s", out.Samples, saved)
+	case r.sim:
+	default:
+		log.Printf("recording of %d readings NOT saved to a file. %s", out.Samples, out.Note)
+	}
+	return e, saved, note, err
+}
+
+// saveNewFile writes data to a file that must not exist yet. Part of a
+// recording is not a recording: a file that could only be written in part
+// is taken away again rather than left to be mistaken for the drive.
+func saveNewFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = writeTo(f, data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(path)
+	}
+	return err
+}
+
+// writeTo writes to a file. A variable so that a test can make it fail.
+var writeTo = func(f *os.File, data []byte) (int, error) { return f.Write(data) }
+
+// endRecording saves a finished recording and opens it as a log.
+func (sv *Server) endRecording(r *recording) (e *logEntry, saved, note string, err error) {
 	if r.sim {
 		return sv.keepSimRecording(r)
 	}
@@ -589,13 +658,7 @@ func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	saved = path
 	saveErr := mkErr
 	if saveErr == nil {
-		var f *os.File
-		if f, saveErr = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); saveErr == nil {
-			_, saveErr = f.Write(data)
-			if cerr := f.Close(); saveErr == nil {
-				saveErr = cerr
-			}
-		}
+		saveErr = saveNewFile(path, data)
 	}
 	if saveErr != nil {
 		// The readings are still worth having: the log is opened from
