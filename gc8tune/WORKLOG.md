@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 21:20 UTC.
+Last updated: 2026-12-04, 19:45 UTC.
 
 ## Progress
 
-**About 87 % (estimate).** The figure is points done out of points in the
+**About 89 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -21,13 +21,13 @@ is worked out again; the change is noted under the table.
 | 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | done |
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
-| 5. Third review run: the random-log test does not reach two of the promises it names | 2 | open |
-| 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | open |
+| 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
+| 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | running since 19:15 UTC (fourth run, see "Still open") |
 | 7. Fix what they confirm | 3 | a guess until step 6 has reported |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **100** | **87 done** |
+| **Total** | **100** | **89 done** |
 
 Changes to the plan: none yet.
 
@@ -344,7 +344,7 @@ current tune's text exactly.
      findings written down, and the same kind of list.
    - "whether the documents say what the code shows", "what ends up in the
      written file" and "break the fixes in the draft checks": never
-     started. **Still to run** (step 6 of the table at the top).
+     started in this run. They are part of the fourth run (below).
    - No second agent ran. Each finding below was reproduced with the
      reviewer's own test, or with one of mine that fails on the code as it
      was, before it was fixed.
@@ -406,7 +406,7 @@ current tune's text exactly.
      counts as an event. The same holds at the start of a second recording
      in one file, which the importer now marks.
 
-   Third run, still open:
+   Third run, the rest:
 
    - [x] Airflow analysis: a wideband logged without the column for the
      commanded mixture was dropped without a word, and the cell lost
@@ -442,8 +442,26 @@ current tune's text exactly.
      outcome of the last recording however it ended, the Live screen shows
      it, and the console window gets the same line; a file that could only
      be written in part is removed.
-   - [ ] The random-log test never restores timing and almost never raises
-     duty, so it does not test what it names for those two paths. (low)
+   - [x] The random-log test never restored timing and almost never raised
+     duty, so it did not test what it names for those two paths; the hold
+     on raising duty and the power-mode floor of the MAF curve were not
+     tested by it at all. (low) Fixed: a second random test,
+     `internal/autotune/quiet_drives_test.go`, drives the four analyses
+     with quiet, warm, complete logs whose generator keeps a record of
+     what the engine did, and checks the suggestions against that record:
+     timing restored only where the engine ran long enough without knock,
+     away from retard and from logs that show all of it; timing removed
+     only where retard was read; duty changed only where boost was on
+     target and not raised where boost overshot; no point of the MAF curve
+     below its own power-mode data. In 600 rounds it restores timing on
+     about 1,300 cells, raises duty on about 500, holds duty back for an
+     overshoot in 135 rounds and checks about 1,400 points of the curve
+     that hold power-mode data, and it fails when those counts drop.
+     Tried against 24 deliberate breakages of the analyses: 23 are caught;
+     the one that is not (smoothing without its own hold) cannot break the
+     promise, because the same floor is applied again at the end. The test
+     also fails on the code as it was before the fixes of the second run
+     (boost, ignition, airflow).
 
    Added while fixing these:
 
@@ -459,6 +477,17 @@ current tune's text exactly.
    - The reader updates the status inside one function that releases its
      lock on the way out whatever happens, so a fault there cannot leave
      the lock held.
+   **Fourth run**, started 2026-12-04 at about 19:15 UTC on commit
+   `c71f2d4`: the three reviewers that never ran ("break the fixes in the
+   draft checks and the write gate", "what ends up in the written file",
+   "whether the documents say what the code shows") and two more for the
+   fixes made since the third run (analyses and log import; live link,
+   recordings, log folder, upload). Each reviewer writes its findings to a
+   file as it goes; each except the one for the documents is followed by
+   a second agent that tries to refute them. State: running. If the usage
+   limit cuts it off, it is resumed from where it stopped. Its findings
+   and what became of them are listed here once they are in.
+
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
    commit, with its SHA-256. The file is handed over directly and is not
