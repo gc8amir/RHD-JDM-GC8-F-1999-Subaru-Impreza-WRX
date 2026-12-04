@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 13:48 UTC.
+Last updated: 2026-12-04, 13:54 UTC.
 
 ## Done
 
@@ -138,20 +138,27 @@ current tune's text exactly.
    repository, and the documents brought in line.
 
    What ends up in the written file:
-   - [ ] **Revert of single cells can put axis breakpoints out of order**
+   - [x] **Revert of single cells can put axis breakpoints out of order**
      (typing the same value is refused). The draft is then written without
      the confirmation, and an axis out of order switches the graded checks
-     for its maps off, so 12° more timing passes unwarned. (high)
-   - [ ] Pasting a block with an empty cell writes 0 into that cell and its
-     copy; "7,300" is read as 7.3. (medium)
-   - [ ] The tick "I have read the serious warnings" stays set when more
-     serious warnings appear afterwards, and across tunes. (medium)
-   - [ ] "Replace the comment text" and its text carry over to another tune
-     opened in the same page. (low)
-   - [ ] A revert request naming a cell twice leaves a step that blocks
-     undo. (low; the page never sends that)
-   - [ ] The change report beside a draft replaces an existing file of that
-     name. (low)
+     for its maps off, so 12° more timing passes unwarned. (high) Fixed:
+     the order rule holds for every change to the draft; an axis out of
+     order is a serious finding and such a draft is not written.
+   - [x] Pasting a block with an empty cell writes 0 into that cell and its
+     copy; "7,300" is read as 7.3. (medium) Fixed: one strict reader for
+     typed and pasted numbers.
+   - [x] The tick "I have read the serious warnings" stays set when more
+     serious warnings appear afterwards, and across tunes. (medium) Fixed:
+     the confirmation carries a key of the warnings it was given for, and
+     the program refuses it for any others.
+   - [x] "Replace the comment text" and its text carry over to another tune
+     opened in the same page. (low) Fixed: forgotten when another tune is
+     opened and after each write. Checked by reading the code only; no
+     browser test yet.
+   - [x] A revert request naming a cell twice leaves a step that blocks
+     undo. (low; the page never sends that) Fixed.
+   - [x] The change report beside a draft replaces an existing file of that
+     name. (low) Fixed.
 
    Checks on the draft:
    - [ ] Lowering the load limit or the MAF limit, or taking fuel out below

@@ -828,9 +828,13 @@ func (sv *Server) hLint(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"findings": []autotune.Finding{}})
 		return
 	}
+	findings := autotune.LintDraft(sv.s.cal(), sv.s.current.Cal, sv.s.refCal())
 	writeJSON(w, 200, map[string]any{
-		"findings":     autotune.LintDraft(sv.s.cal(), sv.s.current.Cal, sv.s.refCal()),
+		"findings":     findings,
 		"hasReference": sv.s.reference != nil,
+		// Sent back with the confirmation, so that it counts for these
+		// serious warnings and no others.
+		"ackKey": ackKey(findings),
 	})
 }
 

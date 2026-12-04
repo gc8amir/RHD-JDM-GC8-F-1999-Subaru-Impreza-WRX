@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -94,6 +95,17 @@ func (a *app) must(method, path string, body any, out any) {
 			a.t.Fatalf("%s %s: %v", method, path, err)
 		}
 	}
+}
+
+// ackKey is the key the checks give out with the serious warnings of the
+// draft; a confirmation has to carry it.
+func (a *app) ackKey() string {
+	a.t.Helper()
+	var l struct {
+		AckKey string `json:"ackKey"`
+	}
+	a.must("GET", "/api/lint", nil, &l)
+	return l.AckKey
 }
 
 func (a *app) errorOf(method, path string, body any) (int, string) {
@@ -460,7 +472,7 @@ func TestSeriousChangeIsStoppedWithoutAReference(t *testing.T) {
 	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "noref"}); code != 422 || !strings.Contains(msg, "serious warning") {
 		t.Errorf("writing without confirming: %d %q", code, msg)
 	}
-	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "noref", "ack": true}); code != 200 {
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "noref", "ack": true, "ackKey": a.ackKey()}); code != 200 {
 		t.Errorf("writing after confirming: %d %q", code, msg)
 	}
 }
@@ -976,7 +988,7 @@ func TestWriteDraft(t *testing.T) {
 	// The demonstration tune is never written.
 	a.must("POST", "/api/demo", nil, nil)
 	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 2, "c": 3, "v": 21.0}}}, nil)
-	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"ack": true}); code != 422 || !strings.Contains(msg, "demonstration") {
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"ack": true, "ackKey": a.ackKey()}); code != 422 || !strings.Contains(msg, "demonstration") {
 		t.Fatalf("writing the demo: %d %q", code, msg)
 	}
 	if ents, _ := os.ReadDir(filepath.Join(a.dir, "data", "drafts")); len(ents) != 0 {
@@ -998,7 +1010,7 @@ func TestWriteDraft(t *testing.T) {
 
 	for _, bad := range []string{"../x.tune", "a/b.tune", `c:\x.tune`, ".hidden.tune", "con\x00.tune",
 		"con", "CON.tune", "nul.tune", "Com1.tune", "lpt9.old.tune", "aux .tune"} {
-		if code, _ := a.errorOf("POST", "/api/draft/write", map[string]any{"name": bad, "ack": true}); code != 422 {
+		if code, _ := a.errorOf("POST", "/api/draft/write", map[string]any{"name": bad, "ack": true, "ackKey": a.ackKey()}); code != 422 {
 			t.Errorf("name %q accepted", bad)
 		}
 	}
@@ -1014,7 +1026,7 @@ func TestWriteDraft(t *testing.T) {
 			Checklist []string `json:"checklist"`
 		} `json:"result"`
 	}
-	a.must("POST", "/api/draft/write", map[string]any{"name": "rev-b", "note": "test | note", "ack": true}, &wr)
+	a.must("POST", "/api/draft/write", map[string]any{"name": "rev-b", "note": "test | note", "ack": true, "ackKey": a.ackKey()}, &wr)
 	d := wr.Result.Draft
 	if filepath.Base(d.Path) != "rev-b.tune" || d.Cells != 5 || len(wr.Result.Verified) < 3 || len(wr.Result.Checklist) < 4 {
 		t.Fatalf("write result: %+v", wr.Result)
@@ -1049,7 +1061,7 @@ func TestWriteDraft(t *testing.T) {
 		}
 	}
 	// Never overwritten.
-	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "rev-b", "ack": true}); code != 422 || !strings.Contains(msg, "already exists") {
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "rev-b", "ack": true, "ackKey": a.ackKey()}); code != 422 || !strings.Contains(msg, "already exists") {
 		t.Errorf("overwrite: %d %q", code, msg)
 	}
 	// Download returns the same bytes.
@@ -1090,7 +1102,7 @@ func TestWriteDraft(t *testing.T) {
 	}
 
 	// Comment text can be replaced on request; everything else stays.
-	a.must("POST", "/api/draft/write", map[string]any{"name": "rev-c", "comments": "Revision C\r\nsecond line", "ack": true}, &wr)
+	a.must("POST", "/api/draft/write", map[string]any{"name": "rev-c", "comments": "Revision C\r\nsecond line", "ack": true, "ackKey": a.ackKey()}, &wr)
 	c, _ := tune.Load(wr.Result.Draft.Path)
 	if c.Meta("Comments") != "Revision C\r\nsecond line" || c.Meta("Author") != orig.Meta("Author") {
 		t.Errorf("comments: %q", c.Meta("Comments"))
@@ -1762,7 +1774,7 @@ func TestTuneWithMapsFromANewerVersion(t *testing.T) {
 			} `json:"draft"`
 		} `json:"result"`
 	}
-	a.must("POST", "/api/draft/write", map[string]any{"name": "newer", "ack": true}, &wr)
+	a.must("POST", "/api/draft/write", map[string]any{"name": "newer", "ack": true, "ackKey": a.ackKey()}, &wr)
 	onDisk, err := os.ReadFile(wr.Result.Draft.Path)
 	if err != nil {
 		t.Fatal(err)
@@ -2165,5 +2177,263 @@ func TestTraceFollowsTheDraftAxes(t *testing.T) {
 				t.Fatalf("after the undo cell %d,%d holds %.3f s, before the edit %.3f s", r, cc, back.Seconds[r][cc], before.Seconds[r][cc])
 			}
 		}
+	}
+}
+
+// Putting single breakpoints of an axis back to the current tune's values is
+// held to the same order rule as typing them.
+func TestRevertKeepsAxisBreakpointsInOrder(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	const id = "base_spark_rpm_index"
+	axis := func() []string {
+		var mv struct {
+			Draft struct {
+				Text [][]string `json:"text"`
+			} `json:"draft"`
+		}
+		a.must("GET", "/api/map?id="+id, nil, &mv)
+		return mv.Draft.Text[0][:5]
+	}
+	start := axis()
+	// One expert edit that keeps the order: position 2 and 3 move up.
+	p2, p3, p4 := parseFloat(start[1]), parseFloat(start[2]), parseFloat(start[3])
+	up2, up3 := p3+(p4-p3)*0.25, p3+(p4-p3)*0.75
+	a.must("POST", "/api/edit", map[string]any{"mapId": id, "expert": true, "cells": []map[string]any{
+		{"r": 0, "c": 1, "v": up2}, {"r": 0, "c": 2, "v": up3}}}, nil)
+	edited := axis()
+	if parseFloat(edited[1]) <= p3 {
+		t.Fatalf("the test needs position 2 above the old position 3: %v (was %v)", edited, start)
+	}
+	_ = p2
+	// Typing the old value into position 3 is refused...
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": id, "expert": true, "cells": []map[string]any{{"r": 0, "c": 2, "v": p3}}}); code != 422 || !strings.Contains(msg, "out of order") {
+		t.Fatalf("typed value: %d %q", code, msg)
+	}
+	// ...and so is putting it back with Revert.
+	if code, msg := a.errorOf("POST", "/api/revert", map[string]any{"mapId": id, "cells": [][2]int{{0, 2}}}); code != 422 || !strings.Contains(msg, "out of order") {
+		t.Errorf("revert of one breakpoint: %d %q", code, msg)
+	}
+	if got := axis(); strings.Join(got, ",") != strings.Join(edited, ",") {
+		t.Errorf("a refused revert changed the axis: %v, was %v", got, edited)
+	}
+	// Both breakpoints together go back.
+	a.must("POST", "/api/revert", map[string]any{"mapId": id, "cells": [][2]int{{0, 1}, {0, 2}}}, nil)
+	if got := axis(); strings.Join(got, ",") != strings.Join(start, ",") {
+		t.Errorf("after reverting both: %v, want %v", got, start)
+	}
+}
+
+// An axis out of order can only come with a file or from a fault in this
+// program. Either way it is a serious finding, and a draft that has it where
+// the current tune does not is not written, confirmed or not.
+func TestAxisOutOfOrderIsNeverWritten(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	const id = "base_spark_rpm_index"
+	// Behind the program's back: swap two breakpoints in the draft.
+	a.sv.mu.Lock()
+	m := a.sv.s.draft.Map(id)
+	x, y := m.Text(0, 1), m.Text(0, 2)
+	err1, err2 := m.SetText(0, 1, y), m.SetText(0, 2, x)
+	a.sv.s.touched()
+	a.sv.mu.Unlock()
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	var lint testFindings
+	a.must("GET", "/api/lint", nil, &lint)
+	if sev, _, ok := lint.find("Axis breakpoints out of order"); !ok || sev != "danger" {
+		t.Errorf("no serious finding for an axis out of order: %+v", lint.Findings)
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "axis", "ack": true, "ackKey": a.ackKey()}); code != 422 || !strings.Contains(msg, "out of order") {
+		t.Errorf("write with the confirmation: %d %q", code, msg)
+	}
+	if list, _ := filepath.Glob(filepath.Join(a.dir, "data", "drafts", "*")); len(list) != 0 {
+		t.Errorf("files left behind: %v", list)
+	}
+}
+
+// A revert request that names a cell twice is one change, and it can be
+// undone like any other step.
+func TestRevertNamingACellTwice(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	text := func() string {
+		var mv struct {
+			Draft struct {
+				Text [][]string `json:"text"`
+			} `json:"draft"`
+		}
+		a.must("GET", "/api/map?id=wg_base", nil, &mv)
+		return mv.Draft.Text[3][3]
+	}
+	orig := text()
+	a.must("POST", "/api/edit", map[string]any{"mapId": "wg_base", "cells": []map[string]any{{"r": 3, "c": 3, "v": parseFloat(orig) + 10}}}, nil)
+	edited := text()
+	var rv struct {
+		Changes []tune.Change `json:"changes"`
+	}
+	a.must("POST", "/api/revert", map[string]any{"mapId": "wg_base", "cells": [][2]int{{3, 3}, {3, 3}}}, &rv)
+	if len(rv.Changes) != 1 || text() != orig {
+		t.Fatalf("revert: %d changes, cell holds %s (want %s)", len(rv.Changes), text(), orig)
+	}
+	a.must("POST", "/api/undo", nil, nil)
+	if text() != edited {
+		t.Errorf("after one undo the cell holds %s, want %s", text(), edited)
+	}
+	a.must("POST", "/api/undo", nil, nil)
+	if text() != orig {
+		t.Errorf("after two undos the cell holds %s, want %s", text(), orig)
+	}
+}
+
+// The change report beside a draft never replaces a file.
+func TestChangeReportNeverReplacesAFile(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	var mv struct {
+		Draft struct {
+			Value [][]float64 `json:"value"`
+		} `json:"draft"`
+	}
+	a.must("GET", "/api/map?id=fuel_base", nil, &mv)
+	a.must("POST", "/api/edit", map[string]any{"mapId": "fuel_base", "cells": []map[string]any{{"r": 2, "c": 2, "v": mv.Draft.Value[2][2] + 1}}}, nil)
+	dir := filepath.Join(a.dir, "data", "drafts")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "stage1.changes.md")
+	if err := os.WriteFile(old, []byte("the record of an earlier draft"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "stage1", "ack": true, "ackKey": a.ackKey()})
+	if code != 422 || !strings.Contains(msg, "stage1.changes.md") {
+		t.Errorf("write beside an existing report: %d %q", code, msg)
+	}
+	if data, _ := os.ReadFile(old); string(data) != "the record of an earlier draft" {
+		t.Errorf("the existing file now holds %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "stage1.tune")); err == nil {
+		t.Error("a draft was written although its report could not be")
+	}
+	// Under a free name the draft and its report are written.
+	a.must("POST", "/api/draft/write", map[string]any{"name": "stage2", "ack": true, "ackKey": a.ackKey()}, nil)
+	for _, n := range []string{"stage2.tune", "stage2.changes.md"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s is missing: %v", n, err)
+		}
+	}
+}
+
+// A confirmation counts for the serious warnings it was given for and for no
+// others.
+func TestConfirmationCountsOnlyForTheWarningsShown(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	bump := func(id string, r0, r1, c0, c1 int, by float64) {
+		t.Helper()
+		var mv struct {
+			Draft struct {
+				Value [][]float64 `json:"value"`
+			} `json:"draft"`
+		}
+		a.must("GET", "/api/map?id="+id, nil, &mv)
+		var cells []map[string]any
+		for r := r0; r <= r1; r++ {
+			for c := c0; c <= c1; c++ {
+				cells = append(cells, map[string]any{"r": r, "c": c, "v": mv.Draft.Value[r][c] + by})
+			}
+		}
+		a.must("POST", "/api/edit", map[string]any{"mapId": id, "cells": cells}, nil)
+	}
+	serious := func() int {
+		var lint testFindings
+		a.must("GET", "/api/lint", nil, &lint)
+		n := 0
+		for _, f := range lint.Findings {
+			if f.Severity == "danger" {
+				n++
+			}
+		}
+		return n
+	}
+	bump("boost_target", 4, 5, 5, 6, 26)
+	if serious() == 0 {
+		t.Fatal("the test needs a serious finding for 26 kPa more boost target")
+	}
+	first := a.ackKey()
+	if first == "" {
+		t.Fatal("no key came with the serious warnings")
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "a"}); code != 422 || !strings.Contains(msg, "confirm") {
+		t.Errorf("no confirmation: %d %q", code, msg)
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "a", "ack": true}); code != 422 || !strings.Contains(msg, "not the ones") {
+		t.Errorf("a confirmation that names no warnings: %d %q", code, msg)
+	}
+	// More timing at high load: a second serious warning, which the first
+	// confirmation was not given for.
+	before := serious()
+	bump("base_spark_mt", 9, 13, 11, 15, 12)
+	if serious() <= before {
+		t.Fatal("the test needs a second serious finding for 12 degrees more timing")
+	}
+	second := a.ackKey()
+	if second == first {
+		t.Fatal("the key did not change with the serious warnings")
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "a", "ack": true, "ackKey": first}); code != 422 || !strings.Contains(msg, "not the ones") {
+		t.Errorf("a confirmation given for other warnings: %d %q", code, msg)
+	}
+	if list, _ := filepath.Glob(filepath.Join(a.dir, "data", "drafts", "*")); len(list) != 0 {
+		t.Errorf("files left behind by refused writes: %v", list)
+	}
+	a.must("POST", "/api/draft/write", map[string]any{"name": "a", "ack": true, "ackKey": second}, nil)
+}
+
+// The page reads a number the same way wherever one is typed or pasted, and
+// refuses what is not plainly one. (Needs node; skipped without it.)
+func TestPageReadsNumbersStrictly(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+import { readNumber } from './web/js/number.js';
+const cases = [
+  ['12.5', 12.5], ['-0,35', -0.35], [' 7 ', 7], ['.5', 0.5], ['3.', 3], ['+2', 2], ['\u22121.5', -1.5], ['0,780', 0.78], ['1234,5', 1234.5],
+  ['', null], ['   ', null], ['7,300', null], ['-1,250', null], ['0x10', null], ['1e3', null], ['1,234.5', null], ['1.234,5', null],
+  ['12 5', null], ['abc', null], ['Infinity', null], ['NaN', null], ['--1', null], ['1..2', null],
+];
+let bad = 0;
+for (const [text, want] of cases) {
+  const got = readNumber(text);
+  const ok = want === null ? got.v === undefined : got.v === want;
+  if (!ok) { bad++; console.log('WRONG', JSON.stringify(text), '->', JSON.stringify(got), 'want', want); }
+}
+if (readNumber('').why !== '') { bad++; console.log('WRONG: empty text must give an empty reason'); }
+if (!readNumber('7,300').why.includes('7300')) { bad++; console.log('WRONG: the reason for 7,300 does not name both readings'); }
+process.exit(bad ? 1 : 0);
+`
+	f := filepath.Join(".", "zz_number_check.mjs")
+	if err := os.WriteFile(f, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(f)
+	out, err := exec.Command(node, f).CombinedOutput()
+	if err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	// And the page uses that reader wherever it turns text into a value.
+	src, err := os.ReadFile("web/js/views/maps.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), ".replace(',', '.')") {
+		t.Error("maps.js still turns a comma into a point by itself somewhere")
+	}
+	if n := strings.Count(string(src), "readNumber("); n < 3 {
+		t.Errorf("maps.js calls readNumber %d times; the amount box, the cell editor and paste all need it", n)
 	}
 }

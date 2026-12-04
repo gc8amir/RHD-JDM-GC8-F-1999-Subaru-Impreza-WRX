@@ -137,6 +137,27 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			add(Warn, is.MapID, "File check", "%s", is.Message)
 		}
 	}
+	// Axis breakpoints out of order. The program refuses every change that
+	// would cause this, so it can only come with the file; it is checked
+	// here all the same, because the maps on such an axis drop out of every
+	// comparison below and a table lookup along it is not defined.
+	for _, d := range cal.Defs.Maps {
+		if !d.IsAxis {
+			continue
+		}
+		m := cal.Tune.Map(d.ID)
+		if m == nil || m.Rows() != 1 || m.Cols() < 2 {
+			continue
+		}
+		v := m.Values()[0]
+		bad := false
+		for _, x := range v {
+			bad = bad || math.IsNaN(x) || math.IsInf(x, 0)
+		}
+		if bad || grid.Monotonic(v) == 0 {
+			add(Danger, d.ID, "Axis breakpoints out of order", "The breakpoints of %s do not rise (or fall) from one position to the next. How the ECU reads a table along such an axis is not defined, and the maps that use it are left out of every comparison in this list. Put the breakpoints in order before this tune is used.", d.Name)
+		}
+	}
 	if len(noDef) > 0 {
 		add(Info, "", "Maps without a description", "%d map(s) in this file are not known to this program: %s. They are kept exactly as they are, shown as plain numbers and left out of the analyses. These checks cannot judge them; they only say when one of them differs from the reference. A tune saved by a newer projectLAMBDA version can hold such maps.", len(noDef), idList(noDef))
 	}

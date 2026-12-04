@@ -23,7 +23,8 @@ Short version:
 - Every value is checked against a range for its map. Where the program has no specific range, a wide one by unit applies (for example −60 to 90 for timing in degrees, 0.5 to 1.5 for lambda). Where it has neither, which is the case for a map without a description and for a few maps in units of their own, a backstop applies: ten times the largest number the map holds in the current tune, and never less than what sixteen bits hold at the map's number of decimals. These ranges catch typing mistakes; they are not tuning advice, and the backstop least of all.
 - A value repeated in a copy of the map (see "Keep in step" in the user guide) must also be within the range of the copy. If it is not, the whole edit is refused.
 - A cell that is asked to hold the value it already holds is left exactly as it is: it is not moved to another value step and it is not checked against the range.
-- Axis breakpoints and maps without a description are locked unless expert mode is on. Breakpoints must stay in order.
+- Axis breakpoints and maps without a description are locked unless expert mode is on. Breakpoints must stay in order. That holds for every way of changing the draft: typing, pasting, and putting single breakpoints back with **Revert**. A step that would break the order is refused as a whole.
+- A typed or pasted value must be a plain number: an optional sign, digits, and at most one decimal point or decimal comma. An empty pasted cell is not taken as 0, and text such as `7,300`, which could mean 7.3 or 7300, is refused. Nothing is pasted when any cell of the block fails this.
 - A moved breakpoint changes what every map on that axis gives the engine without changing one cell of those maps. The map view says so when the draft has other breakpoints than the current tune or the reference, and the checks on the draft then compare at matching operating points (see below).
 - An edit is applied completely or not at all.
 
@@ -39,12 +40,13 @@ Short version:
 
 **Writing a draft**
 
-- A draft is always a new file. An existing file is never replaced.
+- A draft is always a new file. An existing file is never replaced. That includes the change report written beside the draft: if a file of that name exists, the draft is refused under that name.
 - After writing, the file is read back and compared: it must be byte for byte what was built; exactly the intended cells must differ from the current tune; all maps must be present in their original order with their sizes and units; the calibration, car, ROM and program-version fields and the description fields must be unchanged (the comment text may differ only if you asked to replace it).
 - If any of that fails, the file is renamed to `.REJECTED` and an error is shown.
 - The demonstration tune can never be written.
 - When a tune of your own is opened as the current tune, the demonstration's made-up reference and its simulated drives are closed with it. A reference or a log you opened yourself stays.
-- A draft with a serious warning from the checks is written only after you confirm that you have read the warnings.
+- A draft with a serious warning from the checks is written only after you confirm that you have read the warnings. The confirmation counts for the serious warnings that were on the screen when you gave it. If the draft or the reference changes so that the serious warnings are different ones, the tick is cleared and the write is refused until you confirm again.
+- A draft whose axis breakpoints are out of order, where the current tune has them in order, is not written at all. The program refuses every edit that would cause this, so it should not arise; the writer checks it all the same.
 
 **The live link**
 

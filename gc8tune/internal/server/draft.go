@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"gc8tune/internal/autotune"
+	"gc8tune/internal/grid"
 	"gc8tune/internal/tune"
 )
 
@@ -54,6 +57,27 @@ type writeRequest struct {
 	Note     string  `json:"note"`
 	Comments *string `json:"comments"` // replaces the tune's comment text when set
 	Ack      bool    `json:"ack"`      // the user has read the warnings
+	AckKey   string  `json:"ackKey"`   // which warnings: the key the checks gave out with them
+}
+
+// ackKey names the serious findings of a list. A confirmation counts only
+// for the warnings it was given for: the page sends back the key it got
+// with the checks, and a draft whose serious warnings have changed since
+// has another key.
+func ackKey(findings []autotune.Finding) string {
+	h := sha256.New()
+	n := 0
+	for _, f := range findings {
+		if f.Severity != autotune.Danger {
+			continue
+		}
+		n++
+		fmt.Fprintf(h, "%s\x00%s\x00%s\n", f.Title, f.MapID, f.Detail)
+	}
+	if n == 0 {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
 type writeResult struct {
@@ -173,12 +197,24 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if len(changes) == 0 {
 		return nil, errors.New("the draft is identical to the current tune; there is nothing to write")
 	}
+	// Axis breakpoints out of order are never written when the current
+	// tune has them in order: no confirmation makes such a file usable.
+	for _, m := range s.draft.Maps {
+		d := defSet.Describe(m)
+		if !d.IsAxis || m.Rows() != 1 || grid.Monotonic(m.Values()[0]) != 0 {
+			continue
+		}
+		if cm := s.current.File.Map(m.ID); cm != nil && cm.Rows() == 1 && grid.Monotonic(cm.Values()[0]) != 0 {
+			return nil, fmt.Errorf("the breakpoints of %q are out of order in the draft. Put them in order, or revert that axis, before writing", d.Name)
+		}
+	}
 	findings := autotune.LintDraft(s.cal(), s.current.Cal, s.refCal())
-	if !req.Ack {
-		for _, f := range findings {
-			if f.Severity == autotune.Danger {
-				return nil, errors.New("the checks list at least one serious warning. Read the warnings and confirm before writing")
-			}
+	if key := ackKey(findings); key != "" {
+		if !req.Ack {
+			return nil, errors.New("the checks list at least one serious warning. Read the warnings and confirm before writing")
+		}
+		if req.AckKey != key {
+			return nil, errors.New("the serious warnings are not the ones that were confirmed: the draft or the reference has changed since. Read the checks again and confirm before writing")
 		}
 	}
 	now := time.Now()
@@ -199,6 +235,13 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	path := filepath.Join(dir, name)
 	if _, err := os.Lstat(path); err == nil {
 		return nil, fmt.Errorf("%s already exists. Drafts are never overwritten; choose another name", name)
+	}
+	// The change report goes beside the draft under the same name. It must
+	// not replace a file either, for example the report of an earlier draft
+	// whose tune file was moved elsewhere.
+	reportPath := strings.TrimSuffix(path, filepath.Ext(path)) + ".changes.md"
+	if _, err := os.Lstat(reportPath); err == nil {
+		return nil, fmt.Errorf("%s already exists in the drafts folder, and the change report of this draft would take that name. Nothing is overwritten; choose another name", filepath.Base(reportPath))
 	}
 	out := s.draft.Clone()
 	commentsEdited := false
@@ -231,13 +274,27 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	}
 	data := out.Bytes()
 	wd := writtenDraft{Path: path, SHA: sha(data), Time: now, Cells: len(changes), data: data}
-	wd.Report = strings.TrimSuffix(path, filepath.Ext(path)) + ".changes.md"
+	wd.Report = reportPath
 	report := s.changeReport(name, wd, req.Note, verified, findings, commentsEdited)
-	if err := os.WriteFile(wd.Report, []byte(report), 0o644); err != nil {
+	if err := writeNewFile(wd.Report, []byte(report)); err != nil {
 		wd.Report = ""
 	}
 	s.written = append(s.written, wd)
 	return &writeResult{Draft: wd, Index: len(s.written) - 1, Verified: verified, Checklist: Checklist, Findings: findings}, nil
+}
+
+// writeNewFile creates a file and fails if the name is taken.
+func writeNewFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+	return f.Close()
 }
 
 func mdEscape(s string) string {

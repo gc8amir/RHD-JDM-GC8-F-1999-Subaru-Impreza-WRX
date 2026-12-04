@@ -2,6 +2,7 @@
 // reference laid over each other, and the tools to edit the draft.
 import * as api from '../api.js';
 import { h, clear, add, icon, tuneKey, TUNES, fmtSig, signed, plural, cssVar, mix, rgbCss, inkOn, showTip, hideTip, tipRows, seriesKey, fmtDuration } from '../util.js';
+import { readNumber } from '../number.js';
 import { XYChart } from '../charts.js';
 
 const VIEWS = {
@@ -221,9 +222,9 @@ export default {
     }
 
     function amount() {
-      const v = Number(String(mem.amount).trim().replace(',', '.'));
-      if (String(mem.amount).trim() === '' || !Number.isFinite(v)) { app.toast('info', 'Type a number in the box first.'); return null; }
-      return v;
+      const n = readNumber(mem.amount);
+      if (n.v === undefined) { app.toast(n.why ? 'danger' : 'info', n.why ? `${n.why}. Nothing was changed.` : 'Type a number in the box first.'); return null; }
+      return n.v;
     }
 
     const ops = {
@@ -332,11 +333,12 @@ export default {
       const input = editor;
       if (!input) return;
       editor = null;
-      const text = input.value.trim().replace(',', '.');
+      const text = input.value.trim();
       input.remove();
       if (!commit || text === '') return;
-      const v = Number(text);
-      if (!Number.isFinite(v)) { app.toast('danger', `"${text}" is not a number.`); return; }
+      const n = readNumber(text);
+      if (n.v === undefined) { app.toast('danger', `${n.why}. Nothing was changed.`); return; }
+      const v = n.v;
       const sel = selected();
       if (advance && sel.length === 1) move(isList() && mv.info.rows === 1 ? 0 : 1, isList() && mv.info.rows === 1 ? 1 : 0, false, true);
       send(sel.map(({ r, c }) => ({ r, c, v })), sel.length > 1 ? `Set ${plural(sel.length, 'cell')} of ${mv.info.name} to ${text}` : `Set ${where(sel[0].r, sel[0].c)} to ${text}`);
@@ -446,8 +448,23 @@ export default {
       e.preventDefault();
       const raw = (e.clipboardData.getData('text/plain') || '').replace(/\r/g, '').replace(/\n+$/, '');
       if (!raw) return;
-      let block = raw.split('\n').map((line) => line.split('\t').map((s) => Number(s.trim().replace(',', '.'))));
-      if (block.some((row) => row.some((v) => !Number.isFinite(v)))) { app.toast('danger', 'The clipboard holds something other than numbers, so nothing was pasted.'); return; }
+      // Every pasted cell must be a number. An empty cell is not a zero.
+      let block = [];
+      const lines = raw.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const row = [];
+        const parts = lines[i].split('\t');
+        for (let j = 0; j < parts.length; j++) {
+          const n = readNumber(parts[j]);
+          if (n.v === undefined) {
+            const at = lines.length > 1 || parts.length > 1 ? ` (row ${i + 1}, column ${j + 1} of what was copied)` : '';
+            app.toast('danger', n.why ? `${n.why}${at}. Nothing was pasted.` : `The clipboard has an empty cell${at}. It is not taken as 0; nothing was pasted.`);
+            return;
+          }
+          row.push(n.v);
+        }
+        block.push(row);
+      }
       const sel = selected();
       // What a pasted number does to the cell it lands on.
       const how = PASTE[mem.paste] ? mem.paste : 'set';

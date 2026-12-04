@@ -211,8 +211,32 @@ type write struct {
 // commit performs planned writes as one undoable step. Either every write
 // succeeds or the draft is left as it was.
 func (s *session) commit(plan []write, label, source string) ([]tune.Change, error) {
+	// One write per cell, and none that changes nothing: a step that names
+	// a cell twice could never be undone, because the second entry would
+	// expect a value the first one has already replaced.
+	type cell struct {
+		m    *tune.Map
+		r, c int
+	}
+	seen := map[cell]bool{}
+	clean := make([]write, 0, len(plan))
+	for _, w := range plan {
+		k := cell{w.m, w.r, w.c}
+		if seen[k] || w.tok == w.old {
+			continue
+		}
+		seen[k] = true
+		if w.m.Text(w.r, w.c) != w.old {
+			return nil, fmt.Errorf("the draft no longer holds what this step started from in %q; nothing was changed", w.id)
+		}
+		clean = append(clean, w)
+	}
+	plan = clean
 	if len(plan) == 0 {
 		return nil, nil
+	}
+	if err := axisOrder(plan); err != nil {
+		return nil, err
 	}
 	out := make([]tune.Change, 0, len(plan))
 	for i, w := range plan {
@@ -230,6 +254,41 @@ func (s *session) commit(plan []write, label, source string) ([]tune.Change, err
 	s.redo = nil
 	s.touched()
 	return out, nil
+}
+
+// axisOrder refuses a step that would leave axis breakpoints out of order.
+// It holds for every way of changing the draft, not only for typed values:
+// putting a single breakpoint back to the current tune's value can break the
+// order just as well. An axis that is out of order already may be changed
+// freely, so that it can be repaired.
+func axisOrder(plan []write) error {
+	byMap := map[*tune.Map][]write{}
+	var order []*tune.Map
+	for _, w := range plan {
+		if byMap[w.m] == nil {
+			order = append(order, w.m)
+		}
+		byMap[w.m] = append(byMap[w.m], w)
+	}
+	for _, m := range order {
+		d := defSet.Describe(m)
+		if !d.IsAxis || m.Rows() != 1 {
+			continue
+		}
+		before := m.Values()[0]
+		dir := grid.Monotonic(before)
+		if dir == 0 {
+			continue
+		}
+		after := append([]float64(nil), before...)
+		for _, w := range byMap[m] {
+			after[w.c] = parseFloat(w.tok)
+		}
+		if grid.Monotonic(after) != dir {
+			return fmt.Errorf("the breakpoints of %q must keep rising (or falling) from one position to the next; this change would put them out of order. Change the neighbouring breakpoints in the same step. Nothing was changed", d.Name)
+		}
+	}
+	return nil
 }
 
 func (s *session) setTokens(cells []tune.Change, useNew bool) error {

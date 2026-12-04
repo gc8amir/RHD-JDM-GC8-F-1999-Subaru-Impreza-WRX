@@ -18,7 +18,24 @@ export default {
   id: 'review',
   title: 'Review & write',
   mount(host, app) {
-    const mem = app.memory.review || (app.memory.review = { name: '', note: '', editComments: false, comments: null, ack: false, last: null, round: null, log: 0 });
+    const mem = app.memory.review || (app.memory.review = { name: '', note: '', editComments: false, comments: null, ack: false, ackKey: '', tune: '', last: null, round: null, log: 0 });
+    // What was typed and ticked for one tune must not carry over to another
+    // tune opened in the same page: not the file name, not the note, not the
+    // replaced comment text, and not the confirmation of serious warnings.
+    const forget = () => { mem.name = ''; mem.note = ''; mem.editComments = false; mem.comments = null; mem.ack = false; mem.ackKey = ''; };
+    const sameTune = () => {
+      const sha = app.state.current ? app.state.current.sha256 : '';
+      if (mem.tune !== sha) { forget(); mem.tune = sha; }
+    };
+    // The confirmation counts only for the serious warnings it was given
+    // for. The checks come with a key for them; a tick made for another key
+    // is dropped.
+    const acked = () => {
+      if (!lint) return false; // the checks have not arrived yet
+      const key = lint.ackKey || '';
+      if (mem.ack && mem.ackKey !== key) { mem.ack = false; mem.ackKey = ''; }
+      return mem.ack;
+    };
     const page = h('div', { class: 'page' });
     host.append(page);
     let lint = null;
@@ -31,6 +48,7 @@ export default {
 
     async function load() {
       const st = app.state;
+      sameTune();
       if (!st.current) { draw(); return; }
       loadedRev = st.current.sha256 + '|' + (st.reference ? st.reference.sha256 : '') + '|' + st.draft.rev;
       try {
@@ -66,15 +84,14 @@ export default {
       const st = app.state;
       writing = true;
       draw();
-      const body = { name: mem.name || st.draft.suggestedName, note: mem.note, ack: mem.ack };
+      const body = { name: mem.name || st.draft.suggestedName, note: mem.note, ack: acked(), ackKey: mem.ackKey };
       if (mem.editComments && mem.comments !== null) body.comments = mem.comments;
       const r = await app.run(() => api.post('/api/draft/write', body));
       writing = false;
       if (r) {
         mem.last = r.result;
         mem.round = null;
-        mem.name = '';
-        mem.ack = false;
+        forget();
         app.toast('ok', `Draft written and verified: ${r.result.draft.path}`);
         app.setState(r.state);
       }
@@ -250,9 +267,9 @@ export default {
             h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mem.editComments, on: { change: (e) => { mem.editComments = e.target.checked; if (mem.comments === null) mem.comments = d.comments; draw(); } } }), 'Replace the comment text stored inside the tune'),
             h('div', { class: 'small muted', text: 'Left unticked, the description fields of the tune are carried over exactly as they are.' }),
             mem.editComments ? h('div', { style: { marginTop: '6px' } }, comments) : null),
-          serious ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('danger'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mem.ack, on: { change: (e) => { mem.ack = e.target.checked; draw(); } } }), `I have read the ${serious === 1 ? 'serious warning' : serious + ' serious warnings'} in the checks above and want to write this draft anyway.`)) : null,
+          serious ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('danger'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: acked(), on: { change: (e) => { mem.ack = e.target.checked; mem.ackKey = e.target.checked ? ((lint && lint.ackKey) || '') : ''; draw(); } } }), `I have read the ${serious === 1 ? 'serious warning' : serious + ' serious warnings'} in the checks above and want to write this draft anyway.`)) : null,
           h('div', { class: 'row', style: { marginTop: '12px' } },
-            h('button', { class: 'primary', disabled: writing || (serious > 0 && !mem.ack), text: writing ? 'Writing…' : 'Write and verify the draft', on: { click: write } }),
+            h('button', { class: 'primary', disabled: writing || (serious > 0 && !acked()), text: writing ? 'Writing…' : 'Write and verify the draft', on: { click: write } }),
             h('span', { class: 'small muted', text: 'The program then reads the file back and checks that it differs from the current tune in exactly the changed cells.' }))]);
       }
       const last = mem.last;

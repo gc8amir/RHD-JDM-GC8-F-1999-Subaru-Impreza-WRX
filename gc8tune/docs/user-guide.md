@@ -84,8 +84,10 @@ Select cells by clicking and dragging, or with Shift and the arrow keys. Then:
 | **Interpolate across / down / both** | Keeps the ends (or the four corners) of the selection and fills in the cells between along the axis values |
 | **Smooth** | Averages each selected cell with its neighbours once |
 | **Take reference** | Puts the reference's values into the selected cells. They are checked like typed values (range, the ECU's value steps): a reference value between two steps is stored as the nearest step, and the message says how many values were moved |
-| **Revert** | Puts the current tune's values back into the selected cells, exactly as the file holds them |
+| **Revert** | Puts the current tune's values back into the selected cells, exactly as the file holds them. On an axis, the breakpoints must still be in order afterwards; select the neighbouring breakpoints as well if a single one is refused |
 | Ctrl+C, Ctrl+V | Copy and paste blocks of numbers, also to and from a spreadsheet. **Paste** chooses whether pasted numbers replace the cells, are added to them, subtracted from them, multiply or divide them |
+
+A typed or pasted value must be a plain number, with a decimal point or a decimal comma. If any cell of a pasted block is empty or is not plainly a number, nothing is pasted and the message names the cell: an empty cell is not taken as 0, and `7,300` is refused because it could mean 7.3 or 7300.
 
 What the program does with a value before it enters the draft:
 
@@ -198,12 +200,14 @@ Passing the checks does not make a tune safe. They catch what can be caught with
 
 **Write the draft.** Give the file a name and, if you like, a note on what the draft is for. The program
 
-1. refuses if the draft is identical to the current tune, if it is demonstration data, or if a file of that name exists;
-2. asks you to confirm that you have read the warnings when there is a serious one;
+1. refuses if the draft is identical to the current tune, if it is demonstration data, or if a file of that name (or a change report of that name) exists;
+2. asks you to confirm that you have read the warnings when there is a serious one. The tick counts for the serious warnings on the screen at that moment: if they change afterwards, it is cleared and has to be given again;
 3. writes a new file into the `drafts` folder of the data folder;
 4. reads the file back and checks that it is byte for byte what was built, that exactly the intended cells differ from the current tune, that all maps are present in the original order with their sizes and units, and that the identification and description fields are unchanged;
 5. renames the file to `.REJECTED` and reports an error if any of that fails;
 6. saves a change report (`<name>.changes.md`) beside the file: the SHA-256 of the files involved, every changed cell, the steps that led there, what was verified, the findings of the checks and the checklist below.
+
+The file name, the note, the replaced comment text and the tick are forgotten after each write and whenever another tune is opened, so nothing typed for one tune ends up in the draft of another.
 
 **After writing**, the program shows this checklist, and it is worth following every time:
 
