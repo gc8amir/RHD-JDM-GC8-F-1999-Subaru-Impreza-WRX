@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 12:46 UTC.
+Last updated: 2026-12-04, 13:48 UTC.
 
 ## Done
 
@@ -116,13 +116,107 @@ current tune's text exactly.
    brought in line.
 
    A second run was started on 2026-12-04 at 12:38 UTC on the code of commit
-   `32bc195`. This time every reviewer writes each finding to a file the
-   moment it has one, so a cut-off loses nothing. Those files are not in the
-   repository; they are in the session's scratch folder under `review2/`
-   (one folder per reviewer, `FINDINGS.md` and `COVERED.md` in each). If this
-   log still says "started" and nothing below says what came of it, the run
-   was cut off again: read those files first, then start the reviewers that
-   left no `COVERED.md`.
+   `32bc195`. This time every reviewer wrote each finding to a file the
+   moment it had one. The usage limit cut this run off as well, at about
+   13:45 UTC, but less was lost:
+
+   - "direction and size of suggestions": **finished**, 8 findings.
+   - "what the program believes about a log, what its checks warn about":
+     **finished**, 8 findings and 3 more it confirmed.
+   - "what ends up in the written file": **cut off part-way**, 6 findings
+     written down before that.
+   - "who can talk to the program and what it can say to the car": cut off
+     before it wrote anything. **Still to run.**
+   - "whether the documents say what the code shows": never started.
+     **Still to run.**
+   - The second agents that were to try to refute each finding did not run.
+     Instead every finding below is reproduced with the reviewer's own test
+     before it is fixed.
+
+   Every finding came with a test that shows it. They are listed here so
+   that none is dropped; a tick means reproduced, fixed, given a test in the
+   repository, and the documents brought in line.
+
+   What ends up in the written file:
+   - [ ] **Revert of single cells can put axis breakpoints out of order**
+     (typing the same value is refused). The draft is then written without
+     the confirmation, and an axis out of order switches the graded checks
+     for its maps off, so 12° more timing passes unwarned. (high)
+   - [ ] Pasting a block with an empty cell writes 0 into that cell and its
+     copy; "7,300" is read as 7.3. (medium)
+   - [ ] The tick "I have read the serious warnings" stays set when more
+     serious warnings appear afterwards, and across tunes. (medium)
+   - [ ] "Replace the comment text" and its text carry over to another tune
+     opened in the same page. (low)
+   - [ ] A revert request naming a cell twice leaves a step that blocks
+     undo. (low; the page never sends that)
+   - [ ] The change report beside a draft replaces an existing file of that
+     name. (low)
+
+   Checks on the draft:
+   - [ ] Lowering the load limit or the MAF limit, or taking fuel out below
+     1.0 g/rev, gets no finding or only a note, although the maps are then
+     read at a lower load (more timing, leaner target). (high)
+   - [ ] "MAF curve goes backwards" is missed when two equal cells come
+     before the fall; a cell set to 0 airflow gets no finding. (high)
+   - [ ] Switching the boost doubler on doubles every boost target and is
+     only a warning. (medium)
+   - [ ] Timing added in the column just below 1.0 g/rev is graded as low
+     load although it applies up to the next breakpoint. (medium)
+   - [ ] Timing or less fuel added to a copy of a map gets no finding when
+     the copy then equals the main map of the current tune. (medium)
+   - [ ] Advance moved from the learned map into the base map is only a
+     note, although the engine then gets more timing whenever the ECU lowers
+     the multiplier after knock. (medium)
+   - [ ] A power-mode cell leaned by one ECU step per draft is never counted
+     as the draft's doing. (medium)
+   - [ ] A reference that holds a graded map in another size switches that
+     comparison off instead of falling back to the current tune. (low)
+
+   Log import:
+   - [ ] A time column in a form the importer cannot read (date with zone,
+     AM/PM, h:m:s:ms) is accepted without a note; every row then counts as
+     the start of a recording, and knock and lean detection see nothing.
+     (high)
+   - [ ] Units: "psig" on an absolute-pressure column is converted as
+     absolute; an unknown unit in a units row is dropped; "(degrees)" loses
+     the column; a narrow-band voltage in mV without a unit reads as always
+     rich. (medium)
+   - [ ] A knock column whose value goes above zero in under 1 % of the
+     samples is still used as knock retard; the documents say "never above
+     zero". (medium)
+
+   Ignition analysis:
+   - [ ] A reading that is missing or not understood (knock, fine learning,
+     advance multiplier, coolant) is taken as the favourable value: timing
+     is restored from a log with empty knock columns, from cold running
+     without a coolant column, and knock on rows next to empty rows goes
+     unseen. (high)
+   - [ ] A cell gains timing from driving that never reached it: knock-free
+     time is added up from small interpolation shares. (medium)
+   - [ ] Restored timing copied into map set B or the traction map can go
+     past the reference there. (low)
+   - [ ] With "take the timing from the learned map", the summary and the
+     reasons announce reductions the cells do not make. (low)
+
+   Boost analysis:
+   - [ ] Only the peak sample of a pull marks "overshoot", so duty is raised
+     at engine speeds where the same pull was still far over target; and the
+     reporting threshold switches that protection off. (high)
+   - [ ] No plausibility bound on logged values: one impossible sample of
+     the duty correction turns a reduction into an increase; a garbage
+     engine-speed column makes the analysis run for hours. (medium)
+
+   Airflow analysis:
+   - [ ] Closed-loop and power-mode data are pooled per cell, so a cell
+     where the wideband read lean in power mode can still lose airflow.
+     (high; the earlier fix holds per sample only)
+   - [ ] "The curve stays rising" fails when the current curve has two equal
+     points anywhere; the suggestion can then fall with voltage. (medium)
+
+   The findings and the tests are in the session's scratch folder under
+   `review2/<reviewer>/FINDINGS.md` and `review2/<reviewer>/repro/`. That
+   folder does not survive the session; this list does.
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
    commit, with its SHA-256. The file is handed over directly and is not
