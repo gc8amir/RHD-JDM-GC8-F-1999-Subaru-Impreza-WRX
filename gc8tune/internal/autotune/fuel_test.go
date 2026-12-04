@@ -172,3 +172,84 @@ func TestFuelNeverGoesAgainstTheWideband(t *testing.T) {
 		t.Errorf("on target: %v -> %v", c.Old, c.New)
 	}
 }
+
+// A wideband reading far leaner than commanded cannot size a suggestion,
+// but it is not thrown away: no fuel is taken out of a cell it falls on,
+// whatever the rest of that cell's samples average, and it is reported.
+func TestFuelVeryLeanWidebandHoldsTheCell(t *testing.T) {
+	_, cal := synth(t)
+	fb := cal.Table(model.FuelBase)
+	const row, col = 8, 11
+	const n = 300
+	// The cell reads 8 % rich, except for two seconds at 40 % lean.
+	mk := func(leanFrom, leanTo int) *logdata.Log {
+		return handLog("wb", n, map[string]func(int) float64{
+			logdata.RPM:          konst(fb.Y[row]),
+			logdata.Load:         konst(fb.X[col]),
+			logdata.TPS:          konst(100),
+			logdata.LambdaTarget: konst(0.80),
+			logdata.Lambda: func(i int) float64 {
+				if i >= leanFrom && i < leanTo {
+					return 0.80 * 1.40
+				}
+				return 0.80 * 0.92
+			},
+			logdata.LTFT: konst(0),
+			logdata.STFT: konst(0),
+		})
+	}
+	run := func(l *logdata.Log, leaner bool) *Proposal {
+		t.Helper()
+		opt := DefaultFuelOptions()
+		opt.Correct, opt.AllowLeaner = true, leaner
+		p, err := Fuel(cal, []*logdata.Log{l}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const title = "Wideband read very lean in power mode"
+	const label = "power mode, leaner than can be used"
+
+	// Without the lean stretch the cell loses fuel when that is allowed:
+	// the test would prove nothing otherwise.
+	if p := run(mk(0, 0), true); p.Changes() == 0 || p.Maps[0].Cells[0].New >= p.Maps[0].Cells[0].Old {
+		t.Fatalf("a cell that reads 8 %% rich throughout is not leaned out with removal allowed: %s", p.Summary)
+	}
+
+	for _, leaner := range []bool{true, false} {
+		p := run(mk(100, 120), leaner)
+		for _, c := range p.Maps[0].Cells {
+			if c.New < c.Old {
+				t.Errorf("removal allowed %v: fuel comes out of cell %d,%d (%v -> %v) although the wideband read 40 %% lean there: %s", leaner, c.Row, c.Col, c.Old, c.New, c.Reason)
+			}
+		}
+		var found *Finding
+		for i, f := range p.Findings {
+			if f.Title == title {
+				found = &p.Findings[i]
+			}
+		}
+		if found == nil || found.Severity != Danger {
+			t.Fatalf("removal allowed %v: the lean reading is not reported as serious: %v", leaner, p.Findings)
+		}
+		if !strings.Contains(found.Detail, "lambda 1.12 against 0.80 commanded") {
+			t.Errorf("the warning does not give the reading: %s", found.Detail)
+		}
+		if leaner && !strings.Contains(found.Detail, "keep their fuel because of this") {
+			t.Errorf("the warning does not say that a cell was held: %s", found.Detail)
+		}
+		if p.Samples.Rejected[label] == 0 || p.Samples.Rejected["implausible reading"] != 0 {
+			t.Errorf("left out as %v", p.Samples.Rejected)
+		}
+	}
+
+	// Every sample very lean: nothing is suggested, and it is reported.
+	p := run(mk(0, n), true)
+	if p.Changes() != 0 {
+		t.Errorf("%d changes from readings 40 %% lean", p.Changes())
+	}
+	if !hasFinding(p.Findings, title) {
+		t.Errorf("not reported: %v", p.Findings)
+	}
+}

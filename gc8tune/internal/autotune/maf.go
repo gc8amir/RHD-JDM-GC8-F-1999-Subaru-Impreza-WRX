@@ -63,6 +63,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	closed := make([]grid.Accumulator, n)
 	open := make([]grid.Accumulator, n)
 	secs := make([]float64, n)
+	// Power-mode samples in which the wideband read leaner than the limit
+	// for trims: how much of them fell on each cell, how many there were,
+	// the leanest and where it was.
+	veryLean := make([]float64, n)
+	leanN, leanMax, leanAt, leanLam, leanTgt := 0, 0.0, 0.0, 0.0, 0.0
 	var missingLTFT, noECT, usedVolts, usedAir, openUsed int
 	var maxAbsTrim float64
 	var openTrim grid.Accumulator // long-term trim during the power-mode samples
@@ -175,8 +180,25 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				// mean less fuel on the strength of an assumption.
 				ratio := lamM[i] / lamT[i]
 				e := math.Max((ratio-1)*100, (ratio*(1+lt/100)-1)*100)
-				if math.Abs(e) > opt.MaxTrim || math.IsNaN(e) {
+				if math.IsNaN(e) || e < -opt.MaxTrim {
 					p.Samples.reject("implausible reading")
+					continue
+				}
+				if e > opt.MaxTrim {
+					// Too far lean to size a correction from, and too lean
+					// to ignore: it still speaks against taking airflow out
+					// of the cells it lies on.
+					veryLean[pos.Index] += 1 - pos.Frac
+					x := tbl.X[pos.Index]
+					if pos.Index+1 < n && pos.Frac > 0 {
+						veryLean[pos.Index+1] += pos.Frac
+						x += pos.Frac * (tbl.X[pos.Index+1] - tbl.X[pos.Index])
+					}
+					leanN++
+					if e > leanMax {
+						leanMax, leanAt, leanLam, leanTgt = e, x, lamM[i], lamT[i]
+					}
+					p.Samples.reject("power mode, leaner than the limit for trims")
 					continue
 				}
 				add(open, pos, e, 1, pr.dt[i])
@@ -246,10 +268,17 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		return false
 	}
+	leanHeld := 0 // cells kept from losing airflow by very lean power-mode samples
 	for i := 0; i < n; i++ {
 		floor[i] = math.Inf(-1)
 		if open[i].W > 0 {
 			floor[i] = math.Min(open[i].Mean(), 0)
+		}
+		// A power-mode sample that read leaner than the limit for trims was
+		// not used to size anything, but it does hold the cell: one such
+		// sample is enough.
+		if veryLean[i] > 0 {
+			floor[i] = 0
 		}
 		w := closed[i].W + open[i].W
 		ev := Evidence{Weight: w, Seconds: secs[i]}
@@ -285,9 +314,14 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	raw := append([]float64(nil), corr...)
 	for i := 0; i < n; i++ {
-		if have[i] && hold(i) && raw[i] <= -opt.Deadband {
-			clashes = append(clashes, clash{i, closed[i].Mean(), open[i].Mean()})
+		if !have[i] || !hold(i) || raw[i] > -opt.Deadband {
+			continue
 		}
+		if veryLean[i] > 0 {
+			leanHeld++
+			continue
+		}
+		clashes = append(clashes, clash{i, closed[i].Mean(), open[i].Mean()})
 	}
 
 	// Smooth between neighbouring cells that both have data. Smoothing is
@@ -342,6 +376,9 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		switch {
 		case corr[i] == floor[i] && raw[i] < floor[i]-0.05:
 			evened = fmt.Sprintf("; held at %+.1f %%, which is as far as the power-mode data of this cell goes", corr[i])
+			if veryLean[i] > 0 {
+				evened = "; no airflow taken out, because the wideband read very lean here in power mode"
+			}
 		case math.Abs(corr[i]-raw[i]) >= 0.05:
 			evened = fmt.Sprintf("; evened out with the neighbouring cells to %+.1f %%", corr[i])
 		}
@@ -512,6 +549,13 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	if openUsed > 0 {
 		p.find(Info, "Wideband data used", "%d power-mode samples were judged from measured versus commanded lambda (wideband delayed by %.2f s). The long-term trim averaged %+.1f %% while they were taken. This program does not know whether this ECU keeps applying that trim in power mode, so each sample was worked out both ways and the result that reads more air was used. Where the trim is large, the top of the curve can come out a little rich on this pass rather than lean; the next log shows what is left. A cell is not given less airflow than its own power-mode samples support, whatever its closed-loop samples say.", openUsed, opt.WidebandDelay, openTrim.Mean())
 	}
+	if leanN > 0 {
+		sev, what := Warn, "That is more than a sensor curve that is a little off explains. If it repeats, check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself."
+		if leanMax >= veryLeanDanger {
+			sev, what = Danger, "If the reading is right, the engine ran dangerously lean under load. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again."
+		}
+		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was lambda %.2f against %.2f commanded (%.0f %% lean), at %.2f V. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, leanLam, leanTgt, leanMax, leanAt, leanHeld, what)
+	}
 	if len(clashes) > 0 {
 		c := clashes[0]
 		for _, x := range clashes {
@@ -526,8 +570,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	patterns(p, tbl.X, raw, have, bias, old)
 	switch {
-	case changed == 0 && len(clashes) > 0 && beyond == 0:
-		p.Summary = fmt.Sprintf("No change suggested. On %d cell(s) the closed-loop fuel trims ask for less airflow than the power-mode data supports; those cells were left alone.", len(clashes))
+	case changed == 0 && len(clashes)+leanHeld > 0 && beyond == 0:
+		p.Summary = fmt.Sprintf("No change suggested. On %d cell(s) the closed-loop fuel trims ask for less airflow than the power-mode data supports; those cells were left alone.", len(clashes)+leanHeld)
 	case changed == 0 && beyond > 0:
 		p.Summary = fmt.Sprintf("The fuel trims are beyond the deadband on %d cell(s), but no stored value changes with these settings (share applied, limit per pass).", beyond)
 	case changed == 0 && p.Samples.Used > 0:
@@ -537,8 +581,16 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	default:
 		p.Summary = "Not enough usable data to suggest anything."
 	}
+	if leanN > 0 {
+		p.Summary += fmt.Sprintf(" The wideband read up to %.0f %% lean in power mode: read that warning first.", leanMax)
+	}
 	return p, nil
 }
+
+// veryLeanDanger is how far lean of the commanded mixture, in percent, a
+// power-mode wideband reading has to be for the warning about it to be a
+// serious one. With 0.80 commanded that is lambda 0.92.
+const veryLeanDanger = 15.0
 
 // smoothReach is how far, in percentage points, smoothing may move a cell
 // away from what its own data shows.

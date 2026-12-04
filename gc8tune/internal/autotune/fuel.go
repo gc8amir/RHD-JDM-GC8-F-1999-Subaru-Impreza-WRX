@@ -78,6 +78,14 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 	var trim grid.Accumulator
 	var ectMax, iatMax, rpmMax float64
 	var wbLean, wbLeanErr, wbLeanRPM, wbLeanLoad float64
+	// Power-mode samples in which the wideband read leaner than can be used
+	// for a suggestion: how much of them fell on each cell, for how long,
+	// and the leanest of them.
+	veryLean := make([][]float64, rows)
+	for r := range veryLean {
+		veryLean[r] = make([]float64, cols)
+	}
+	var vlSecs, vlErr, vlRPM, vlLoad, vlLam, vlTgt float64
 	mafLimit, hasLimit := cal.Scalar(model.MAFLimit)
 
 	for _, l := range logs {
@@ -219,7 +227,21 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 				p.Samples.reject("closed loop not settled")
 				continue
 			}
-			if math.Abs(e) > 30 {
+			if inPE && e > fuelMaxErr {
+				// Too far lean to size a correction from, and too lean to
+				// ignore: it speaks against taking fuel out of the cells
+				// it lies on, and it is reported.
+				for _, c := range cells {
+					veryLean[c.Row][c.Col] += c.Weight
+				}
+				vlSecs += dt
+				if e > vlErr {
+					vlErr, vlRPM, vlLoad, vlLam, vlTgt = e, rpm[i], load[i], lamM[i], lamT[i]
+				}
+				p.Samples.reject("power mode, leaner than can be used")
+				continue
+			}
+			if math.Abs(e) > fuelMaxErr {
 				p.Samples.reject("implausible reading")
 				continue
 			}
@@ -242,7 +264,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 
 	mc := &MapChange{MapID: model.FuelBase, Quantity: "fuelling error, % (positive = more fuel was needed)", Evidence: make([][]Evidence, rows)}
 	lo, hi := cal.Defs.Map(model.FuelBase).Bounds()
-	richer, leaner, skippedLean, heldByTrim, wanted := 0, 0, 0, 0, 0
+	richer, leaner, skippedLean, heldByTrim, heldByLean, wanted := 0, 0, 0, 0, 0, 0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -283,6 +305,13 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 			if e < 0 {
 				if !opt.AllowLeaner {
 					skippedLean++
+					continue
+				}
+				// A cell on which the wideband also read far leaner than
+				// commanded is not one to take fuel out of, whatever the
+				// rest of its samples average.
+				if veryLean[r][c] > 0 {
+					heldByLean++
 					continue
 				}
 				// Where a trim that adds fuel is what keeps the cell rich,
@@ -327,6 +356,13 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 	// Findings.
 	if leanSecs > 0 {
 		p.find(Danger, "Front oxygen sensor not rich under load", "For %.1f s in power mode above %.1f g/rev the front sensor read below %.2f V (lowest %.2f V at %.0f rpm, %.2f g/rev; %s, %.1f s). A narrowband sensor should sit rich the whole time the engine is on boost. Stop and find out why before driving it hard: fuel delivery, a MAF reading low, or a sensor fault.", leanSecs, opt.HighLoad, opt.RichVolts, leanWorstV, leanRPM, leanLoad, leanLog, leanTime)
+	}
+	if vlSecs > 0 {
+		held := ""
+		if heldByLean > 0 {
+			held = fmt.Sprintf(" %d cell(s) that otherwise read rich keep their fuel because of this.", heldByLean)
+		}
+		p.find(Danger, "Wideband read very lean in power mode", "For %.1f s in power mode the wideband read more than %.0f %% leaner than commanded. The leanest was lambda %.2f against %.2f commanded (%.0f %% lean) at %.0f rpm, %.2f g/rev. Readings that far out are not used to size a suggestion, and no fuel is taken out of the cells they fall on.%s If the reading is right, the engine ran dangerously lean. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again.", vlSecs, fuelMaxErr, vlLam, vlTgt, vlErr, vlRPM, vlLoad, held)
 	}
 	if wbLean >= 0.3 {
 		p.find(Danger, "Leaner than commanded under load", "For %.1f s under load the wideband read more than 4 %% leaner than the commanded target (worst %+.0f %% at %.0f rpm, %.2f g/rev).", wbLean, wbLeanErr, wbLeanRPM, wbLeanLoad)
@@ -411,3 +447,8 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 	}
 	return p, nil
 }
+
+// fuelMaxErr is the largest difference, in percent, between measured and
+// commanded mixture (or the largest closed-loop trim) that is used as
+// evidence for the fuel map. Beyond it a reading is not a calibration error.
+const fuelMaxErr = 30.0

@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 15:27 UTC.
+Last updated: 2026-12-04, 15:42 UTC.
 
 ## Done
 
@@ -340,8 +340,20 @@ current tune's text exactly.
      be read. (medium/low) Fixed by the same rule; a late port that does
      open is closed again unused.
 
+   - [x] Airflow analysis: power-mode samples in which the wideband read
+     leaner than "Ignore trims beyond" were thrown away as implausible
+     before they could hold their cell, so the closed-loop trims took
+     airflow out exactly where the wideband read leanest. (high; the fix of
+     the second run covered only samples inside the limit) Fixed: such a
+     sample sizes nothing but holds the points of the curve it falls on,
+     and a warning gives the reading; from 15 % lean it is a serious one.
+
    Added while fixing these:
 
+   - The fuelling analysis had the same gap: with "allow less fuel" on, a
+     cell that averaged rich lost fuel although some of its readings were
+     more than 30 % lean and had been dropped. Such readings now hold the
+     cell and are reported as a serious warning.
    - A recording from a real port that could not be written to a file was
      reported as "Recording saved". The message and a note on the log now
      say that no file holds it.

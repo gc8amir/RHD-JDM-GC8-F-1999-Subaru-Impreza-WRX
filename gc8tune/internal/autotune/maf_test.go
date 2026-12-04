@@ -567,3 +567,156 @@ func TestMAFCellFollowsItsPowerModeData(t *testing.T) {
 		t.Errorf("closed loop +6 %%, cell changes by %+.1f %% (%s)", pc, reason)
 	}
 }
+
+// A wideband that reads leaner in power mode than "Ignore trims beyond" lets
+// through cannot size a correction, but it must not be dropped either: the
+// cell it falls on keeps its airflow, and the reading is reported as what it
+// is. Before the fix such samples were thrown away as implausible, and the
+// closed-loop trims then took airflow out exactly where the wideband read
+// leanest.
+func TestMAFVeryLeanPowerModeSamplesHoldTheCell(t *testing.T) {
+	_, cal := synth(t)
+	tbl := cal.Table(model.MAFScale)
+	bias := cal.MAFBiasValue()
+	const cell, nClosed, nOpen = 38, 300, 40
+	// nClosed closed-loop rows with the given trim, then nOpen power-mode
+	// rows; lam gives the wideband reading of each of those.
+	mixed := func(volts func(i int) float64, stft, lamT float64, lam func(k int) float64) *logdata.Log {
+		split := func(a, b float64) func(int) float64 {
+			return func(i int) float64 {
+				if i < nClosed {
+					return a
+				}
+				return b
+			}
+		}
+		return handLog("mixed", nClosed+nOpen, map[string]func(int) float64{
+			logdata.MAFVolts: volts,
+			logdata.RPM:      split(4400, 2800),
+			logdata.TPS:      split(22, 100),
+			logdata.ECT:      konst(90),
+			logdata.STFT: func(i int) float64 {
+				if i < nClosed {
+					return stft + 0.5*math.Sin(float64(i))
+				}
+				return 0
+			},
+			logdata.LTFT:         konst(0),
+			logdata.LambdaTarget: split(1, lamT),
+			logdata.Lambda: func(i int) float64 {
+				if i < nClosed {
+					return 1
+				}
+				return lam(i - nClosed)
+			},
+		})
+	}
+	change := func(p *Proposal, col int) float64 {
+		for _, c := range p.Maps[0].Cells {
+			if c.Col == col {
+				return ((c.New-bias)/(c.Old-bias) - 1) * 100
+			}
+		}
+		return 0
+	}
+	severity := func(p *Proposal, title string) string {
+		for _, f := range p.Findings {
+			if f.Title == title {
+				return f.Severity
+			}
+		}
+		return ""
+	}
+	const title = "Wideband read very lean in power mode"
+	const label = "power mode, leaner than the limit for trims"
+	onCell := konst(tbl.X[cell])
+
+	for _, tc := range []struct {
+		name          string
+		maxTrim, lean float64 // the limit, and wideband over commanded
+		stft          float64
+		want          string // severity of the warning
+	}{
+		{"30 % lean with the default limit", 25, 1.30, -6, Danger},
+		{"12 % lean with the limit at 10 %", 10, 1.12, -6, Warn},
+		{"6 % lean with the limit at its lowest", 5, 1.06, -4, Warn},
+		{"16 % lean with the limit at 10 %", 10, 1.16, -6, Danger},
+	} {
+		opt := DefaultMAFOptions()
+		opt.MaxTrim = tc.maxTrim
+		p, err := MAF(cal, []*logdata.Log{mixed(onCell, tc.stft, 0.80, konst(0.80*tc.lean))}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pc := change(p, cell); pc != 0 {
+			t.Errorf("%s: the cell changes by %+.1f %% although its power-mode samples read lean", tc.name, pc)
+		}
+		if got := severity(p, title); got != tc.want {
+			t.Errorf("%s: warning %q, want %q; findings %v", tc.name, got, tc.want, p.Findings)
+		}
+		if p.Samples.Rejected[label] == 0 || p.Samples.Rejected["implausible reading"] != 0 {
+			t.Errorf("%s: left out as %v", tc.name, p.Samples.Rejected)
+		}
+		if !strings.Contains(p.Summary, "lean in power mode") || !strings.Contains(p.Summary, "left alone") {
+			t.Errorf("%s: summary %q", tc.name, p.Summary)
+		}
+		for _, f := range p.Findings {
+			if f.Title == title && !strings.Contains(f.Detail, fmt.Sprintf("lambda %.2f against 0.80 commanded", 0.80*tc.lean)) {
+				t.Errorf("%s: the warning does not give the reading: %s", tc.name, f.Detail)
+			}
+		}
+	}
+
+	// A very lean moment among power-mode samples that read rich: the cell
+	// still keeps its airflow. (Two rows, because the wideband reading is
+	// shifted by its delay and a single row is spread over two.)
+	one := func(k int) float64 {
+		if k == nOpen/2 || k == nOpen/2+1 {
+			return 0.80 * 1.30
+		}
+		return 0.80 * 0.97
+	}
+	p, err := MAF(cal, []*logdata.Log{mixed(onCell, -6, 0.80, one)}, DefaultMAFOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc := change(p, cell); pc != 0 {
+		t.Errorf("a very lean moment: the cell changes by %+.1f %%", pc)
+	}
+	if severity(p, title) != Danger {
+		t.Errorf("a very lean moment: findings %v", p.Findings)
+	}
+
+	// A very lean sample between two points of the curve holds both.
+	between := func(i int) float64 {
+		if i >= nClosed {
+			return (tbl.X[cell] + tbl.X[cell+1]) / 2
+		}
+		if i%2 == 0 {
+			return tbl.X[cell]
+		}
+		return tbl.X[cell+1]
+	}
+	p, err = MAF(cal, []*logdata.Log{mixed(between, -6, 0.80, konst(0.80*1.30))}, DefaultMAFOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []int{cell, cell + 1} {
+		if pc := change(p, c); pc < 0 {
+			t.Errorf("very lean between two points: point %d loses %.1f %% airflow", c, -pc)
+		}
+	}
+
+	// Very rich beyond the limit is still left out as implausible and holds
+	// nothing: it does not speak against taking airflow out.
+	p, err = MAF(cal, []*logdata.Log{mixed(onCell, -6, 0.80, konst(0.80*0.70))}, DefaultMAFOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc := change(p, cell); pc > -5.5 || pc < -6.5 {
+		t.Errorf("very rich in power mode: the cell changes by %+.1f %%, want about -6", pc)
+	}
+	if severity(p, title) != "" || p.Samples.Rejected["implausible reading"] == 0 {
+		t.Errorf("very rich in power mode: findings %v, left out %v", p.Findings, p.Samples.Rejected)
+	}
+}
