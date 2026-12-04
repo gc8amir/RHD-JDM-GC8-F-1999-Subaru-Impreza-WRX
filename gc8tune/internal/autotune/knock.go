@@ -481,10 +481,12 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				}
 				mostRestored = math.Max(mostRestored, (nb-ob)+(nl-ol))
 			}
-			if nb != ob {
+			// Rounding to a tenth can leave a value a hair away from the old
+			// one; that is no change.
+			if math.Abs(nb-ob) > 1e-6 {
 				bm.Cells = append(bm.Cells, CellChange{Row: r, Col: c, Old: ob, New: nb, Reason: why[r][c]})
 			}
-			if nl != ol {
+			if math.Abs(nl-ol) > 1e-6 {
 				lm.Cells = append(lm.Cells, CellChange{Row: r, Col: c, Old: ol, New: nl, Reason: why[r][c]})
 			}
 		}

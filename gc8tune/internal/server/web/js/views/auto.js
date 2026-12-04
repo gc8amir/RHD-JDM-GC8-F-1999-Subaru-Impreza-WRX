@@ -50,14 +50,14 @@ const OPTIONS = {
   },
   boost: {
     minTps: N('Judge above throttle (%)', '', 1),
-    nearTarget: N('On target within (kPa)', 'Only running this close to the target is used for the duty table.', 0.5),
+    nearTarget: N('On target within (kPa)', 'Only running this close to the target is used for the duty table. Boost further above the target than this, at any moment, keeps duty from being raised at that engine speed.', 0.5),
     maxRate: N('Pressure transient above (kPa/s)', '', 1),
     minWeight: N('Samples needed on a cell', '', 1),
     deadband: N('Leave alone below (% duty)', '', 0.1),
     gain: N('Share of the correction applied', '', 0.05),
     maxLower: N('Largest reduction per pass (% duty)', '', 0.5),
     maxRaise: N('Largest increase per pass (% duty)', 'Smaller than the reduction on purpose: more duty means more boost.', 0.5),
-    overshoot: N('Report overshoot above (kPa)', '', 1),
+    overshoot: N('Report overshoot above (kPa)', 'For the report only. Whether duty may be raised does not depend on it.', 1),
     limitGap: N('Warn within this of fuel cut (kPa)', '', 1),
   },
   fuel: {

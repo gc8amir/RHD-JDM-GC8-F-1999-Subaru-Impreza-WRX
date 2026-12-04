@@ -170,9 +170,11 @@ While holding boost on target, the ECU adds a correction to the base wastegate d
 
 - Only running close to the target, at high throttle and with steady pressure is used.
 - Reductions are allowed to be larger per pass than increases, because more duty means more boost.
-- Overshoot above a set size and boost within a set distance of the fuel-cut limit are reported.
+- Overshoot above a set size and boost within a set distance of the fuel-cut limit are reported. That size is for the report only.
 - It needs engine speed, throttle and manifold pressure in the log, and the wastegate duty or the ECU's duty correction to learn from. The boost target is taken from the log when it was recorded and worked out from the tune's tables otherwise; logging it is more reliable.
-- Boost targets themselves are never changed by this analysis. Cells where boost overshot are not given more duty, and the maximum duty table is treated as a deliberate ceiling.
+- Boost targets themselves are never changed by this analysis. No duty is added at an engine speed at which the logs show boost above its target by more than the on-target window. That goes for every moment of every pull, not only for its peak, and whatever size of overshoot is set for the report. The maximum duty table is treated as a deliberate ceiling.
+- A sample with a reading no engine produces is left out of everything, counted and reported: engine speed above 10,000 rpm, throttle or duty outside 0 to 100 %, a duty correction beyond 50 % either way, a pressure outside 0 to 500 kPa. One such sample would otherwise decide a cell, and a column that is something else than its name says would be learned from.
+- The limit per pass holds for the value as it is stored. Duty is stored in steps of about 0.4 %; a change that rounding would carry past the limit is taken back by one step, and a change smaller than one step is not made. Rounding never moves a cell against the correction.
 
 ### Fuelling check
 

@@ -3,6 +3,9 @@ package autotune
 import (
 	"fmt"
 	"math"
+	"sort"
+	"strconv"
+	"strings"
 
 	"gc8tune/internal/grid"
 	"gc8tune/internal/logdata"
@@ -19,7 +22,7 @@ type BoostOptions struct {
 	Gain       float64 `json:"gain"`       // share of the measured correction applied
 	MaxLower   float64 `json:"maxLower"`   // % duty; largest reduction of a cell in one pass
 	MaxRaise   float64 `json:"maxRaise"`   // % duty; largest increase of a cell in one pass
-	Overshoot  float64 `json:"overshoot"`  // kPa above target that is reported as overshoot
+	Overshoot  float64 `json:"overshoot"`  // kPa above target that is reported as overshoot; the hold on raising duty does not depend on it
 	LimitGap   float64 `json:"limitGap"`   // kPa; warn when boost comes this close to the fuel-cut limit
 }
 
@@ -49,6 +52,11 @@ type BoostBin struct {
 // needs; moving the correction into the base table makes boost arrive on
 // target without the ECU having to hunt for it. Boost targets themselves are
 // never changed by this module.
+//
+// Duty is never raised at an engine speed at which the logs show boost above
+// its target by more than the on-target window. That holds for every such
+// sample, not only for the peak of a pull, and whatever the reporting
+// threshold for overshoot is set to.
 func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, error) {
 	lim := opt.limit()
 	p := &Proposal{Module: "boost", Title: "Boost control (wastegate base duty)", Options: opt}
@@ -81,7 +89,14 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		over, target float64
 	}
 	var shoots []shoot
-	overRows := make([]bool, rows)
+	// overBy holds, for each engine speed row of the duty table, how far
+	// above its target boost was seen at an engine speed that row has a share
+	// in. Zero: never by more than the on-target window.
+	overBy := make([]float64, rows)
+	// Samples with a value no engine can produce, by channel. One such
+	// sample must not decide a cell, and a column that is something else
+	// than its name says must not be learned from.
+	implausible := map[string]int{}
 	var usedLogs, mismatch, mismatchN int
 	var maxMAP, maxMAPBaro, maxMAPRpm float64
 	var satSecs, creepSecs, creepRPM float64
@@ -110,12 +125,6 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		flush := func() {
 			if inPull && pull.over >= opt.Overshoot {
 				shoots = append(shoots, pull)
-				if pos, err := grid.Locate(wg.Y, pull.rpm); err == nil {
-					overRows[pos.Index] = true
-					if pos.Index+1 < rows {
-						overRows[pos.Index+1] = true
-					}
-				}
 			}
 			inPull = false
 		}
@@ -126,6 +135,11 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			}
 			if nan(rpm[i], tps[i], mapv[i]) {
 				p.Samples.reject("no reading")
+				continue
+			}
+			if what := implausibleBoost(rpm[i], tps[i], mapv[i], at(baro, i), at(iat, i), at(tgt, i), at(duty, i), at(integ, i)); what != "" {
+				implausible[what]++
+				p.Samples.reject("implausible reading")
 				continue
 			}
 			b := 101.3
@@ -169,6 +183,19 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			}
 			if over > pull.over {
 				pull.over, pull.time, pull.rpm, pull.target = over, l.Time[i], rpm[i], target
+			}
+			// Boost above target by more than the on-target window: no duty
+			// is added at the engine speeds this sample lies between. Every
+			// such sample counts, not only the peak of the pull.
+			if over > opt.NearTarget {
+				if pos, err := grid.Locate(wg.Y, rpm[i]); err == nil {
+					if pos.Frac < 1-1e-9 || rows == 1 {
+						overBy[pos.Index] = math.Max(overBy[pos.Index], over)
+					}
+					if pos.Frac > 1e-9 && pos.Index+1 < rows {
+						overBy[pos.Index+1] = math.Max(overBy[pos.Index+1], over)
+					}
+				}
 			}
 			// The correction the ECU was applying on top of the base table.
 			baseNow := cal.WGBaseDuty(rpm[i], tps[i])
@@ -233,7 +260,9 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		hi = 100
 	}
 	wmax := cal.Table(model.WGMax)
+	def := cal.Defs.Map(model.WGBase)
 	raised, lowered, held, capped, wanted := 0, 0, 0, 0, 0
+	heldOver := 0.0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -249,18 +278,21 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			wanted++
 			d := ev.Mean * opt.Gain
 			reason := fmt.Sprintf("on target the ECU ran %+.1f %% duty away from this cell over %.0f samples", ev.Mean, a.W)
+			most := opt.MaxLower // the furthest this cell may move in one pass
 			if d > 0 {
-				if overRows[r] {
+				most = opt.MaxRaise
+				if overBy[r] > 0 {
 					held++
-					continue // do not add duty where boost overshot
+					heldOver = math.Max(heldOver, overBy[r])
+					continue // do not add duty where boost was above its target
 				}
 				if d > opt.MaxRaise {
 					d = opt.MaxRaise
-					reason += fmt.Sprintf("; increase limited to %.0f %% per pass", opt.MaxRaise)
+					reason += fmt.Sprintf("; increase limited to %s %% per pass", trimNum(opt.MaxRaise))
 				}
 			} else if d < -opt.MaxLower {
 				d = -opt.MaxLower
-				reason += fmt.Sprintf("; reduction limited to %.0f %% per pass", opt.MaxLower)
+				reason += fmt.Sprintf("; reduction limited to %s %% per pass", trimNum(opt.MaxLower))
 			}
 			old := wg.Z[r][c]
 			nv := grid.Clamp(old+d, lo, hi)
@@ -269,11 +301,32 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 				capped++
 				reason += "; held at the maximum duty table"
 			}
-			nv = storable(cal.Defs.Map(model.WGBase), nv)
+			nv = storable(def, nv)
+			// Rounding onto the values the ECU can store must not carry the
+			// cell past the limit of one pass: step back towards the old
+			// value until it is within it.
+			for n := 0; n < 4 && math.Abs(nv-old) > most+1e-9; n++ {
+				dir := -1
+				if nv < old {
+					dir = 1
+				}
+				s, ok := def.StepFrom(nv, dir)
+				if !ok {
+					nv = old + math.Copysign(most, nv-old)
+					break
+				}
+				nv = storable(def, s)
+			}
+			// Nor may it move the cell against the correction, which happens
+			// when the step wanted is smaller than the distance to the
+			// nearest storable value on the other side.
+			if math.Abs(nv-old) > most+1e-9 || (nv-old)*d <= 0 {
+				nv = old
+			}
 			if nv > old && wmax != nil && r < len(wmax.Z) && c < len(wmax.Z[r]) && nv > wmax.Z[r][c] {
 				nv = old // rounding onto the value grid must not lift it past the ceiling
 			}
-			if nv == old {
+			if nan(nv) || nv == old {
 				continue
 			}
 			if nv > old {
@@ -291,11 +344,7 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	for k := range bins {
 		keys = append(keys, k)
 	}
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
+	sort.Ints(keys)
 	var report []BoostBin
 	for _, k := range keys {
 		b := bins[k]
@@ -327,7 +376,16 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		p.find(Warn, "Overshoot", "Boost peaked %.0f kPa above its target of %.0f kPa at %.0f rpm (%s, %.1f s).", s.over, s.target, s.rpm, s.log, s.time)
 	}
 	if held > 0 {
-		p.find(Info, "Duty not raised where boost overshot", "%d cell(s) would have gained duty, but boost overshot in that engine speed range, so they were left alone. Sort out the overshoot first.", held)
+		p.find(Info, "Duty not raised where boost overshot", "%d cell(s) would have gained duty, but at their engine speed the logs show boost above its target by more than the on-target window of %s kPa (by up to %.0f kPa), so they were left alone. Sort out the overshoot first.", held, trimNum(opt.NearTarget), heldOver)
+	}
+	if len(implausible) > 0 {
+		total := 0
+		var parts []string
+		for _, k := range sortedKeys(implausible) {
+			total += implausible[k]
+			parts = append(parts, fmt.Sprintf("%s (%d)", k, implausible[k]))
+		}
+		p.find(Warn, "Implausible readings left out", "%d sample(s) hold a value that no engine produces and were left out of everything: %s. If a whole column reads like that, it is not what its name says; check it in the log view.", total, strings.Join(parts, ", "))
 	}
 	if capped > 0 {
 		p.find(Info, "Held at the maximum duty table", "%d cell(s) could not be raised further because the maximum duty table is lower. That table is a deliberate ceiling; this module does not change it.", capped)
@@ -351,11 +409,42 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	case raised+lowered > 0:
 		p.Summary = fmt.Sprintf("Base wastegate duty would change in %d cell(s): %d lowered, %d raised.", raised+lowered, lowered, raised)
 	case wanted > 0:
-		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass), an overshoot at that engine speed or the maximum duty table hold them.", wanted)
+		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass), boost above its target at that engine speed or the maximum duty table hold them.", wanted)
 	case p.Samples.Used > 0:
 		p.Summary = "The ECU's wastegate correction is within the deadband wherever boost was on target; no change suggested."
 	default:
 		p.Summary = "Not enough steady boost data to suggest anything."
 	}
 	return p, nil
+}
+
+// implausibleBoost names the first reading of a sample that no engine
+// produces, or returns "" when all are possible. A reading that is missing
+// (NaN) is not judged here.
+func implausibleBoost(rpm, tps, mapv, baro, iat, target, duty, trim float64) string {
+	out := func(v, lo, hi float64) bool { return !nan(v) && (v < lo || v > hi) }
+	switch {
+	case out(rpm, 0, 10000):
+		return "engine speed outside 0 to 10,000 rpm"
+	case out(tps, -5, 105):
+		return "throttle outside 0 to 100 %"
+	case out(mapv, 0, 500):
+		return "manifold pressure outside 0 to 500 kPa"
+	case out(baro, 50, 110):
+		return "atmospheric pressure outside 50 to 110 kPa"
+	case out(iat, -60, 200):
+		return "intake air temperature outside -60 to 200 °C"
+	case out(target, 0, 500):
+		return "boost target outside 0 to 500 kPa"
+	case out(duty, -0.5, 100.5):
+		return "wastegate duty outside 0 to 100 %"
+	case out(trim, -50, 50):
+		return "wastegate correction beyond 50 % duty either way"
+	}
+	return ""
+}
+
+// trimNum prints a setting with no more decimals than it has, two at most.
+func trimNum(v float64) string {
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
 }

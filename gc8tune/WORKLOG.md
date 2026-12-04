@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 14:34 UTC.
+Last updated: 2026-12-04, 14:44 UTC.
 
 ## Done
 
@@ -239,12 +239,26 @@ current tune's text exactly.
    the map shut the other out).
 
    Boost analysis:
-   - [ ] Only the peak sample of a pull marks "overshoot", so duty is raised
+   - [x] Only the peak sample of a pull marks "overshoot", so duty is raised
      at engine speeds where the same pull was still far over target; and the
-     reporting threshold switches that protection off. (high)
-   - [ ] No plausibility bound on logged values: one impossible sample of
+     reporting threshold switches that protection off. (high) Fixed: every
+     sample above target by more than the on-target window holds the two
+     engine speed rows it lies between; the reporting threshold only
+     decides what is reported.
+   - [x] No plausibility bound on logged values: one impossible sample of
      the duty correction turns a reduction into an increase; a garbage
-     engine-speed column makes the analysis run for hours. (medium)
+     engine-speed column makes the analysis run for hours. (medium) Fixed:
+     such samples are left out of everything, counted and reported; the
+     report by engine speed is sorted with the library sort.
+
+   Added while fixing these, not from the review: the limit per pass holds
+   for the stored duty value (rounding onto the ECU's steps carried a cell
+   0.1 past it), rounding no longer moves a cell against the correction or
+   with a share of zero applied, and a knock cell whose value does not
+   change is no longer listed. The reviewer's random-log test (four
+   analyses, random settings, hostile logs) is now in the repository as
+   `internal/autotune/random_logs_test.go`; it ran 36,000 further rounds
+   with three other seeds without a violation.
 
    Airflow analysis:
    - [x] Closed-loop and power-mode data are pooled per cell, so a cell
