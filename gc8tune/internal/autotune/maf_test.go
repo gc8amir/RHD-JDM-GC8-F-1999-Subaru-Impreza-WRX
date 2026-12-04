@@ -407,3 +407,163 @@ func TestMAFPowerModeNeverGoesAgainstTheWideband(t *testing.T) {
 		t.Errorf("rich 5 %%, trim -8 %%: evidence %+.2f, change %+.2f %% (%v)", ev, pc, ok)
 	}
 }
+
+// The curve is kept rising whatever the rest of the current curve looks like.
+// Two equal points anywhere used to switch the repair off for the whole
+// curve. And the repair only ever raises a point: it never takes airflow out
+// of a cell that had no data asking for it.
+func TestMAFKeepsCurveRisingBesideAFlatPair(t *testing.T) {
+	stretch := func() *logdata.Log {
+		// A strong negative error at 3.52 V and 3.60 V only.
+		return handLog("hand", 4000, map[string]func(int) float64{
+			logdata.MAFVolts:     func(i int) float64 { return 3.52 + 0.08*float64(i%2) },
+			logdata.STFT:         func(i int) float64 { return -9 + 0.5*math.Sin(float64(i)) },
+			logdata.LTFT:         konst(0),
+			logdata.ECT:          konst(90),
+			logdata.RPM:          konst(2500),
+			logdata.TPS:          konst(12),
+			logdata.LambdaTarget: konst(1),
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		a, b int // cell b is set to the value of cell a; a < 0 leaves the curve alone
+	}{
+		{"untouched curve", -1, -1},
+		{"flat pair at the top", 62, 63},
+		{"flat pair at the bottom", 0, 1},
+	} {
+		f, _ := synth(t)
+		if tc.a >= 0 {
+			setCell(t, f, model.MAFScale, 0, tc.b, f.Map(model.MAFScale).Value(0, tc.a))
+		}
+		cal := model.Bind(f)
+		tbl := cal.Table(model.MAFScale)
+		if tbl == nil {
+			t.Fatalf("%s: the curve is not usable", tc.name)
+		}
+		p, err := MAF(cal, []*logdata.Log{stretch()}, DefaultMAFOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasFinding(p.Findings, "Curve adjusted to stay monotonic") {
+			t.Errorf("%s: the log did not provoke the adjustment: %s", tc.name, p.Summary)
+		}
+		newV := append([]float64(nil), tbl.Z[0]...)
+		touched := map[int]bool{}
+		for _, c := range p.Maps[0].Cells {
+			newV[c.Col], touched[c.Col] = c.New, true
+			if c.Col != 44 && c.Col != 45 && c.New < c.Old {
+				t.Errorf("%s: cell %d at %.2f V had no data and loses airflow: %v -> %v (%s)", tc.name, c.Col, tbl.X[c.Col], c.Old, c.New, c.Reason)
+			}
+		}
+		if !touched[44] || !touched[45] {
+			t.Fatalf("%s: the cells at 3.52 V and 3.60 V were expected to change, got %v", tc.name, touched)
+		}
+		for i := 1; i < len(newV); i++ {
+			if newV[i] < newV[i-1] {
+				t.Errorf("%s: the suggested curve falls from %.2f g/s at %.2f V to %.2f g/s at %.2f V", tc.name, newV[i-1], tbl.X[i-1], newV[i], tbl.X[i])
+			}
+		}
+		if _, err := Apply(f, p); err != nil {
+			t.Fatal(err)
+		}
+		if hasFinding(Lint(model.Bind(f), nil), "MAF curve goes backwards") {
+			t.Errorf("%s: the checks find a falling curve in the result", tc.name)
+		}
+	}
+}
+
+// The same MAF voltage is crossed in closed loop (high engine speed, light
+// load) and in power mode (lower engine speed, full throttle). A cell must
+// not lose airflow against its own power-mode data, however many closed-loop
+// samples it has.
+func TestMAFCellFollowsItsPowerModeData(t *testing.T) {
+	_, cal := synth(t)
+	tbl := cal.Table(model.MAFScale)
+	bias := cal.MAFBiasValue()
+	const cell, nClosed, nOpen = 38, 300, 40
+	mixed := func(stft, lamT, lam float64) *logdata.Log {
+		split := func(a, b float64) func(int) float64 {
+			return func(i int) float64 {
+				if i < nClosed {
+					return a
+				}
+				return b
+			}
+		}
+		return handLog("mixed", nClosed+nOpen, map[string]func(int) float64{
+			logdata.MAFVolts: konst(tbl.X[cell]),
+			logdata.RPM:      split(4400, 2800),
+			logdata.TPS:      split(22, 100),
+			logdata.ECT:      konst(90),
+			logdata.STFT: func(i int) float64 {
+				if i < nClosed {
+					return stft + 0.5*math.Sin(float64(i))
+				}
+				return 0
+			},
+			logdata.LTFT:         konst(0),
+			logdata.LambdaTarget: split(1, lamT),
+			logdata.Lambda:       split(1, lam),
+		})
+	}
+	change := func(p *Proposal) (pc float64, reason string) {
+		for _, c := range p.Maps[0].Cells {
+			if c.Col == cell {
+				return ((c.New-bias)/(c.Old-bias) - 1) * 100, c.Reason
+			}
+		}
+		return 0, ""
+	}
+	run := func(l *logdata.Log) *Proposal {
+		p, err := MAF(cal, []*logdata.Log{l}, DefaultMAFOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasFinding(p.Findings, "Wideband data used") {
+			t.Fatal("the power-mode samples were not used")
+		}
+		return p
+	}
+	const clash = "Closed-loop and power-mode data disagree"
+
+	// Closed loop -6 %, wideband 5 % leaner than commanded: left alone.
+	p := run(mixed(-6, 0.80, 0.84))
+	if pc, reason := change(p); pc != 0 {
+		t.Errorf("wideband lean in power mode, cell changes by %+.1f %% (%s)", pc, reason)
+	}
+	if !hasFinding(p.Findings, clash) || !strings.Contains(p.Summary, "left alone") {
+		t.Errorf("the disagreement is not reported: %s / %v", p.Summary, findings(p, Warn))
+	}
+
+	// Closed loop -6 %, wideband 2 % richer than commanded: no further than
+	// the wideband goes, and the reason gives both figures.
+	p = run(mixed(-6, 0.80, 0.784))
+	pc, reason := change(p)
+	if pc > -1.5 || pc < -2.5 {
+		t.Errorf("wideband 2 %% rich in power mode, cell changes by %+.1f %% (%s)", pc, reason)
+	}
+	if !strings.Contains(reason, "closed loop -6.0 %") || !strings.Contains(reason, "power mode -2.0 %") || !strings.Contains(reason, "held at") {
+		t.Errorf("reason: %s", reason)
+	}
+	if !hasFinding(p.Findings, clash) {
+		t.Error("the disagreement is not reported")
+	}
+
+	// Both ask for less airflow by about the same: pooled as before.
+	p = run(mixed(-6, 0.80, 0.752))
+	if pc, reason := change(p); pc > -5.5 || pc < -6.5 {
+		t.Errorf("both at -6 %%, cell changes by %+.1f %% (%s)", pc, reason)
+	}
+	if hasFinding(p.Findings, clash) {
+		t.Error("agreement reported as a disagreement")
+	}
+
+	// Closed loop asks for more airflow, the wideband for less: adding
+	// airflow is the rich side and stays.
+	p = run(mixed(6, 0.80, 0.76))
+	if pc, reason := change(p); pc < 3 {
+		t.Errorf("closed loop +6 %%, cell changes by %+.1f %% (%s)", pc, reason)
+	}
+}

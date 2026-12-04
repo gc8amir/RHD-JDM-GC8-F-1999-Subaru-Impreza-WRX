@@ -224,7 +224,33 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	corr := make([]float64, n)   // % correction to apply
 	have := make([]bool, n)      // cell has enough data
 	weight := make([]float64, n) // evidence weight
+	// floor is the lowest correction a cell's own power-mode data supports.
+	// The two kinds of evidence are pooled, and a cell with much closed-loop
+	// data and a little power-mode data follows the closed-loop data. Where
+	// that would take out more airflow than the wideband supports, it would
+	// lean the mixture in power mode, where nothing corrects it. So a cell
+	// with power-mode data is never moved below that data: not at all when
+	// the wideband read on target or lean, and no further than the wideband
+	// shows when it read rich.
+	floor := make([]float64, n)
+	both := make([]string, n) // the two figures, for the printed reason
+	type clash struct {
+		at            int
+		closed, power float64
+	}
+	var clashes []clash
+	hold := func(i int) bool {
+		if corr[i] < floor[i] {
+			corr[i] = floor[i]
+			return true
+		}
+		return false
+	}
 	for i := 0; i < n; i++ {
+		floor[i] = math.Inf(-1)
+		if open[i].W > 0 {
+			floor[i] = math.Min(open[i].Mean(), 0)
+		}
 		w := closed[i].W + open[i].W
 		ev := Evidence{Weight: w, Seconds: secs[i]}
 		if w > 0 {
@@ -251,10 +277,18 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				have[i] = true
 				corr[i] = mean
 			}
+			if closed[i].W > 0 && open[i].W > 0 {
+				both[i] = fmt.Sprintf(" (closed loop %+.1f %% over %.0f, power mode %+.1f %% over %.0f)", closed[i].Mean(), closed[i].W, open[i].Mean(), open[i].W)
+			}
 		}
 		mc.Evidence[0][i] = ev
 	}
 	raw := append([]float64(nil), corr...)
+	for i := 0; i < n; i++ {
+		if have[i] && hold(i) && raw[i] <= -opt.Deadband {
+			clashes = append(clashes, clash{i, closed[i].Mean(), open[i].Mean()})
+		}
+	}
 
 	// Smooth between neighbouring cells that both have data. Smoothing is
 	// there to even out noise, not to overrule a cell: a cell with enough
@@ -275,7 +309,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			}
 			sm[i] = grid.Clamp(sx/sw, corr[i]-smoothReach, corr[i]+smoothReach)
 		}
-		corr = sm
+		copy(corr, sm)
+		for i := 0; i < n; i++ {
+			hold(i)
+		}
 	}
 	// Neighbouring cells whose own data is far apart.
 	jumps, worst, worstAt := 0, 0.0, -1
@@ -302,7 +339,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		beyond++
 		evened := ""
-		if math.Abs(corr[i]-raw[i]) >= 0.05 {
+		switch {
+		case corr[i] == floor[i] && raw[i] < floor[i]-0.05:
+			evened = fmt.Sprintf("; held at %+.1f %%, which is as far as the power-mode data of this cell goes", corr[i])
+		case math.Abs(corr[i]-raw[i]) >= 0.05:
 			evened = fmt.Sprintf("; evened out with the neighbouring cells to %+.1f %%", corr[i])
 		}
 		c := corr[i] * opt.Gain
@@ -312,7 +352,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			lim = fmt.Sprintf("; limited to %.0f %% per pass", opt.MaxChange)
 		}
 		corr[i] = c
-		reason[i] = fmt.Sprintf("measured error %+.1f %% over %.0f samples%s%s", raw[i], weight[i], evened, lim)
+		reason[i] = fmt.Sprintf("measured error %+.1f %% over %.0f samples%s%s%s", raw[i], weight[i], both[i], evened, lim)
 	}
 	// Fill short gaps between corrected cells by interpolation, and fade the
 	// correction out into longer gaps and past the ends of the logged range,
@@ -372,6 +412,17 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		fade(first, -1, n)
 		fade(last, +1, n)
 	}
+	// Cells that were filled in from their neighbours can have power-mode
+	// data of their own, too little to count as enough. It still holds.
+	for i := 0; i < n; i++ {
+		if hold(i) {
+			if corr[i] == 0 {
+				reason[i] = ""
+			} else {
+				reason[i] += fmt.Sprintf("; held at %+.1f %%, which is as far as the power-mode data of this cell goes", corr[i])
+			}
+		}
+	}
 
 	// New stored values.
 	old := tbl.Z[0]
@@ -386,30 +437,31 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		newV[i] = math.Round(((flow*(1+corr[i]/100))+bias)*100) / 100
 	}
-	// The curve must keep rising with voltage.
+	// The curve must keep rising with voltage. Wherever a suggestion would
+	// make a pair of neighbouring points fall that rises (or is level) in
+	// the current tune, the upper point is raised until it does not. Only
+	// ever raised: that leaves a cell with more airflow than its data asked
+	// for, which is the rich side, and it never takes airflow out of a cell
+	// that had no data saying so. A pair that already falls in the current
+	// tune is left as it is; the checks on the draft report it.
 	fixed := 0
-	if grid.Monotonic(old) == grid.Ascending && grid.Monotonic(newV) != grid.Ascending {
-		w := make([]float64, n)
-		for i := range w {
-			w[i] = 1 + weight[i]
+	for i := 1; i < n; i++ {
+		var v float64
+		switch {
+		case old[i] > old[i-1] && newV[i] <= newV[i-1]:
+			v = math.Round((newV[i-1]+0.01)*100) / 100
+		case old[i] == old[i-1] && newV[i] < newV[i-1]:
+			v = newV[i-1]
+		default:
+			continue
 		}
-		iso := grid.Isotonic(newV, w)
-		for i := 0; i < n; i++ {
-			v := math.Round(iso[i]*100) / 100
-			if i > 0 && v <= iso[i-1] {
-				v = math.Round((iso[i-1]+0.01)*100) / 100
-			}
-			iso[i] = v
-			if v != newV[i] {
-				fixed++
-				if reason[i] == "" {
-					reason[i] = "adjusted to keep the curve rising"
-				} else {
-					reason[i] += "; adjusted to keep the curve rising"
-				}
-			}
+		newV[i] = v
+		fixed++
+		if reason[i] == "" {
+			reason[i] = "raised to keep the curve rising"
+		} else {
+			reason[i] += "; raised to keep the curve rising"
 		}
-		newV = iso
 	}
 	changed, limited := 0, 0
 	lo, hi := math.Inf(1), math.Inf(-1)
@@ -452,19 +504,30 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		p.find(Info, "Per-pass limit reached", "%d cell(s) show an error larger than the %.0f %% per-pass limit. Flash the draft, log again and run another pass rather than raising the limit.", limited, opt.MaxChange)
 	}
 	if fixed > 0 {
-		p.find(Warn, "Curve adjusted to stay monotonic", "%d cell(s) were moved so that airflow still rises with voltage. This usually means noisy or sparse data near those cells; look at them before accepting.", fixed)
+		p.find(Warn, "Curve adjusted to stay monotonic", "%d cell(s) were raised so that airflow still rises with voltage. This usually means noisy or sparse data near those cells; look at them before accepting.", fixed)
 	}
 	if maxAbsTrim > opt.MaxTrim {
 		p.find(Warn, "Fuel trim reached its limit", "Total trim reached %.0f %%. Samples beyond ±%.0f %% were ignored. Trims that large point to a fault (intake leak, fuel delivery, sensor) rather than a calibration error.", maxAbsTrim, opt.MaxTrim)
 	}
 	if openUsed > 0 {
-		p.find(Info, "Wideband data used", "%d power-mode samples were judged from measured versus commanded lambda (wideband delayed by %.2f s). The long-term trim averaged %+.1f %% while they were taken. This program does not know whether this ECU keeps applying that trim in power mode, so each sample was worked out both ways and the result that reads more air was used. Where the trim is large, the top of the curve can come out a little rich on this pass, never lean; the next log shows what is left.", openUsed, opt.WidebandDelay, openTrim.Mean())
+		p.find(Info, "Wideband data used", "%d power-mode samples were judged from measured versus commanded lambda (wideband delayed by %.2f s). The long-term trim averaged %+.1f %% while they were taken. This program does not know whether this ECU keeps applying that trim in power mode, so each sample was worked out both ways and the result that reads more air was used. Where the trim is large, the top of the curve can come out a little rich on this pass rather than lean; the next log shows what is left. A cell is not given less airflow than its own power-mode samples support, whatever its closed-loop samples say.", openUsed, opt.WidebandDelay, openTrim.Mean())
+	}
+	if len(clashes) > 0 {
+		c := clashes[0]
+		for _, x := range clashes {
+			if x.power-x.closed > c.power-c.closed {
+				c = x
+			}
+		}
+		p.find(Warn, "Closed-loop and power-mode data disagree", "At %d point(s) of the curve the fuel trims in closed loop ask for less airflow than the wideband supports in power mode. The widest gap is at %.2f V: closed loop %+.1f %%, power mode %+.1f %%. A sensor curve cannot be right and wrong at the same voltage, so something else differs between the two conditions: the fuel compensation by load, the injector data, or how this ECU applies its long-term trim in power mode. Those cells were not given less airflow than their power-mode data supports, because that would lean the mixture where nothing corrects it.", len(clashes), tbl.X[c.at], c.closed, c.power)
 	}
 	if jumps > 0 {
 		p.find(Warn, "Neighbouring cells disagree", "At %.2f V the data shows %+.1f %% and at %.2f V, the next point of the curve, %+.1f %% (%d such pair(s) in all). A sensor curve does not jump like that from one point to the next, so at least one of the two is probably not a calibration error: too little data, a transient, or a leak that shows at one airflow only. Each cell follows its own data here; smoothing moves a cell by no more than %.0f %%. Look at both cells before accepting.", tbl.X[worstAt], raw[worstAt], tbl.X[worstAt+1], raw[worstAt+1], jumps, smoothReach)
 	}
 	patterns(p, tbl.X, raw, have, bias, old)
 	switch {
+	case changed == 0 && len(clashes) > 0 && beyond == 0:
+		p.Summary = fmt.Sprintf("No change suggested. On %d cell(s) the closed-loop fuel trims ask for less airflow than the power-mode data supports; those cells were left alone.", len(clashes))
 	case changed == 0 && beyond > 0:
 		p.Summary = fmt.Sprintf("The fuel trims are beyond the deadband on %d cell(s), but no stored value changes with these settings (share applied, limit per pass).", beyond)
 	case changed == 0 && p.Samples.Used > 0:

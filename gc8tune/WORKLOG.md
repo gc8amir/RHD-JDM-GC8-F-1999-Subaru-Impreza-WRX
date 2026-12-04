@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 14:12 UTC.
+Last updated: 2026-12-04, 14:17 UTC.
 
 ## Done
 
@@ -231,11 +231,14 @@ current tune's text exactly.
      engine-speed column makes the analysis run for hours. (medium)
 
    Airflow analysis:
-   - [ ] Closed-loop and power-mode data are pooled per cell, so a cell
+   - [x] Closed-loop and power-mode data are pooled per cell, so a cell
      where the wideband read lean in power mode can still lose airflow.
-     (high; the earlier fix holds per sample only)
-   - [ ] "The curve stays rising" fails when the current curve has two equal
+     (high; the earlier fix holds per sample only) Fixed: a cell is not
+     moved below what its own power-mode samples support; the disagreement
+     is reported.
+   - [x] "The curve stays rising" fails when the current curve has two equal
      points anywhere; the suggestion can then fall with voltage. (medium)
+     Fixed: the repair works pair by pair and only ever raises a cell.
 
    The findings and the tests are in the session's scratch folder under
    `review2/<reviewer>/FINDINGS.md` and `review2/<reviewer>/repro/`. That
