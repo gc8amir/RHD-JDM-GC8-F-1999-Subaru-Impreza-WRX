@@ -605,3 +605,72 @@ func TestLintJudgesMapSetB(t *testing.T) {
 		t.Errorf("set B already raised in the current tune: want it carried over and not serious, got %+v", f)
 	}
 }
+
+// With no reference open the checks must not fall silent: the draft is then
+// compared with the tune it was made from, with the same thresholds, and the
+// sentences name the current tune as what was compared with.
+func TestLintWithoutAReferenceComparesWithTheCurrentTune(t *testing.T) {
+	f, cur := synth(t)
+	sb := cur.Table(model.SparkBase)
+	hr, hc := len(sb.Y)-6, len(sb.X)-3
+	if sb.X[hc] < 1.0 {
+		t.Fatalf("test cell is at %.2f g/rev, expected a high-load cell", sb.X[hc])
+	}
+
+	// An untouched draft: nothing to compare, and the note that no reference
+	// is open is a warning in its own right.
+	plain := LintDraft(model.Bind(f.Clone()), cur, nil)
+	if n := finding(plain, "No reference tune", ""); n == nil || n.Severity != Warn || !strings.Contains(n.Detail, "compared with the current tune") {
+		t.Errorf("untouched draft without a reference: %+v", n)
+	}
+	for _, x := range plain {
+		if strings.Contains(x.Title, "than the current tune") || strings.Contains(x.Title, "differ from the current tune") {
+			t.Errorf("an untouched draft got %q: %s", x.Title, x.Detail)
+		}
+	}
+
+	d := f.Clone()
+	bump(t, d, model.SparkBase, hr, hc, 5)
+	bump(t, d, model.PEFinal, 12, 12, 0.06)
+	bump(t, d, model.BoostTarget, 5, 6, 25)
+	bump(t, d, "fan_temp", 0, 0, 5)
+	fs := LintDraft(model.Bind(d), cur, nil)
+	for _, want := range []string{"More ignition advance than the current tune", "Leaner power-mode target than the current tune", "Higher boost target than the current tune"} {
+		x := finding(fs, want, "")
+		if x == nil {
+			t.Errorf("no finding %q without a reference", want)
+			continue
+		}
+		if x.Severity != Danger || x.Inherited {
+			t.Errorf("%q is %s (inherited %v), want a serious finding of the draft's own", want, x.Severity, x.Inherited)
+		}
+	}
+	if x := finding(fs, "Other maps differ from the current tune", ""); x == nil || !strings.Contains(x.Detail, name(model.Bind(d), "fan_temp")) {
+		t.Errorf("a changed map without a check of its own is not named: %+v", x)
+	}
+	seenNote := false
+	for _, x := range fs {
+		if x.Title == "No reference tune" {
+			seenNote = true
+			continue
+		}
+		if seenNote && (strings.Contains(x.Title, "the reference") || strings.Contains(x.Detail, "the reference")) {
+			t.Errorf("a finding still speaks of a reference that is not open: %s: %s", x.Title, x.Detail)
+		}
+	}
+	if !seenNote {
+		t.Error("no note that no reference is open")
+	}
+
+	// Smaller steps stay below the serious level, as with a reference.
+	d = f.Clone()
+	bump(t, d, model.SparkBase, hr, hc, 2)
+	if x := finding(LintDraft(model.Bind(d), cur, nil), "More ignition advance than the current tune", ""); x == nil || x.Severity != Warn {
+		t.Errorf("two degrees more without a reference: %+v", x)
+	}
+
+	// Lint on a tune alone has nothing to compare with and says so.
+	if x := finding(Lint(model.Bind(d), nil), "No reference tune", ""); x == nil || x.Severity != Info {
+		t.Errorf("a tune on its own: %+v", x)
+	}
+}

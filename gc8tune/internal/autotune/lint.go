@@ -87,8 +87,7 @@ func LintDraft(draft, cur, ref *model.Cal) []Finding {
 
 // lint does the work of Lint and LintDraft. cur is the tune the draft was
 // made from, or nil when that is not known.
-func lint(cal, ref, cur *model.Cal) []Finding {
-	var out []Finding
+func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	add := func(sev, mapID, title, format string, a ...any) {
 		out = append(out, Finding{Severity: sev, Title: title, Detail: fmt.Sprintf(format, a...), MapID: mapID})
 	}
@@ -222,10 +221,31 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 		}
 	}
 
-	if ref == nil || !ref.Supported() {
-		add(Info, "", "No reference tune", "Load the base map or the stock calibration as a reference to have ignition, fuel, boost and limiter settings compared against it.")
-		return out
+	// Without a reference there is still something to compare a draft with:
+	// the tune it was made from. The comparisons below then show what the
+	// draft itself changes, with the same thresholds. What the current tune
+	// carries beyond a base map stays unseen, and the finding says so.
+	noRef := ref == nil || !ref.Supported()
+	if noRef {
+		if cur == nil || !cur.Supported() {
+			add(Info, "", "No reference tune", "Load the base map or the stock calibration as a reference to have ignition, fuel, boost and limiter settings compared against it.")
+			return out
+		}
+		add(Warn, "", "No reference tune", "No reference is open, so the draft is compared with the current tune instead. The checks below then see what this draft changes and nothing else: whatever the current tune itself holds beyond the base map or the stock calibration goes unseen. Open the base map or the stock calibration as the reference to have that compared as well.")
+		ref = cur
 	}
+	compareFrom := len(out)
+	defer func() {
+		if !noRef {
+			return
+		}
+		// The sentences below are written for a reference. Here the current
+		// tune stands in for it, and they must say so.
+		for i := compareFrom; i < len(out); i++ {
+			out[i].Title = strings.ReplaceAll(out[i].Title, "the reference", "the current tune")
+			out[i].Detail = strings.ReplaceAll(out[i].Detail, "the reference", "the current tune")
+		}
+	}()
 
 	// A comparison needs the same map in the same size on both sides. Where
 	// the reference lacks one, the checks below skip it; say so instead of
@@ -580,7 +600,11 @@ func lint(cal, ref, cur *model.Cal) []Finding {
 			lo, hi = math.Min(lo, pc), math.Max(hi, pc)
 		}
 		if lo <= -15 || hi >= 15 {
-			add(Warn, model.MAFScale, "MAF calibration far from the reference", "Airflow differs from the reference by %+.0f %% to %+.0f %%. A stock sensor in a stock intake should not need that much; look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it.", lo, hi)
+			why := "A stock sensor in a stock intake should not need that much; look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it."
+			if noRef {
+				why = "A change that large moves fuelling and the load the ECU works with across the whole range. Make sure the logs behind it are sound, and look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it."
+			}
+			add(Warn, model.MAFScale, "MAF calibration far from the reference", "Airflow differs from the reference by %+.0f %% to %+.0f %%. %s", lo, hi, why)
 			alsoFrom(model.MAFBias)
 		} else if lo <= -1 || hi >= 1 {
 			add(Info, model.MAFScale, "MAF calibration changed", "Airflow differs from the reference by %+.1f %% to %+.1f %%.", lo, hi)

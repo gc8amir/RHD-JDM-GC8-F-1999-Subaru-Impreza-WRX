@@ -201,3 +201,41 @@ func TestRealTunes(t *testing.T) {
 		}
 	}
 }
+
+// A map and the copies that are kept in step with it take the same values:
+// same range, same value steps, same number of decimals. Otherwise a value
+// typed into one could reach another that would have refused it. And every
+// described map has a lower limit and, where its unit gives one, an upper
+// limit; the few that are left open above are closed by the program's
+// backstop when a value is typed.
+func TestCopiesShareTheRulesOfTheirMap(t *testing.T) {
+	set := AE481()
+	groups := 0
+	for _, m := range set.Maps {
+		for _, id := range m.Mirror {
+			groups++
+			p := set.Map(id)
+			if p == nil {
+				t.Errorf("%s is kept in step with %s, which has no description", m.ID, id)
+				continue
+			}
+			lo, hi := m.Bounds()
+			plo, phi := p.Bounds()
+			if lo != plo || hi != phi {
+				t.Errorf("%s accepts %v to %v, its copy %s accepts %v to %v", m.ID, lo, hi, id, plo, phi)
+			}
+			if m.Step != p.Step || m.Grid != p.Grid || m.Snap != p.Snap || m.Dec != p.Dec || m.Units != p.Units {
+				t.Errorf("%s and its copy %s differ in value steps, decimals or units", m.ID, id)
+			}
+		}
+	}
+	if groups == 0 {
+		t.Fatal("no map is kept in step with another; the definitions lost their mirror groups")
+	}
+	for _, m := range set.Maps {
+		lo, _ := m.Bounds()
+		if math.IsInf(lo, 0) {
+			t.Errorf("%s (%s) has no lower limit", m.ID, m.Units)
+		}
+	}
+}

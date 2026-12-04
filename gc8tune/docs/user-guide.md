@@ -50,7 +50,7 @@ For each file the screen shows the calibration, ROM id and car id stored in it, 
 
 **Log folder.** Enter the folder projectLAMBDA saves its logs in and choose **Use this folder**. The logs in it are listed and can be opened one by one. With **Open new logs as they appear** ticked, a log that appears there is opened by itself. Nothing in that folder is changed.
 
-**Demonstration data.** **Try it with demonstration data** loads a made-up tune, a made-up reference and two simulated drives. A banner stays on screen while they are loaded, and a draft made from them cannot be written.
+**Demonstration data.** **Try it with demonstration data** loads a made-up tune, a made-up reference and two simulated drives. A banner stays on screen while they are loaded, and a draft made from them cannot be written. Opening a tune of your own as the current tune ends the demonstration: its reference and its drives are closed, so that your tune is never compared with made-up numbers or analysed against a drive that never happened.
 
 ## Maps
 
@@ -89,10 +89,11 @@ Select cells by clicking and dragging, or with Shift and the arrow keys. Then:
 
 What the program does with a value before it enters the draft:
 
-- A value outside the range accepted for that map is refused, and with it the whole edit.
+- A value outside the range accepted for that map is refused, and with it the whole edit. Every map has such a range; the panel beside the chart shows it and says when part of it is only a guard against a number with a few digits too many.
+- A cell that already holds the value asked for is left as it is. The two ends of an interpolation, for example, stay exactly as they were.
 - Where the steps in which the ECU stores a map are known with confidence, the value moves to the nearest step and the program says so. Where the steps are only an observation, it warns instead.
 - A value with a meaning of its own (for example one that switches a limiter off) brings a warning.
-- Several tables exist in more than one copy in this ECU (the base spark map has a second copy and a traction-control copy, for example). With **Keep in step** ticked, an edit is repeated in a copy wherever the copy held the same value before. Where a copy already differs it is left alone and the program tells you.
+- Several tables exist in more than one copy in this ECU (the base spark map has a second copy and a traction-control copy, for example). With **Keep in step** ticked, an edit is repeated in a copy wherever the copy held the same value before. Where a copy already differs it is left alone and the program tells you. A value the copy's own range does not allow is refused for all of them.
 - Every edit is one step for **Undo**.
 
 While the Live screen is connected, the cell the engine is on is outlined in the open table.
@@ -178,6 +179,8 @@ With a wideband lambda channel in the log it compares measured with commanded la
 **Checks on the draft.** Rules applied to the whole draft: switches that disable a protection, shapes that do not look like a real map, map copies left behind, and distance from the reference in the direction of more risk (more advance, leaner targets, more boost, higher limits). Each finding is a note, a warning or a serious warning, and most have a link to the map.
 
 Two findings are about what the checks cannot settle by looking at cells. **Axis breakpoints differ from the reference** appears when an axis was moved: the maps on it keep their numbers but apply them elsewhere, so the checks compare those maps at matching engine speed and load instead of cell by cell and count "operating points". **Other maps differ from the reference** names every map that differs from the reference and has no check of its own, with the largest difference in each. Nothing judges those; look at each one yourself.
+
+With no reference open, the draft is compared with the current tune instead, by the same rules, and the findings read "than the current tune". That shows what the draft changes. It does not show what the current tune itself holds beyond a base map, so open the base map or the stock calibration as the reference whenever you have one; a warning says so while none is open.
 
 The checks tell the draft's own doing from what the current tune already had. Findings that were already true of the current tune, and that the draft does not make worse, are listed under **Already so in the current tune** and do not count as serious warnings of this draft. Checks that describe the file as a whole (learning switched off, for example) keep their level whoever introduced the setting.
 

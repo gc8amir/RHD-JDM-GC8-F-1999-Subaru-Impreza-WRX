@@ -124,10 +124,27 @@ func (s *session) loadTune(which, name string, data []byte) error {
 	sl := &slot{File: f, Cal: cal, Name: name, SHA: sha(data), Demo: isDemo(f), Loaded: time.Now()}
 	switch which {
 	case "current":
-		if s.reference != nil {
-			if err := tune.SameVehicle(f, s.reference.File); err != nil {
+		// What belongs to the demonstration goes with it. Its reference and
+		// its drives are made up; left open, they would be what the owner's
+		// tune is compared with and analysed against.
+		ref := s.reference
+		if !sl.Demo && ref != nil && ref.Demo {
+			ref = nil
+		}
+		if ref != nil {
+			if err := tune.SameVehicle(f, ref.File); err != nil {
 				return fmt.Errorf("this tune and the loaded reference are not for the same ECU: %w. Close the reference first", err)
 			}
+		}
+		s.reference = ref
+		if !sl.Demo {
+			kept := make([]*logEntry, 0, len(s.logs))
+			for _, e := range s.logs {
+				if e.Source != "demo" {
+					kept = append(kept, e)
+				}
+			}
+			s.logs = kept
 		}
 		s.current = sl
 		s.draft = f.Clone()
@@ -299,6 +316,51 @@ func isNumberToken(t string) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
+// limits returns the range accepted for a new value in a map of the draft,
+// and whether a side of it is only a backstop. The range of the map's
+// description comes first. Where that is open on a side (a map without a
+// description, or one in a unit this program has no range for) the limit on
+// that side is a backstop against a slip of the hand: ten times the largest
+// number the map holds in the current tune, and never less than what sixteen
+// bits hold at the number of decimals the map is written with. A backstop
+// says nothing about what the engine tolerates; it only keeps a number with a
+// few digits too many out of the file.
+func (s *session) limits(d *defs.Map, id string) (lo, hi float64, backstop bool) {
+	lo, hi = d.Bounds()
+	if !math.IsInf(lo, 0) && !math.IsInf(hi, 0) {
+		return lo, hi, false
+	}
+	var m *tune.Map
+	if s.current != nil {
+		m = s.current.File.Map(id)
+	}
+	if m == nil && s.draft != nil {
+		m = s.draft.Map(id)
+	}
+	most, dec := 0.0, 0
+	if m != nil {
+		for r := 0; r < m.Rows(); r++ {
+			for c := 0; c < m.Cols(); c++ {
+				if !isNumberToken(m.Text(r, c)) {
+					continue
+				}
+				most = math.Max(most, math.Abs(m.Value(r, c)))
+				if n := m.Decimals(r, c); n > dec {
+					dec = n
+				}
+			}
+		}
+	}
+	back := math.Max(10*most, 65535*math.Pow(10, -float64(dec)))
+	if math.IsInf(lo, 0) {
+		lo = -back
+	}
+	if math.IsInf(hi, 0) {
+		hi = back
+	}
+	return lo, hi, true
+}
+
 // edit applies values typed or computed in the editor to one map of the
 // draft, with the safety rules of this tool: limits, the ECU's value steps,
 // warnings about values with a meaning of their own, and keeping variant
@@ -325,7 +387,7 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 		return &editResult{}, nil
 	}
 	res := &editResult{}
-	lo, hi := d.Bounds()
+	lo, hi, _ := s.limits(d, mapID)
 	warned := map[string]bool{}
 	warn := func(msg string) {
 		if !warned[msg] {
@@ -426,7 +488,9 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 		if pm == nil || pm.Rows() != m.Rows() || pm.Cols() != m.Cols() || pm.ReadOnly != "" {
 			continue
 		}
-		pname := defSet.Describe(pm).Name
+		pd := defSet.Describe(pm)
+		pname := pd.Name
+		plo, phi, _ := s.limits(pd, pid)
 		same, differs := 0, 0
 		for _, w := range plan[:base] {
 			if pm.Text(w.r, w.c) != w.old {
@@ -435,6 +499,11 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 			}
 			same++
 			if mirror {
+				// The copy gets the value only if it would be accepted
+				// when typed into the copy itself.
+				if v := parseFloat(w.tok); v < plo || v > phi {
+					return nil, fmt.Errorf("cell %d,%d: %s is outside the range this tool accepts for %q (%v to %v %s), which is kept in step with this map. Nothing was changed", w.r+1, w.c+1, w.tok, pname, plo, phi, pd.Units)
+				}
 				plan = append(plan, write{pm, pid, w.r, w.c, w.old, w.tok})
 			}
 		}
@@ -618,7 +687,7 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 		// A suggestion passes the same absolute limits as a typed value.
 		// The analyses keep to them; this is the last gate before the draft.
 		dd := defSet.Describe(dm)
-		lo, hi := dd.Bounds()
+		lo, hi, _ := s.limits(dd, mc.MapID)
 		moved := s.movedAxes(dd)
 		for _, c := range mc.Cells {
 			if c.Row < 0 || c.Row >= dm.Rows() || c.Col < 0 || c.Col >= dm.Cols() {

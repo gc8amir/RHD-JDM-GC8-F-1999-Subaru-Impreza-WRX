@@ -551,9 +551,17 @@ func (sv *Server) hMap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, v)
 }
 
+// cellInput is a cell as a request names it. The value is a pointer so that
+// a cell sent without one can be told from a cell that is to be set to 0.
+type cellInput struct {
+	R int      `json:"r"`
+	C int      `json:"c"`
+	V *float64 `json:"v"`
+}
+
 type editRequest struct {
 	MapID  string      `json:"mapId"`
-	Cells  []cellValue `json:"cells"`
+	Cells  []cellInput `json:"cells"`
 	Mirror *bool       `json:"mirror"`
 	Expert bool        `json:"expert"`
 	Label  string      `json:"label"`
@@ -572,17 +580,29 @@ func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
 	if req.Mirror != nil {
 		mirror = *req.Mirror
 	}
+	cells := make([]cellValue, 0, len(req.Cells))
+	for _, c := range req.Cells {
+		cv := cellValue{R: c.R, C: c.C}
+		switch {
+		case c.V != nil:
+			cv.V = *c.V
+		case req.Nudge == 0:
+			// Without this a missing value would be read as 0 and written.
+			fail(w, 422, fmt.Sprintf("cell %d,%d was sent without a value. Nothing was changed", c.R+1, c.C+1))
+			return
+		}
+		cells = append(cells, cv)
+	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	if req.Nudge != 0 {
-		cells, err := sv.s.nudged(req.MapID, req.Cells, req.Nudge)
-		if err != nil {
+		var err error
+		if cells, err = sv.s.nudged(req.MapID, cells, req.Nudge); err != nil {
 			fail(w, 422, err.Error())
 			return
 		}
-		req.Cells = cells
 	}
-	res, err := sv.s.edit(req.MapID, req.Cells, mirror, req.Expert, req.Label)
+	res, err := sv.s.edit(req.MapID, cells, mirror, req.Expert, req.Label)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

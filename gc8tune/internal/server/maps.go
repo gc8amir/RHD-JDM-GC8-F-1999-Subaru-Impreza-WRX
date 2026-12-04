@@ -74,6 +74,7 @@ type mapView struct {
 	Dec       int            `json:"dec"`
 	Lo        *float64       `json:"lo"`
 	Hi        *float64       `json:"hi"`
+	Backstop  bool           `json:"backstop"` // a side of the range is only a guard against typing mistakes
 	Step      float64        `json:"step,omitempty"`
 	Grid      string         `json:"grid,omitempty"`
 	Snap      bool           `json:"snap"`
@@ -163,13 +164,8 @@ func (s *session) mapView(id string) (*mapView, error) {
 			v.Info = mi
 		}
 	}
-	lo, hi := d.Bounds()
-	if !math.IsInf(lo, 0) {
-		v.Lo = &lo
-	}
-	if !math.IsInf(hi, 0) {
-		v.Hi = &hi
-	}
+	lo, hi, backstop := s.limits(d, id)
+	v.Lo, v.Hi, v.Backstop = &lo, &hi, backstop
 	if v.Special == nil {
 		v.Special = []defs.Special{}
 	}

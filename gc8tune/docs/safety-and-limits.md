@@ -20,7 +20,9 @@ Short version:
 **Editing**
 
 - A cell is replaced by a number written with the same number of decimals as the one it replaces. The size of a table never changes.
-- Every value is checked against a range for its map. Where the program has no specific range, a wide one by unit applies (for example −60 to 90 for timing in degrees, 0.5 to 1.5 for lambda). These ranges catch typing mistakes; they are not tuning advice.
+- Every value is checked against a range for its map. Where the program has no specific range, a wide one by unit applies (for example −60 to 90 for timing in degrees, 0.5 to 1.5 for lambda). Where it has neither, which is the case for a map without a description and for a few maps in units of their own, a backstop applies: ten times the largest number the map holds in the current tune, and never less than what sixteen bits hold at the map's number of decimals. These ranges catch typing mistakes; they are not tuning advice, and the backstop least of all.
+- A value repeated in a copy of the map (see "Keep in step" in the user guide) must also be within the range of the copy. If it is not, the whole edit is refused.
+- A cell that is asked to hold the value it already holds is left exactly as it is: it is not moved to another value step and it is not checked against the range.
 - Axis breakpoints and maps without a description are locked unless expert mode is on. Breakpoints must stay in order.
 - A moved breakpoint changes what every map on that axis gives the engine without changing one cell of those maps. The map view says so when the draft has other breakpoints than the current tune or the reference, and the checks on the draft then compare at matching operating points (see below).
 - An edit is applied completely or not at all.
@@ -41,6 +43,7 @@ Short version:
 - After writing, the file is read back and compared: it must be byte for byte what was built; exactly the intended cells must differ from the current tune; all maps must be present in their original order with their sizes and units; the calibration, car, ROM and program-version fields and the description fields must be unchanged (the comment text may differ only if you asked to replace it).
 - If any of that fails, the file is renamed to `.REJECTED` and an error is shown.
 - The demonstration tune can never be written.
+- When a tune of your own is opened as the current tune, the demonstration's made-up reference and its simulated drives are closed with it. A reference or a log you opened yourself stays.
 - A draft with a serious warning from the checks is written only after you confirm that you have read the warnings.
 
 **The live link**
@@ -71,7 +74,7 @@ Three of them turn serious at a fixed distance from the reference: 3 degrees mor
 
 **Maps without a check of their own.** More than half of the 183 maps have none: idle, warm-up, deceleration fuel cut, the temperature compensations of spark and boost, the boost control steps, coil dwell, the speed limiters, the radiator fan temperatures and others. When one of them differs from the reference, the checks name it, give the size of the largest difference and say that nothing judges it. That is a warning for the maps that decide air, fuel, spark, boost, the limiters and the sensor readings, for the radiator fan temperatures and for maps without a description. It is a note for the rest. Either way the judgement is yours.
 
-Without a reference tune, the comparisons cannot run and the program says so.
+**Without a reference tune** the draft is compared with the current tune instead, with the same thresholds, and the findings say "than the current tune". The checks then see what the draft changes and nothing else: whatever the current tune itself holds beyond the base map or the stock calibration goes unseen. The program says so in a warning of its own. A tune looked at on its own, with no draft and no reference, has nothing to be compared with.
 
 ## What the analyses assume
 

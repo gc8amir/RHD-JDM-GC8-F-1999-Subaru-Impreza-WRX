@@ -53,8 +53,12 @@ export default {
       if (slot === 'current' && st.draft && st.draft.changes > 0) {
         if (!window.confirm(`Opening another tune discards the draft (${plural(st.draft.changes, 'changed cell')}). Write the draft first if you want to keep it.\n\nOpen ${file.name} anyway?`)) return;
       }
+      const wasDemo = slot === 'current' && !!(st.current && st.current.demo);
       const next = await app.run(() => api.upload(`/api/tune?slot=${slot}`, file));
-      if (next) { app.setState(next); app.toast('ok', `${file.name} is open as the ${slot} tune.`); }
+      if (!next) return;
+      app.setState(next);
+      app.toast('ok', `${file.name} is open as the ${slot} tune.`);
+      if (wasDemo && !(next.current && next.current.demo)) app.toast('info', 'The demonstration is closed: its made-up reference tune and drives were removed.');
     };
 
     const openLogs = async (files) => {

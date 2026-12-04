@@ -264,6 +264,207 @@ type testEdit struct {
 	State testState `json:"state"`
 }
 
+// The demonstration's reference tune and its drives are made up. When the
+// owner's tune is opened they must go: left open, the made-up reference would
+// be what the owner's tune is compared with, and the made-up drives what it is
+// analysed against. What the owner opened in the meantime stays.
+func TestDemonstrationClosesWithARealTune(t *testing.T) {
+	a := newApp(t)
+	var st testState
+	a.must("POST", "/api/demo", nil, &st)
+	if st.Reference == nil || len(st.Logs) != 2 {
+		t.Fatalf("demonstration: %+v", st)
+	}
+	st = testState{}
+	a.must("POST", "/api/tune?slot=current", plainTune(), &st)
+	if st.Current == nil || st.Current.Demo {
+		t.Fatalf("current after opening a tune: %+v", st.Current)
+	}
+	if st.Reference != nil {
+		t.Errorf("the demonstration's reference %q is still open beside a real tune", st.Reference.Name)
+	}
+	if len(st.Logs) != 0 {
+		t.Errorf("%d of the demonstration's drives are still open beside a real tune", len(st.Logs))
+	}
+	var p testProposal
+	if code := a.call("POST", "/api/autotune/run", map[string]any{"module": "maf"}, &p); code == 200 && p.View.Pending > 0 {
+		t.Errorf("the airflow analysis still suggests %d cells without any log of the owner's", p.View.Pending)
+	}
+
+	// A reference and a log the owner opened during the demonstration stay.
+	a.must("POST", "/api/demo", nil, nil)
+	a.must("POST", "/api/tune?slot=reference", plainTune(), nil)
+	l := sim.NewEngine(a.sv.s.current.Cal, sim.DefaultTruth(), 3).Drive("own drive", sim.MixedDrive(1))
+	var buf bytes.Buffer
+	if err := logdata.WriteCSV(&buf, l); err != nil {
+		t.Fatal(err)
+	}
+	a.must("POST", "/api/logs", buf.Bytes(), nil)
+	st = testState{}
+	a.must("POST", "/api/tune?slot=current", plainTune(), &st)
+	if st.Reference == nil {
+		t.Error("the reference the owner opened was closed with the demonstration")
+	}
+	if len(st.Logs) != 1 {
+		t.Errorf("%d logs open, want the one the owner opened", len(st.Logs))
+	}
+}
+
+// No map takes a number that only a slip of the hand produces, and a copy of a
+// map never receives a value its main map would refuse.
+func TestRangeHoldsForEveryMap(t *testing.T) {
+	a := newApp(t)
+	f, err := tune.Parse(plainTune())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The three base spark maps and the two fuel maps hold the same values,
+	// as they do in the published base maps.
+	for _, pair := range [][2]string{{"base_spark_mt", "base_spark_at"}, {"base_spark_mt", "base_spark_aet"}, {"fuel_base", "fuel_base_traction"}} {
+		src, dst := f.Map(pair[0]), f.Map(pair[1])
+		for r := 0; r < src.Rows(); r++ {
+			for c := 0; c < src.Cols(); c++ {
+				if err := dst.SetText(r, c, src.Text(r, c)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	a.must("POST", "/api/tune?slot=current", withMaps(t, f.Bytes(), mapBlock("zz_unknown", "", "0, 0, 0, 0"), mapBlock("zz_torque", "widgets", "12.5, 250.0")), nil)
+	edit := func(id string, v float64, expert bool) (int, string) {
+		t.Helper()
+		return a.errorOf("POST", "/api/edit", map[string]any{"mapId": id, "expert": expert, "cells": []map[string]any{{"r": 0, "c": 1, "v": v}}})
+	}
+	text := func(id string, r, c int) string {
+		t.Helper()
+		var mv testMap
+		a.must("GET", "/api/map?id="+id, nil, &mv)
+		return mv.Draft.Text[r][c]
+	}
+
+	// A value the main maps refuse cannot get into them through a copy.
+	for _, tc := range []struct {
+		id    string
+		v     float64
+		peers []string
+	}{
+		{"base_spark_aet", 75, []string{"base_spark_mt", "base_spark_at"}},
+		{"base_spark_mt", 75, []string{"base_spark_at", "base_spark_aet"}},
+		{"fuel_base_traction", -98, []string{"fuel_base"}},
+		{"fuel_base_traction", 250, []string{"fuel_base"}},
+	} {
+		before := text(tc.peers[0], 0, 1)
+		if code, msg := edit(tc.id, tc.v, false); code != 422 || !strings.Contains(msg, "outside the range") {
+			t.Errorf("%s := %v: %d %q, want a refusal for the range", tc.id, tc.v, code, msg)
+		}
+		for _, p := range append([]string{tc.id}, tc.peers...) {
+			if got := text(p, 0, 1); got != before {
+				t.Errorf("%s := %v left %s in %s (was %s)", tc.id, tc.v, got, p, before)
+			}
+		}
+	}
+
+	// Maps in a unit without a range of its own, and maps without a
+	// description: a few digits too many are refused.
+	for _, tc := range []struct {
+		id     string
+		v      float64
+		expert bool
+	}{
+		{"knock_sensitivity", -5, false},
+		{"knock_sensitivity", 1e20, false},
+		{"wg_freq", 1e300, false},
+		{"wg_freq", 2000, false},
+		{"engine_disp", -1, false},
+		{"engine_disp", 19980, false},
+		{"pe_delay_index", 99999999, false},
+		{"gear_ratios_mt", -3, false},
+		{"gear_ratios_mt", 300, false},
+		{"dfco_delay_neutral", 1e9, false},
+		{"zz_unknown", 1e9, true},
+		{"zz_unknown", -1e9, true},
+		{"zz_torque", 1e6, true},
+	} {
+		c := 1
+		if tc.id == "engine_disp" || tc.id == "wg_freq" {
+			c = 0
+		}
+		code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": tc.id, "expert": tc.expert, "cells": []map[string]any{{"r": 0, "c": c, "v": tc.v}}})
+		if code != 422 || !strings.Contains(msg, "outside the range") {
+			t.Errorf("%s := %v: %d %q, want a refusal for the range", tc.id, tc.v, code, msg)
+		}
+	}
+	// Ordinary values still go in.
+	for _, tc := range []struct {
+		id     string
+		c      int
+		v      float64
+		expert bool
+	}{{"knock_sensitivity", 1, 30, false}, {"zz_unknown", 1, 40000, true}, {"zz_unknown", 2, -12, true}, {"zz_torque", 1, 900, true}} {
+		if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": tc.id, "expert": tc.expert, "cells": []map[string]any{{"r": 0, "c": tc.c, "v": tc.v}}}); code != 200 {
+			t.Errorf("%s := %v: %d %q, want it accepted", tc.id, tc.v, code, msg)
+		}
+	}
+	// Every map of the tune has a range that ends on both sides.
+	var list struct {
+		Maps []struct {
+			ID string `json:"id"`
+		} `json:"maps"`
+	}
+	a.must("GET", "/api/maps", nil, &list)
+	for _, m := range list.Maps {
+		var mv struct {
+			Lo, Hi *float64
+		}
+		a.must("GET", "/api/map?id="+m.ID, nil, &mv)
+		if mv.Lo == nil || mv.Hi == nil || math.IsInf(*mv.Lo, 0) || math.IsInf(*mv.Hi, 0) || !(*mv.Lo < *mv.Hi) {
+			t.Errorf("%s has no closed range", m.ID)
+		}
+	}
+
+	// A cell sent without a value is refused, not read as 0.
+	before := text("maf_scale", 0, 30)
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(`{"mapId":"maf_scale","cells":[{"r":0,"c":30,"v":null},{"r":0,"c":31}]}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if code, msg := a.errorOf("POST", "/api/edit", raw); code != 422 || !strings.Contains(msg, "without a value") {
+		t.Errorf("a cell without a value: %d %q", code, msg)
+	}
+	if got := text("maf_scale", 0, 30); got != before {
+		t.Errorf("a cell sent without a value went from %s to %s", before, got)
+	}
+}
+
+// With no reference open the checks compare the draft with the current tune,
+// so a draft that adds a lot of timing is still stopped until the owner has
+// confirmed the warning.
+func TestSeriousChangeIsStoppedWithoutAReference(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	var mv struct {
+		X, Y  struct{ Values []float64 }
+		Draft struct{ Value [][]float64 }
+	}
+	a.must("GET", "/api/map?id=base_spark_mt", nil, &mv)
+	r, c := len(mv.Y.Values)-6, len(mv.X.Values)-3
+	if mv.X.Values[c] < 1.0 {
+		t.Fatalf("test cell is at %.2f g/rev, expected a high-load cell", mv.X.Values[c])
+	}
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": r, "c": c, "v": mv.Draft.Value[r][c] + 6}}}, nil)
+	var lint testFindings
+	a.must("GET", "/api/lint", nil, &lint)
+	if sev, detail, ok := lint.find("More ignition advance than the current tune"); !ok || sev != "danger" {
+		t.Fatalf("six degrees more at high load without a reference: found %v, %s: %s", ok, sev, detail)
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "noref"}); code != 422 || !strings.Contains(msg, "serious warning") {
+		t.Errorf("writing without confirming: %d %q", code, msg)
+	}
+	if code, msg := a.errorOf("POST", "/api/draft/write", map[string]any{"name": "noref", "ack": true}); code != 200 {
+		t.Errorf("writing after confirming: %d %q", code, msg)
+	}
+}
+
 // The tools on the page send every cell of the selection, also the ones they
 // leave as they are: the two ends of an interpolation, a pasted block that
 // repeats what is there. Such a cell must stay exactly as it is. It is not

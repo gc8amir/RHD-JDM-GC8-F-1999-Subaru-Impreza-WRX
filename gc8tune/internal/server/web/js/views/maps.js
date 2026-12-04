@@ -684,7 +684,7 @@ export default {
         details.append(h('p', { class: 'small muted', style: { marginTop: '8px' }, text: trace.note }));
       }
       const facts = [];
-      if (mv.lo !== null || mv.hi !== null) facts.push(`Accepted range: ${mv.lo !== null ? mv.lo : 'no lower limit'} to ${mv.hi !== null ? mv.hi : 'no upper limit'}${u}.`);
+      if (mv.lo !== null && mv.hi !== null) facts.push(`Accepted range: ${mv.lo} to ${mv.hi}${u}.` + (mv.backstop ? ' The program has no range of its own for this map on every side; where it has none, the limit only guards against a number with a few digits too many (ten times the largest value in the current tune, or what sixteen bits hold).' : ''));
       if (mv.step) facts.push(mv.snap ? `The ECU stores this in steps of ${mv.step}; typed values move to the nearest step.` : `Values in the published maps sit on steps of ${mv.step}; the program warns when a value does not.`);
       if (mv.grid === 'recip256') facts.push(mv.snap ? 'The ECU stores this as 256 ÷ (256 + n) for a whole number n from 0 to 255, so only those values exist; typed values move to the nearest one.' : 'Values in the published maps all have the form 256 ÷ (256 + n) for a whole number n from 0 to 255; the program warns when a value does not.');
       for (const sp of mv.special || []) facts.push(`${sp.v} has a meaning of its own: ${sp.note}`);

@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, about 12:45 UTC.
+Last updated: 2026-12-04, about 13:40 UTC.
 
 ## Done
 
@@ -79,17 +79,23 @@ worked out separately. They agreed to within 3e-14 in every cell.
    Leads from the two reviewers that had begun, each reproduced by their
    tests, **not fixed yet** unless marked:
 
-   - [ ] **Demonstration left open.** After the demonstration, opening a real
+   - [x] **Demonstration left open.** Fixed: the demonstration's reference
+     and drives are closed when a tune of the owner's is opened.
+     What it was: After the demonstration, opening a real
      tune keeps the demonstration's reference tune and its two made-up logs
      open. The analyses then run on the made-up logs against the real tune,
      and the overlays and checks compare with the made-up reference.
-   - [ ] **Variant maps pass on values without the range check.** A value
+   - [x] **Variant maps pass on values without the range check.** Fixed: the
+     copies have the range of their main map, and a value repeated in a copy
+     is checked against the copy's own range. What it was: A value
      typed into a copy of a map (for example the traction-control spark map)
      is repeated in the main maps without their own range check: 75° went
      into the main spark maps, which refuse 75° typed directly.
-   - [ ] **No finding without a reference.** With no reference open, that
-     draft was written without any warning. To check: what the draft checks
-     compare with when there is no reference.
+   - [x] **No finding without a reference.** Fixed: with no reference open
+     the draft is compared with the current tune by the same rules. What it
+     was: 12° more timing, a much leaner power-mode target and 40 kPa more
+     boost target passed without a warning and were written without the
+     confirmation that serious warnings need.
    - [ ] **Fuel analysis stops on a log with a wideband but without the
      commanded mixture** (an internal error instead of a result).
    - [ ] **Fuel analysis can go against the wideband.** With the wideband 5 %
@@ -100,11 +106,14 @@ worked out separately. They agreed to within 3e-14 in every cell.
      cell with 60 samples showing +4 % next to a cell with 4,000 samples
      showing -10 % was given -8 %, and the reason printed for it still said
      +4 %.
-   - [ ] **Maps without a range accept anything.** Maps whose unit has no
+   - [x] **Maps without a range accept anything.** Fixed: the twelve maps
+     got a range, and a backstop closes every side that is still open (ten
+     times the largest number in the map, at least what sixteen bits hold).
+     What it was: Maps whose unit has no
      default range took 1e300 (written as a number with 303 digits), a
      negative engine displacement, a negative gear ratio.
-   - [ ] **A cell sent without a value is set to 0** (not reachable from the
-     page, which always sends numbers; the program should still refuse it).
+   - [x] **A cell sent without a value is set to 0.** Fixed: refused. (It was
+     not reachable from the page, which always sends numbers.)
 2. **Browser check again** after the last fix (the check itself is a script
    outside the repository; it needs Playwright).
 3. **"Take reference" in the map editor** sends the reference's numbers
