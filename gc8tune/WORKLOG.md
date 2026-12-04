@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 15:17 UTC.
+Last updated: 2026-12-04, 15:27 UTC.
 
 ## Done
 
@@ -325,11 +325,31 @@ current tune's text exactly.
      recorded at all (a recording still running at that moment is dropped
      when it ends). Checked in a browser as well.
 
+   - [x] Two "Connect" requests arriving together (two tabs, or another
+     program holding the token) left a background reader that no request
+     could stop: its port stayed open, read requests kept going to the car
+     after "Disconnect", the status flipped back to "on", and its rows
+     could land in a later recording. (medium/low; about one try in three
+     in the test) Fixed: connecting and disconnecting are one step at a
+     time, and a reader that is no longer the current link closes its port
+     and stops without touching status, readings or a recording.
+   - [x] A port that failed to open after "Disconnect" had stopped waiting
+     for it (a Bluetooth port can block for many seconds) overwrote the
+     status of the link connected in the meantime: the page said "Not
+     connected" while the car was being polled, and trouble codes could not
+     be read. (medium/low) Fixed by the same rule; a late port that does
+     open is closed again unused.
+
    Added while fixing these:
 
    - A recording from a real port that could not be written to a file was
      reported as "Recording saved". The message and a note on the log now
      say that no file holds it.
+   - A fault inside the link's own reader left a running recording in
+     memory with no button on the page to stop it. It is saved now.
+   - The reader updates the status inside one function that releases its
+     lock on the way out whatever happens, so a fault there cannot leave
+     the lock held.
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
    commit, with its SHA-256. The file is handed over directly and is not

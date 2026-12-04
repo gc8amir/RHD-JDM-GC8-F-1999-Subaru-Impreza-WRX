@@ -248,7 +248,9 @@ The program asks the ECU to identify itself, compares the ROM id with the open t
 
 **What it reads.** Engine speed, airflow, MAF voltage, throttle, temperatures, fuel trims, manifold pressure, ignition timing, knock correction, oxygen sensor, injector pulse width, wastegate duty, battery voltage, vehicle speed and a few switches, as far as the ECU reports them as supported. Every extra value slows the readings down; at this link speed about four or five complete readings arrive per second.
 
-**Recording.** **Record** saves the readings as a CSV file in the `logs` folder of the data folder and opens it under Logs. Record with the tune that is in the car open as the current tune. If the file cannot be written, the readings are still opened under Logs and the message says that no file holds them; they are then lost when the program ends.
+**Recording.** **Record** saves the readings as a CSV file in the `logs` folder of the data folder and opens it under Logs. Record with the tune that is in the car open as the current tune. If the file cannot be written, the readings are still opened under Logs and the message says that no file holds them; they are then lost when the program ends. A recording that is still running when the link ends (**Disconnect**, connecting again, or a fault on the link) is saved as if it had been stopped by hand.
+
+There is one link at a time. Connecting again, from this page or from a second browser tab, first ends the link that was there and closes its port. A port that takes long to open and is given up with **Disconnect** is closed again when it does open; nothing is sent through it.
 
 A recording of the simulated car is demonstration data, like the two simulated drives. Its name and its first note say what it is, it is not saved to a file, and it is closed when you open a tune of your own. While a tune of your own is open, the simulated car is not recorded at all, so a made-up drive cannot end up among your logs or be read by an analysis of your tune.
 

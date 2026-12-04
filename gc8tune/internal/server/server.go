@@ -47,6 +47,7 @@ type Config struct {
 	Token         string                              // secret the browser must present; generated when empty
 	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
 	WatchInterval time.Duration                       // how often the log folder is looked at
+	LinkWait      time.Duration                       // how long Disconnect waits for the live link to let go of its port
 	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
 }
 
@@ -57,8 +58,12 @@ type Server struct {
 	s     *session
 	watch *watcher
 	live  *live
-	done  chan struct{}
-	mux   *http.ServeMux
+	// linkMu makes connecting and disconnecting the live link one step at
+	// a time. It is taken before mu and before the link's own lock, never
+	// after them.
+	linkMu sync.Mutex
+	done   chan struct{}
+	mux    *http.ServeMux
 }
 
 // New prepares a server. Call Close when done.
@@ -78,6 +83,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 3 * time.Second
+	}
+	if cfg.LinkWait <= 0 {
+		cfg.LinkWait = 5 * time.Second
 	}
 	sv := &Server{cfg: cfg, s: newSession(), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
 	sv.watch = &watcher{Dir: cfg.WatchDir, stamps: map[string]fileStamp{}, done: map[string]fileStamp{}}

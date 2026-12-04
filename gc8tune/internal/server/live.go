@@ -186,12 +186,22 @@ func romCheck(info *ssm.ECUInfo, cur *tune.File) (string, string) {
 }
 
 // connect opens the port and starts reading in the background.
+//
+// There is one link at a time. Connecting and disconnecting are done one
+// after the other, never interleaved, and every link has a stop channel of
+// its own. A background loop that finds another channel in l.stop is no
+// longer the link the program talks about: it was disconnected or replaced
+// (a port that takes long to open can come back after that). Such a loop
+// closes its port and goes, without touching the status, the readings or a
+// recording.
 func (sv *Server) connect(req connectRequest) error {
 	l := sv.live
 	if req.Port == "" {
 		return errors.New("choose a port")
 	}
-	sv.disconnect()
+	sv.linkMu.Lock()
+	defer sv.linkMu.Unlock()
+	sv.disconnectLocked()
 	sv.mu.Lock()
 	var cur *tune.File
 	var cal *model.Cal
@@ -200,18 +210,23 @@ func (sv *Server) connect(req connectRequest) error {
 	}
 	sv.mu.Unlock()
 
+	stop, ended := make(chan struct{}), make(chan struct{})
 	l.mu.Lock()
 	l.st = liveStatus{State: "connecting", Port: req.Port, Sim: req.Port == SimPort}
-	l.stop = make(chan struct{})
-	l.ended = make(chan struct{})
-	stop, ended := l.stop, l.ended
+	l.stop, l.ended = stop, ended
 	l.mu.Unlock()
 	l.publish("status", l.status())
 
 	go func() {
 		defer close(ended)
+		// current reports whether this loop is still the link. Hold l.mu.
+		current := func() bool { return l.stop == stop }
 		fail := func(msg string) {
 			l.mu.Lock()
+			if !current() {
+				l.mu.Unlock()
+				return
+			}
 			l.st = liveStatus{State: "off", Port: req.Port, Error: msg}
 			l.client = nil
 			l.mu.Unlock()
@@ -232,6 +247,22 @@ func (sv *Server) connect(req connectRequest) error {
 				port.Close()
 			}
 			fail(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
+			// With the link off the page offers no way to stop a recording,
+			// so one that was running is saved now.
+			l.mu.Lock()
+			recording := current() && l.rec != nil
+			l.mu.Unlock()
+			if recording {
+				func() {
+					defer func() {
+						if v := recover(); v != nil {
+							log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
+						}
+					}()
+					sv.stopRecording()
+				}()
+				l.publish("status", l.status())
+			}
 		}()
 		if req.Port == SimPort {
 			if cal == nil {
@@ -245,6 +276,16 @@ func (sv *Server) connect(req connectRequest) error {
 			port = ssm.NewSimCar(cal, time.Now().UnixNano())
 		} else if port, err = sv.cfg.OpenPort(req.Port); err != nil {
 			fail(fmt.Sprintf("%s could not be opened: %v. Check that the tuner is powered and paired, and that no other program (projectLAMBDA included) has the port open.", req.Port, err))
+			return
+		}
+		// Opening can take long (a Bluetooth port whose device is not
+		// there). If the link was given up meanwhile, the port is closed
+		// again and nothing is said.
+		l.mu.Lock()
+		mine := current()
+		l.mu.Unlock()
+		if !mine {
+			port.Close()
 			return
 		}
 		client := ssm.NewClient(port)
@@ -309,6 +350,11 @@ func (sv *Server) connect(req connectRequest) error {
 			st.Available = append(st.Available, paramView(p))
 		}
 		l.mu.Lock()
+		if !current() {
+			l.mu.Unlock()
+			port.Close()
+			return
+		}
 		l.st, l.client, l.info, l.plan = st, client, info, plan
 		l.mu.Unlock()
 		l.publish("status", l.status())
@@ -316,12 +362,16 @@ func (sv *Server) connect(req connectRequest) error {
 		start := time.Now()
 		lastPoll := start
 		misses := 0
+		// closePort closes the port once no request is on the wire.
+		closePort := func() {
+			l.link.Lock()
+			defer l.link.Unlock()
+			port.Close()
+		}
 		for {
 			select {
 			case <-stop:
-				l.link.Lock()
-				port.Close()
-				l.link.Unlock()
+				closePort()
 				return
 			default:
 			}
@@ -333,53 +383,68 @@ func (sv *Server) connect(req connectRequest) error {
 				return client.Poll(plan)
 			}()
 			now := time.Now()
-			l.mu.Lock()
-			if err != nil {
-				l.st.Errors++
-				misses++
-				if misses >= 3 && l.st.State == "on" {
-					l.st.State = "silent"
-					l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying."
-					l.mu.Unlock()
-					l.publish("status", l.status())
-				} else {
-					l.mu.Unlock()
+			// What this reading does to the status is worked out with the
+			// lock held, and the lock is released on the way out whatever
+			// happens inside.
+			var sample map[string]any
+			mine, changed := func() (bool, bool) {
+				l.mu.Lock()
+				defer l.mu.Unlock()
+				if !current() {
+					return false, false
 				}
+				if err != nil {
+					l.st.Errors++
+					misses++
+					if misses >= 3 && l.st.State == "on" {
+						l.st.State = "silent"
+						l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying."
+						return true, true
+					}
+					return true, false
+				}
+				recovered := l.st.State == "silent"
+				misses = 0
+				l.st.State, l.st.Error = "on", ""
+				l.st.Polls++
+				if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
+					inst := 1 / dt
+					if l.st.Rate == 0 {
+						l.st.Rate = inst
+					} else {
+						l.st.Rate += 0.2 * (inst - l.st.Rate)
+					}
+				}
+				lastPoll = now
+				l.last, l.lastAt = vals, now
+				recN := 0
+				if l.rec != nil {
+					if len(vals) == len(l.rec.cols) {
+						l.rec.t = append(l.rec.t, now.Sub(l.rec.start).Seconds())
+						for i := range vals {
+							l.rec.cols[i] = append(l.rec.cols[i], vals[i])
+						}
+					}
+					recN = len(l.rec.t)
+				}
+				sample = map[string]any{"t": now.Sub(start).Seconds(), "v": Floats(vals), "n": l.st.Polls, "rate": l.st.Rate, "rec": recN}
+				return true, recovered
+			}()
+			if !mine {
+				closePort()
+				return
+			}
+			if changed {
+				l.publish("status", l.status())
+			}
+			if err != nil {
 				select {
 				case <-stop:
 				case <-time.After(250 * time.Millisecond):
 				}
 				continue
 			}
-			recovered := l.st.State == "silent"
-			misses = 0
-			l.st.State, l.st.Error = "on", ""
-			l.st.Polls++
-			if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
-				inst := 1 / dt
-				if l.st.Rate == 0 {
-					l.st.Rate = inst
-				} else {
-					l.st.Rate += 0.2 * (inst - l.st.Rate)
-				}
-			}
-			lastPoll = now
-			l.last, l.lastAt = vals, now
-			if l.rec != nil && len(vals) == len(l.rec.cols) {
-				l.rec.t = append(l.rec.t, now.Sub(l.rec.start).Seconds())
-				for i := range vals {
-					l.rec.cols[i] = append(l.rec.cols[i], vals[i])
-				}
-			}
-			polls, rate, recN := l.st.Polls, l.st.Rate, 0
-			if l.rec != nil {
-				recN = len(l.rec.t)
-			}
-			l.mu.Unlock()
-			if recovered {
-				l.publish("status", l.status())
-			}
-			l.publish("sample", map[string]any{"t": now.Sub(start).Seconds(), "v": Floats(vals), "n": polls, "rate": rate, "rec": recN})
+			l.publish("sample", sample)
 		}
 	}()
 	return nil
@@ -389,6 +454,13 @@ func (sv *Server) connect(req connectRequest) error {
 // running is kept: it is saved and opened as a log, as if it had been
 // stopped by hand. (One with fewer than two readings holds nothing to keep.)
 func (sv *Server) disconnect() {
+	sv.linkMu.Lock()
+	defer sv.linkMu.Unlock()
+	sv.disconnectLocked()
+}
+
+// disconnectLocked is disconnect for a caller that holds linkMu.
+func (sv *Server) disconnectLocked() {
 	l := sv.live
 	l.mu.Lock()
 	stop, ended := l.stop, l.ended
@@ -396,9 +468,11 @@ func (sv *Server) disconnect() {
 	l.mu.Unlock()
 	if stop != nil {
 		close(stop)
+		// A loop that is stuck opening its port is not waited for beyond
+		// this: it finds itself replaced when it comes back, and goes.
 		select {
 		case <-ended:
-		case <-time.After(5 * time.Second):
+		case <-time.After(sv.cfg.LinkWait):
 		}
 	}
 	l.mu.Lock()
