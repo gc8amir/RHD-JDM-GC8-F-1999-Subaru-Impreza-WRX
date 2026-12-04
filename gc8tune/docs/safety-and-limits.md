@@ -63,6 +63,12 @@ Short version:
 
 - The program listens on the loopback address only and refuses any other. Requests need the access token and must come from the page itself. The page loads nothing from the internet.
 
+**Files it reads**
+
+- A log may be up to 128 MB, have up to 512 columns and hold up to 20 million values. A log with more columns is refused. One with more values is cut at a whole row, and its notes say how many rows were read; what follows is in no analysis.
+- From the log folder only plain files ending in `.csv` are listed and opened. A link, a pipe or a device with such a name is left alone, so a name in that folder cannot lead to a file somewhere else.
+- The folder is read without holding up the rest of the program. If it does not answer (a network share that is gone), the wait for a file ends after 30 seconds, the Start screen says so, and after three reads that have not come back the folder is not asked again until one does. Nothing in the folder is changed.
+
 ## The checks on the draft
 
 The Review screen runs these on the whole draft. They are rules of thumb.

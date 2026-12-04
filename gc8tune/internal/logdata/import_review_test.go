@@ -412,3 +412,71 @@ func TestKnockColumnAboveZero(t *testing.T) {
 		t.Fatal("knockRounding must be a small positive number")
 	}
 }
+
+// wideLog writes a log with the given number of columns and rows.
+func wideLog(cols, rows int) []byte {
+	var b strings.Builder
+	b.WriteString("Time (s),Engine Speed (rpm)")
+	for i := 2; i < cols; i++ {
+		fmt.Fprintf(&b, ",c%d", i)
+	}
+	for r := 0; r < rows; r++ {
+		fmt.Fprintf(&b, "\n%.1f,%d", float64(r)*0.1, 2000+r%500)
+		for i := 2; i < cols; i++ {
+			b.WriteString(",1")
+		}
+	}
+	b.WriteString("\n")
+	return []byte(b.String())
+}
+
+// The number of columns has a limit: memory goes with rows times columns,
+// and the size of the file bounds neither.
+func TestColumnLimit(t *testing.T) {
+	l, err := ParseCSV("wide.csv", wideLog(MaxColumns, 5), Options{})
+	if err != nil || l.Len() != 5 || len(l.Channels) != MaxColumns-1 {
+		t.Fatalf("a log with %d columns: %v", MaxColumns, err)
+	}
+	for _, cols := range []int{MaxColumns + 1, 50_000} {
+		_, err := ParseCSV("wide.csv", wideLog(cols, 5), Options{})
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d columns", cols)) || !strings.Contains(err.Error(), fmt.Sprintf("up to %d", MaxColumns)) {
+			t.Errorf("a log with %d columns: %v", cols, err)
+		}
+	}
+}
+
+// A log with more values than the program keeps is cut at a whole row, and
+// says so: what was cut off is in no analysis.
+func TestValueLimit(t *testing.T) {
+	old := maxCells
+	maxCells = 1000
+	defer func() { maxCells = old }()
+	l, err := ParseCSV("long.csv", wideLog(10, 250), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Len() != 100 {
+		t.Errorf("%d rows kept, want 100 (1000 values in 10 columns)", l.Len())
+	}
+	if !hasWarning(l, "only the first 100 rows were read") || !hasWarning(l, "split the file") {
+		t.Errorf("notes: %q", l.Warnings)
+	}
+	// One that fits is left whole and says nothing.
+	l, err = ParseCSV("short.csv", wideLog(10, 100), Options{})
+	if err != nil || l.Len() != 100 || hasWarning(l, "only the first") {
+		t.Errorf("a log of exactly the limit: %d rows, %v, notes %q", l.Len(), err, l.Warnings)
+	}
+}
+
+// A header in a legacy code page (the degree sign as one byte) still reads.
+func TestLegacyCodePageHeader(t *testing.T) {
+	data := append([]byte("Time (s),Coolant Temperature (\xB0C),Engine Speed (rpm)\n"), []byte("0.0,85,2000\n0.1,86,2100\n0.2,87,2200\n")...)
+	l, err := ParseCSV("legacy.csv", data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ect := l.Get(ECT)
+	if ect == nil || ect[0] != 85 || ect[2] != 87 {
+		t.Errorf("coolant temperature from a header with a one-byte degree sign: %v (channels %d, notes %q)", ect, len(l.Channels), l.Warnings)
+	}
+}

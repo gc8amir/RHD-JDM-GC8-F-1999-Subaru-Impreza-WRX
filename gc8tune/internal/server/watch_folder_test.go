@@ -1,0 +1,245 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// stateWithin asks for the state and gives up after d.
+func stateWithin(a *app, d time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", a.ts.URL+"/api/state", nil)
+	req.Header.Set("X-GC8-Token", "test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+const smallLog = "Time,Engine Speed,Engine Load\n0.0,1000,0.5\n0.1,1100,0.6\n0.2,1200,0.7\n"
+
+type watchView struct {
+	Watch struct {
+		Imported int    `json:"imported"`
+		Error    string `json:"error"`
+	} `json:"watch"`
+	Files []struct {
+		Name string `json:"name"`
+	} `json:"files"`
+}
+
+// A name in the watched folder that is a link leads somewhere else. It is
+// not listed, not imported by the watcher and not opened on request; a plain
+// file next to it is.
+func TestWatchedFolderDoesNotFollowLinks(t *testing.T) {
+	a := newApp(t)
+	dir, outside := t.TempDir(), t.TempDir()
+	elsewhere := filepath.Join(outside, "elsewhere.txt")
+	if err := os.WriteFile(elsewhere, []byte(smallLog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.must("POST", "/api/watch", map[string]any{"dir": dir, "on": true}, nil)
+	time.Sleep(60 * time.Millisecond)
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "linked.csv")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The watcher imports the plain file and leaves the link alone.
+	var st testState
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		a.must("GET", "/api/state", nil, &st)
+		if len(st.Logs) > 0 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 1 || st.Logs[0].Name != "plain.csv" {
+		t.Fatalf("logs after watching: %+v", st.Logs)
+	}
+	var wv watchView
+	a.must("GET", "/api/watch", nil, &wv)
+	for _, f := range wv.Files {
+		if f.Name == "linked.csv" {
+			t.Error("the link is offered in the list of the folder")
+		}
+	}
+	if len(wv.Files) != 1 {
+		t.Errorf("files listed: %+v", wv.Files)
+	}
+	// Asked for by name, it is refused.
+	code, msg := a.errorOf("POST", "/api/watch/import", map[string]any{"name": "linked.csv"})
+	if code != 422 || !strings.Contains(msg, "not a plain file") {
+		t.Errorf("import of the link: %d %q", code, msg)
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 1 {
+		t.Errorf("logs after asking for the link: %+v", st.Logs)
+	}
+	// The plain file can still be opened by name.
+	a.must("POST", "/api/watch/import", map[string]any{"name": "plain.csv"}, nil)
+}
+
+// slowDisk stands in for a folder that stops answering: reads of it wait
+// until they are let go.
+type slowDisk struct {
+	mu      sync.Mutex
+	letGo   chan struct{}
+	started atomic.Int32
+}
+
+func (d *slowDisk) read(path string) ([]byte, error) {
+	d.started.Add(1)
+	d.mu.Lock()
+	ch := d.letGo
+	d.mu.Unlock()
+	if ch != nil {
+		<-ch
+	}
+	return readLog(path)
+}
+
+// A watched folder that does not answer (a network share that is gone) must
+// not stop the program from answering: the file is read without the session
+// lock, the wait for it has an end, and a folder that keeps not answering is
+// not asked again and again. When it answers again the log is imported.
+func TestWatchedFolderThatDoesNotAnswer(t *testing.T) {
+	disk := &slowDisk{letGo: make(chan struct{})}
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ReadFile = disk.read
+		cfg.ReadWait = 150 * time.Millisecond
+	})
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	dir := filepath.Join(a.dir, "vendor-logs")
+	a.must("POST", "/api/watch", map[string]any{"on": true}, nil)
+	time.Sleep(60 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(dir, "drive.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// While the read hangs, every request is answered promptly.
+	deadline := time.Now().Add(10 * time.Second)
+	for disk.started.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if disk.started.Load() == 0 {
+		t.Fatal("the watcher never tried to read the file")
+	}
+	for i := 0; i < 5; i++ {
+		start := time.Now()
+		if code, err := stateWithin(a, 2*time.Second); err != nil || code != 200 {
+			t.Fatalf("the program stopped answering while the folder did not: %v (status %d) after %v", err, code, time.Since(start))
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	// The owner is told, and the folder is not asked without end.
+	var wv watchView
+	told := false
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		wv = watchView{}
+		a.must("GET", "/api/watch", nil, &wv)
+		if strings.Contains(wv.Watch.Error, "not answering") {
+			told = true
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if !told {
+		t.Errorf("the watch status does not say that the folder is not answering: %q", wv.Watch.Error)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if n := disk.started.Load(); n > maxPendingReads {
+		t.Errorf("%d reads were started against a folder that does not answer; the limit is %d", n, maxPendingReads)
+	}
+	// Asked for by name, the file is not waited for without end either.
+	start := time.Now()
+	code, msg := a.errorOf("POST", "/api/watch/import", map[string]any{"name": "drive.csv"})
+	if code != 422 || time.Since(start) > 3*time.Second {
+		t.Errorf("import by name from a folder that does not answer: %d %q after %v", code, msg, time.Since(start))
+	}
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 0 {
+		t.Errorf("logs: %+v", st.Logs)
+	}
+	// The folder answers again.
+	disk.mu.Lock()
+	close(disk.letGo)
+	disk.letGo = nil
+	disk.mu.Unlock()
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		a.must("GET", "/api/state", nil, &st)
+		if len(st.Logs) == 1 {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if len(st.Logs) != 1 || st.Logs[0].Name != "drive.csv" {
+		t.Errorf("after the folder answered again: logs %+v", st.Logs)
+	}
+	wv = watchView{} // an empty error is left out of the answer
+	a.must("GET", "/api/watch", nil, &wv)
+	if wv.Watch.Error != "" || wv.Watch.Imported != 1 {
+		t.Errorf("watch status afterwards: %+v", wv.Watch)
+	}
+}
+
+// A file of a few megabytes with very many columns is refused before it can
+// take the memory of a file a thousand times its size, and the answers that
+// carry the state stay small.
+func TestLogWithTooManyColumnsIsRefused(t *testing.T) {
+	a := newApp(t)
+	wide := func(cols int) []byte {
+		var b strings.Builder
+		b.WriteString("Time")
+		for i := 1; i < cols; i++ {
+			fmt.Fprintf(&b, ",c%d", i)
+		}
+		for r := 0; r < 3; r++ {
+			fmt.Fprintf(&b, "\n%d.0", r)
+			for i := 1; i < cols; i++ {
+				b.WriteString(",1")
+			}
+		}
+		b.WriteString("\n")
+		return []byte(b.String())
+	}
+	start := time.Now()
+	code, msg := a.errorOf("POST", "/api/logs", wide(200_000))
+	if code != 422 || !strings.Contains(msg, "200000 columns") || !strings.Contains(msg, "up to 512") {
+		t.Errorf("a log with 200,000 columns: %d %q", code, msg)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("refusing it took %v", d)
+	}
+	if code, _ := a.errorOf("POST", "/api/logs", wide(513)); code != 422 {
+		t.Errorf("a log with 513 columns: %d", code)
+	}
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 0 {
+		t.Errorf("logs: %+v", st.Logs)
+	}
+	// The widest log that is accepted.
+	a.must("POST", "/api/logs", wide(512), nil)
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 1 {
+		t.Errorf("a log with 512 columns was not opened: %+v", st.Logs)
+	}
+}

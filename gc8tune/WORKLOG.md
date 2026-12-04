@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 20:05 UTC.
+Last updated: 2026-12-04, 20:50 UTC.
 
 ## Progress
 
-**About 84 % (estimate).** The figure is points done out of points in the
+**About 86 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -19,7 +19,7 @@ is worked out again; the change is noted under the table.
 | Vendor downloads and scan, file format, 183 map definitions, editor with the three-way overlay, log import, four analyses, draft checks and writer, Bluetooth live link, documents, fixes from the first two review rounds | 79 | done |
 | 1. Third review run: coarse time column, knock event placement, retard already in place | 3 | done |
 | 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | done |
-| 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | open |
+| 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | open |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | open |
 | 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | open |
@@ -27,7 +27,7 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **100** | **84 done** |
+| **Total** | **100** | **86 done** |
 
 Changes to the plan: none yet.
 
@@ -419,10 +419,21 @@ current tune's text exactly.
      power mode" switched off leaves the wideband out altogether, as
      before; that now gives a warning when the log holds a wideband, and
      the option and both documents say what is lost with it.
-   - [ ] The folder watcher follows symbolic links and can wait on a pipe
-     while it holds the session lock. (low/medium)
-   - [ ] No limit on the number of columns of a log: a small file with a
-     million columns takes gigabytes. (low)
+   - [x] The folder watcher followed symbolic links and could wait on a
+     pipe while it held the session lock: the program stopped answering
+     with the draft still in memory, and a link opened a file outside the
+     folder. (low/medium) Fixed: only plain `.csv` files are listed and
+     opened, by the watcher and on request; what was opened is checked to
+     be the file that was looked at; the folder is listed, and its files
+     are read and parsed, without the session lock; a read that does not
+     come back is given up after 30 s and reported, and after three such
+     reads the folder is not asked again until one returns. An uploaded
+     log is parsed without the lock as well.
+   - [x] No limit on the number of columns of a log: 8 MB with a million
+     columns took 1.6 GB, 32 MB ended a process limited to 4 GB. (low)
+     Fixed: more than 512 columns are refused, more than 20 million
+     values are cut at a whole row with a note, and a header in a legacy
+     code page no longer takes five times the file size to convert.
    - [ ] A recording that cannot be written: said on "Stop" now (see
      below), but not when it is ended by Disconnect, by connecting again or
      by closing the program; a file written part-way is left behind. (low)

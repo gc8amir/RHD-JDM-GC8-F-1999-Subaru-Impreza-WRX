@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gc8tune/internal/autotune"
@@ -48,6 +49,8 @@ type Config struct {
 	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
 	WatchInterval time.Duration                       // how often the log folder is looked at
 	LinkWait      time.Duration                       // how long Disconnect waits for the live link to let go of its port
+	ReadWait      time.Duration                       // how long a file of the watched folder may take to read
+	ReadFile      func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
 	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
 }
 
@@ -62,8 +65,11 @@ type Server struct {
 	// a time. It is taken before mu and before the link's own lock, never
 	// after them.
 	linkMu sync.Mutex
-	done   chan struct{}
-	mux    *http.ServeMux
+	// readsPending counts reads of the watched folder that have not come
+	// back from the disk yet.
+	readsPending atomic.Int32
+	done         chan struct{}
+	mux          *http.ServeMux
 }
 
 // New prepares a server. Call Close when done.
@@ -83,6 +89,12 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 3 * time.Second
+	}
+	if cfg.ReadWait <= 0 {
+		cfg.ReadWait = 30 * time.Second
+	}
+	if cfg.ReadFile == nil {
+		cfg.ReadFile = readLog
 	}
 	if cfg.LinkWait <= 0 {
 		cfg.LinkWait = 5 * time.Second
@@ -670,13 +682,16 @@ func (sv *Server) hLogUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sv.mu.Lock()
-	defer sv.mu.Unlock()
-	e, err := sv.s.importLog(fileName(r, "log.csv"), "file", "", data)
+	// A large log takes a while to read; that is done without the lock.
+	name := fileName(r, "log.csv")
+	l, err := readNamedLog(name, data)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	e := sv.s.putLog(name, "file", "", l)
 	writeJSON(w, 200, map[string]any{"log": summarise(e), "state": sv.state()})
 }
 
@@ -934,10 +949,16 @@ func (sv *Server) hRoundTrip(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) hWatchGet(w http.ResponseWriter, r *http.Request) {
+	// The folder is listed without the session lock: one that does not
+	// answer must not hold up every other request.
+	sv.mu.Lock()
+	dir := sv.watch.Dir
+	sv.mu.Unlock()
+	files, err := listFolder(dir)
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	out := map[string]any{"watch": sv.watch}
-	if files, err := sv.watch.list(); err == nil {
+	if err == nil && sv.watch.Dir == dir {
 		open := map[string]bool{}
 		for _, e := range sv.s.logs {
 			open[e.Key] = true
@@ -963,18 +984,25 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	// The folder is looked at without the session lock.
+	sv.mu.Lock()
+	dir := sv.watch.Dir
+	sv.mu.Unlock()
+	if req.Dir != nil {
+		dir = strings.TrimSpace(*req.Dir)
+	}
+	fi, err := os.Stat(dir)
+	exists := err == nil && dir != ""
+	if req.Dir != nil && dir != "" && (!exists || !fi.IsDir()) {
+		fail(w, 422, "that folder does not exist")
+		return
+	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	if req.Dir != nil {
-		dir := strings.TrimSpace(*req.Dir)
-		if dir != "" {
-			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-				fail(w, 422, "that folder does not exist")
-				return
-			}
-		}
 		sv.watch.Dir = dir
 		sv.watch.stamps, sv.watch.done = map[string]fileStamp{}, map[string]fileStamp{}
+		sv.watch.gen++
 	}
 	if req.On != nil {
 		if *req.On && sv.watch.Dir == "" {
@@ -984,10 +1012,14 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 		if *req.On && !sv.watch.On {
 			sv.watch.Since = time.Now()
 		}
+		if *req.On != sv.watch.On {
+			sv.watch.gen++
+		}
 		sv.watch.On = *req.On
 	}
-	_, err := os.Stat(sv.watch.Dir)
-	sv.watch.Exists = err == nil && sv.watch.Dir != ""
+	if sv.watch.Dir == dir {
+		sv.watch.Exists = exists
+	}
 	writeJSON(w, 200, sv.state())
 }
 
@@ -998,13 +1030,13 @@ func (sv *Server) hWatchImport(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	sv.mu.Lock()
-	defer sv.mu.Unlock()
 	e, err := sv.importFromFolder(req.Name)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"log": summarise(e), "state": sv.state()})
 }
 

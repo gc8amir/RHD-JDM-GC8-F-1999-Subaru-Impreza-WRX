@@ -48,7 +48,7 @@ For each file the screen shows the calibration, ROM id and car id stored in it, 
 
 **Data logs.** Open one or more CSV logs, or drop them on the page. For each log the list shows its length, the number of samples and how many of its columns were recognised. Click a log to look at it on the Logs screen.
 
-**Log folder.** Enter the folder projectLAMBDA saves its logs in and choose **Use this folder**. The logs in it are listed and can be opened one by one. With **Open new logs as they appear** ticked, a log that appears there is opened by itself. Nothing in that folder is changed.
+**Log folder.** Enter the folder projectLAMBDA saves its logs in and choose **Use this folder**. The logs in it are listed and can be opened one by one. With **Open new logs as they appear** ticked, a log that appears there is opened by itself. Nothing in that folder is changed. Only plain `.csv` files count: a link or a shortcut to a file elsewhere is not listed and not opened. If the folder stops answering, the status under it says so and the rest of the program carries on.
 
 **Demonstration data.** **Try it with demonstration data** loads a made-up tune, a made-up reference and two simulated drives. A banner stays on screen while they are loaded, and a draft made from them cannot be written. Opening a tune of your own as the current tune ends the demonstration: its reference and its drives are closed (a recording of the simulated car on the Live screen counts as one of them), so that your tune is never compared with made-up numbers or analysed against a drive that never happened.
 
@@ -116,7 +116,7 @@ This is a replay through tables, not an engine simulation. It shows where on the
 
 ### Which logs work
 
-The importer accepts comma-, semicolon- or tab-separated files with a header row, with units either in the header (`Engine Speed (rpm)`) or in a row of their own. It recognises the channel names the projectLAMBDA logger uses for this car, and common names from other SSM loggers. Units are converted where they are stated; some are told apart by magnitude where they are not (AFR from lambda, millivolts from volts), and the log's notes say when that happened.
+The importer accepts comma-, semicolon- or tab-separated files with a header row, with units either in the header (`Engine Speed (rpm)`) or in a row of their own. A log may be up to 128 MB and have up to 512 columns; one with more than 20 million values is cut at a whole row and says so in its notes. It recognises the channel names the projectLAMBDA logger uses for this car, and common names from other SSM loggers. Units are converted where they are stated; some are told apart by magnitude where they are not (AFR from lambda, millivolts from volts), and the log's notes say when that happened.
 
 - **Time.** Seconds, milliseconds, or a clock time: with or without a date in front, with a point, a comma or a colon before the fraction, with AM/PM, with a zone at the end. A clock that passes midnight runs on. Where a few rows hold no readable time and the rows around them show that the recording ran on, they are given times in step with their neighbours, and the log's notes count them. Where the time column cannot be read at all, the samples are taken to be 0.1 s apart and the notes say so; a pause in the recording cannot be seen then.
   - A time column coarser than the logging rate (a clock in whole seconds, written ten times a second) is spread out: the rows that share a time are laid evenly up to the next one. Those times are estimates and the notes say so.

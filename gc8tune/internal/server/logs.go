@@ -88,25 +88,74 @@ func parseLog(name string, data []byte) (l *logdata.Log, err error) {
 	return logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes})
 }
 
-// readLog reads a log file from disk, refusing one that is larger than the
-// limit even if it grew after it was listed.
+// readLog reads a log file of the watched folder from disk. Only a plain
+// file is read: a name that is a link, a pipe or a device leads somewhere
+// else, and a file in the folder must not be a way out of it. A file larger
+// than the limit is refused even if it grew after it was listed.
 func readLog(path string) ([]byte, error) {
+	name := filepath.Base(path)
+	listed, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !listed.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a plain file (a link, a pipe or a device), so it was not opened", name)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	// What was opened must be the file that was looked at.
+	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(listed, opened) {
+		return nil, fmt.Errorf("%s changed while it was being opened, so it was not read", name)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLogBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxLogBytes {
-		return nil, fmt.Errorf("%s is larger than %d MB", filepath.Base(path), maxLogBytes>>20)
+		return nil, fmt.Errorf("%s is larger than %d MB", name, maxLogBytes>>20)
 	}
 	return data, nil
 }
 
-func (s *session) importLog(name, source, key string, data []byte) (*logEntry, error) {
+// maxPendingReads is how many reads of the watched folder may be waiting
+// for the disk at once. A folder that stops answering (a network share that
+// is gone) is not asked again and again.
+const maxPendingReads = 3
+
+// readFolderFile reads one file of the watched folder and gives up waiting
+// after a while. It is called without the session lock, so a folder that
+// does not answer cannot stop the program from answering.
+func (sv *Server) readFolderFile(path string) ([]byte, error) {
+	if n := sv.readsPending.Load(); n >= maxPendingReads {
+		return nil, fmt.Errorf("the folder is not answering: %d earlier read(s) of it have not come back", n)
+	}
+	type result struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan result, 1)
+	sv.readsPending.Add(1)
+	go func() {
+		defer sv.readsPending.Add(-1)
+		data, err := sv.cfg.ReadFile(path)
+		ch <- result{data, err}
+	}()
+	wait := time.NewTimer(sv.cfg.ReadWait)
+	defer wait.Stop()
+	select {
+	case r := <-ch:
+		return r.data, r.err
+	case <-wait.C:
+		return nil, fmt.Errorf("%s could not be read within %s; it was left alone", filepath.Base(path), sv.cfg.ReadWait)
+	}
+}
+
+// readNamedLog turns the bytes of a file into a log. It touches nothing of
+// the session, so it runs without the session lock.
+func readNamedLog(name string, data []byte) (*logdata.Log, error) {
 	l, err := parseLog(name, data)
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read as a log: %w", name, err)
@@ -114,15 +163,29 @@ func (s *session) importLog(name, source, key string, data []byte) (*logEntry, e
 	if l.Len() < 2 {
 		return nil, fmt.Errorf("%s holds no samples", name)
 	}
+	return l, nil
+}
+
+// putLog opens a log that was read. A log with the same key (the path of a
+// file in the watched folder) is replaced.
+func (s *session) putLog(name, source, key string, l *logdata.Log) *logEntry {
 	if key != "" {
 		for _, e := range s.logs {
 			if e.Key == key {
 				e.Log, e.Added = l, time.Now()
-				return e, nil
+				return e
 			}
 		}
 	}
-	return s.addLog(name, source, key, l), nil
+	return s.addLog(name, source, key, l)
+}
+
+func (s *session) importLog(name, source, key string, data []byte) (*logEntry, error) {
+	l, err := readNamedLog(name, data)
+	if err != nil {
+		return nil, err
+	}
+	return s.putLog(name, source, key, l), nil
 }
 
 // watcher follows a folder (normally the vendor program's "Data Logs"
@@ -137,6 +200,9 @@ type watcher struct {
 
 	stamps map[string]fileStamp
 	done   map[string]fileStamp
+	// gen counts the changes to the folder and to the switch. A look at
+	// the folder that began before the last change is thrown away.
+	gen int
 }
 
 type fileStamp struct {
@@ -151,18 +217,21 @@ type folderFile struct {
 	Open     bool      `json:"open"`
 }
 
-func (w *watcher) list() ([]folderFile, error) {
-	ents, err := os.ReadDir(w.Dir)
+// listFolder lists the log files of a folder: plain files ending in .csv.
+// A link, a pipe or a device with such a name is not a log file of the
+// folder and is left out.
+func listFolder(dir string) ([]folderFile, error) {
+	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []folderFile
 	for _, e := range ents {
-		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".csv") {
+		if !e.Type().IsRegular() || !strings.EqualFold(filepath.Ext(e.Name()), ".csv") {
 			continue
 		}
 		fi, err := e.Info()
-		if err != nil {
+		if err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
 		out = append(out, folderFile{Name: e.Name(), Size: fi.Size(), Modified: fi.ModTime()})
@@ -173,43 +242,82 @@ func (w *watcher) list() ([]folderFile, error) {
 
 // scan imports files that are new since watching began and whose size has
 // stopped changing, which is how a finished recording looks from outside.
+//
+// The folder is looked at and its files are read without the session lock:
+// a folder that does not answer must not stop the program from answering,
+// with a draft in memory that has not been written yet. Only one scan runs
+// at a time (the watch loop), so the maps it works from do not change under
+// it; a change to the folder or the switch in the meantime voids the look.
 func (sv *Server) scan() {
 	sv.mu.Lock()
-	defer sv.mu.Unlock()
 	w := sv.watch
-	_, err := os.Stat(w.Dir)
-	w.Exists = err == nil
-	if !w.On {
+	dir, on, since, gen := w.Dir, w.On, w.Since, w.gen
+	stamps, done := w.stamps, w.done
+	sv.mu.Unlock()
+
+	_, err := os.Stat(dir)
+	exists := err == nil && dir != ""
+	type found struct {
+		name, path string
+		st         fileStamp
+		log        *logdata.Log
+		readErr    error // the file could not be read: tried again at the next look
+		logErr     error // the file is not a log: not tried again while it stays as it is
+	}
+	var (
+		listErr error
+		next    map[string]fileStamp
+		got     []found
+	)
+	if on {
+		var files []folderFile
+		if files, listErr = listFolder(dir); listErr == nil {
+			next = map[string]fileStamp{}
+			for _, f := range files {
+				st := fileStamp{f.Size, f.Modified}
+				next[f.Name] = st
+				if f.Modified.Before(since) || f.Size == 0 || f.Size > maxLogBytes {
+					continue
+				}
+				if prev, ok := stamps[f.Name]; !ok || prev != st || done[f.Name] == st {
+					continue
+				}
+				it := found{name: f.Name, path: filepath.Join(dir, f.Name), st: st}
+				var data []byte
+				if data, it.readErr = sv.readFolderFile(it.path); it.readErr == nil {
+					it.log, it.logErr = readNamedLog(it.name, data)
+				}
+				got = append(got, it)
+			}
+		}
+	}
+
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if w.gen != gen {
 		return
 	}
-	files, err := w.list()
-	if err != nil {
-		w.Error = err.Error()
+	w.Exists = exists
+	if !on {
+		return
+	}
+	if listErr != nil {
+		w.Error = listErr.Error()
 		return
 	}
 	w.Error = ""
-	next := map[string]fileStamp{}
-	for _, f := range files {
-		st := fileStamp{f.Size, f.Modified}
-		next[f.Name] = st
-		if f.Modified.Before(w.Since) || f.Size == 0 || f.Size > maxLogBytes {
-			continue
+	for _, it := range got {
+		switch {
+		case it.readErr != nil:
+			w.Error = it.readErr.Error()
+		case it.logErr != nil:
+			w.done[it.name] = it.st
+			w.Error = it.logErr.Error()
+		default:
+			w.done[it.name] = it.st
+			sv.s.putLog(it.name, "folder", it.path, it.log)
+			w.Imported++
 		}
-		if prev, ok := w.stamps[f.Name]; !ok || prev != st || w.done[f.Name] == st {
-			continue
-		}
-		path := filepath.Join(w.Dir, f.Name)
-		data, err := readLog(path)
-		if err != nil {
-			w.Error = err.Error()
-			continue
-		}
-		w.done[f.Name] = st
-		if _, err := sv.s.importLog(f.Name, "folder", path, data); err != nil {
-			w.Error = err.Error()
-			continue
-		}
-		w.Imported++
 	}
 	w.stamps = next
 }
@@ -239,26 +347,43 @@ func (sv *Server) scanSafely() {
 }
 
 // importFromFolder opens one file of the watched folder by name. Only what
-// the folder list offers is accepted: a plain name ending in .csv.
+// the folder list offers is accepted: a plain name ending in .csv, of a
+// plain file. It is called without the session lock and takes it only to
+// open the log once the file is read.
 func (sv *Server) importFromFolder(name string) (*logEntry, error) {
 	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\:`) ||
 		!strings.EqualFold(filepath.Ext(name), ".csv") || reservedName(name) {
 		return nil, fmt.Errorf("not the name of a log file in this folder")
 	}
-	path := filepath.Join(sv.watch.Dir, name)
-	fi, err := os.Stat(path)
+	sv.mu.Lock()
+	dir := sv.watch.Dir
+	sv.mu.Unlock()
+	if dir == "" {
+		return nil, fmt.Errorf("no folder is chosen")
+	}
+	path := filepath.Join(dir, name)
+	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", name)
+		return nil, fmt.Errorf("%s is not a plain file (a link, a pipe or a device), so it was not opened", name)
 	}
 	if fi.Size() > maxLogBytes {
 		return nil, fmt.Errorf("%s is larger than %d MB", name, maxLogBytes>>20)
 	}
-	data, err := readLog(path)
+	data, err := sv.readFolderFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return sv.s.importLog(name, "folder", path, data)
+	l, err := readNamedLog(name, data)
+	if err != nil {
+		return nil, err
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if sv.watch.Dir != dir {
+		return nil, fmt.Errorf("another folder was chosen while %s was being read", name)
+	}
+	return sv.s.putLog(name, "folder", path, l), nil
 }

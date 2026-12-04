@@ -29,6 +29,16 @@ type Options struct {
 // maxRows bounds the number of samples kept from one file.
 const maxRows = 5_000_000
 
+// MaxColumns is the largest number of columns a log may have. Loggers for
+// this car write a few dozen; the limit keeps a file of a few megabytes with
+// a million columns from taking gigabytes of memory.
+const MaxColumns = 512
+
+// maxCells bounds rows times columns: the number of values kept from one
+// file. Eight hours at ten rows a second with sixty channels is below it.
+// A variable so that a test can lower it.
+var maxCells = 20_000_000
+
 var unitSuffix = regexp.MustCompile(`^(.*\S)\s*[(\[]\s*([^()\[\]]*?)\s*[)\]]\s*$`)
 
 // knownUnits lists unit spellings (after normUnit) recognised in a column
@@ -100,11 +110,16 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	if !utf8.Valid(data) {
 		// Loggers on Windows often write the degree sign in a legacy code
 		// page. Interpret the bytes as Latin-1 so that such headers survive.
-		r := make([]rune, len(data))
-		for i, b := range data {
-			r[i] = rune(b)
+		var b bytes.Buffer
+		b.Grow(len(data) + len(data)/8)
+		for _, c := range data {
+			if c < utf8.RuneSelf {
+				b.WriteByte(c)
+			} else {
+				b.WriteRune(rune(c))
+			}
 		}
-		data = []byte(string(r))
+		data = b.Bytes()
 	}
 	var lines []string
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -147,6 +162,9 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 	heads := headerFields(lines[hdr], delim)
 	ncol := len(heads)
+	if ncol > MaxColumns {
+		return nil, fmt.Errorf("the header has %d columns; this program reads logs with up to %d", ncol, MaxColumns)
+	}
 	first := hdr + 1
 	// A units row, where there is one, sits directly under the header and
 	// has one field per column. Any other line there (blank, a comment, a
@@ -210,6 +228,10 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 		if rows >= maxRows {
 			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read", maxRows))
+			break
+		}
+		if (rows+1)*ncol > maxCells {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read: with %d columns the file holds more values than this program keeps from one log (%d). What happened after that is not in any analysis; split the file to use the rest", rows, ncol, maxCells))
 			break
 		}
 		for c := 0; c < ncol; c++ {
