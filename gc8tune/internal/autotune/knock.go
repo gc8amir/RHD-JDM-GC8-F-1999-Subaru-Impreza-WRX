@@ -611,6 +611,9 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.Summary = fmt.Sprintf("Knock calls for less timing on %d cell(s), but nothing is removed: the base spark map already holds the lowest value it can there.", atFloor)
 	case len(events) > 0:
 		p.Summary = "Knock events were logged but none repeated enough to act on."
+	case len(above) > 0 || len(sparse) > 0 || noKnock > 0:
+		// Not "no knock activity": part of the drive could not be judged.
+		p.Summary = "No knock found in the readings that could be used; rows were left out, see the warnings. No change suggested."
 	default:
 		p.Summary = "No knock activity; no change suggested."
 	}

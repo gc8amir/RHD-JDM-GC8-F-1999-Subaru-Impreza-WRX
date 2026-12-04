@@ -2,6 +2,7 @@ package logdata
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -19,10 +20,102 @@ var identity conversion = func(v float64) float64 { return v }
 // constant recovers the lambda they measured.
 const StoichAFR = 14.7
 
+// normUnit brings a unit as written to one spelling. The longer words come
+// first: the replacer takes the first that fits, and "deg" in front of
+// "degrees" would leave "°rees".
 func normUnit(u string) string {
 	u = strings.ToLower(strings.TrimSpace(u))
-	u = strings.NewReplacer(" ", "", "º", "°", "deg", "°", "degrees", "°", "celsius", "c", "fahrenheit", "f").Replace(u)
+	u = strings.NewReplacer(" ", "", "º", "°", "degrees", "°", "degree", "°", "deg", "°", "celsius", "c", "fahrenheit", "f",
+		"percent", "%", "pct", "%", "²", "2").Replace(u)
+	switch u {
+	case "-", "--", "n/a", "na", "none", "unitless":
+		return "" // a way of writing "no unit"
+	}
 	return u
+}
+
+// How a pressure unit says what the pressure is measured from.
+const (
+	pressUnstated = iota
+	pressAbsolute
+	pressGauge
+)
+
+var pressureBases = []struct {
+	unit string
+	kPa  float64
+	name string
+}{
+	{"kpa", 1, "kPa"}, {"psi", 6.894757, "psi"}, {"bar", 100, "bar"}, {"mbar", 0.1, "mbar"}, {"hpa", 0.1, "hPa"},
+	{"mmhg", 0.1333224, "mmHg"}, {"torr", 0.1333224, "Torr"}, {"inhg", 3.386389, "inHg"},
+	{"kg/cm2", 98.0665, "kg/cm²"}, {"kgf/cm2", 98.0665, "kg/cm²"}, {"kg/cm^2", 98.0665, "kg/cm²"}, {"kgf/cm^2", 98.0665, "kg/cm²"},
+	{"atm", 101.325, "atm"}, {"pa", 0.001, "Pa"},
+}
+
+func init() {
+	// The longest spelling first, so that "mbar" is not read as "m" + "bar"
+	// and "kpa" not as "k" + "pa".
+	sort.SliceStable(pressureBases, func(i, j int) bool { return len(pressureBases[i].unit) > len(pressureBases[j].unit) })
+}
+
+// pressureUnit reads a pressure unit (after normUnit): its factor to kPa, its
+// name for a note, and whether the unit itself says absolute ("psia", "psi
+// absolute", "bar abs") or gauge ("psig", "psi relative", "bar gauge").
+func pressureUnit(u string) (kPa float64, name string, kind int, ok bool) {
+	for _, b := range pressureBases {
+		if !strings.HasPrefix(u, b.unit) {
+			continue
+		}
+		switch strings.Trim(u[len(b.unit):], "()") {
+		case "":
+			return b.kPa, b.name, pressUnstated, true
+		case "a", "abs", "absolute":
+			return b.kPa, b.name, pressAbsolute, true
+		case "g", "gauge", "gage", "rel", "relative", "relativesealevel":
+			return b.kPa, b.name, pressGauge, true
+		}
+	}
+	return 0, "", pressUnstated, false
+}
+
+// isUnit reports whether u (after normUnit) is a unit this program knows.
+func isUnit(u string) bool {
+	if knownUnits[u] {
+		return true
+	}
+	_, _, _, ok := pressureUnit(u)
+	return ok
+}
+
+// pressureKey settles which pressure channel a column is when its unit says
+// absolute or gauge. A gauge pressure under a name for the manifold pressure
+// is the pressure relative to atmosphere, and the other way round; converting
+// it as it stands would be wrong by a whole atmosphere. Where the name spells
+// out the opposite of the unit, or the channel has no gauge form, the column
+// is not used.
+func pressureKey(key, name, units string) (string, string, error) {
+	_, _, kind, ok := pressureUnit(normUnit(units))
+	if !ok || kind == pressUnstated {
+		return key, "", nil
+	}
+	n := strings.ToLower(name)
+	saysAbs := strings.Contains(n, "absolute") || strings.Contains(n, " abs")
+	saysRel := strings.Contains(n, "relative") || strings.Contains(n, "gauge") || strings.Contains(n, "gage")
+	switch {
+	case key == MAP && kind == pressGauge:
+		if saysAbs {
+			return "", "", fmt.Errorf("the name says absolute pressure and the unit %q says gauge pressure", units)
+		}
+		return Boost, "the unit says gauge pressure, so the column was read as pressure relative to atmosphere", nil
+	case key == Boost && kind == pressAbsolute:
+		if saysRel {
+			return "", "", fmt.Errorf("the name says pressure relative to atmosphere and the unit %q says absolute pressure", units)
+		}
+		return MAP, "the unit says absolute pressure, so the column was read as manifold absolute pressure", nil
+	case (key == BoostTarget || key == Baro) && kind == pressGauge:
+		return "", "", fmt.Errorf("the unit %q says gauge pressure, and this channel is an absolute pressure", units)
+	}
+	return key, "", nil
 }
 
 // converter returns how to bring a column with the given units to the
@@ -40,23 +133,18 @@ func converter(key, units string) (conv conversion, note string, ok bool) {
 		return false
 	}
 	pressure := func() (conversion, string, bool) {
-		switch {
-		case any("kpa", ""):
+		if u == "" {
 			return identity, "", true
-		case any("psi", "psig", "psia"):
-			return scale(6.894757), "psi→kPa", true
-		case any("bar"):
-			return scale(100), "bar→kPa", true
-		case any("mbar", "hpa"):
-			return scale(0.1), "mbar→kPa", true
-		case any("mmhg"):
-			return scale(0.1333224), "mmHg→kPa", true
-		case any("inhg"):
-			return scale(3.386389), "inHg→kPa", true
-		case any("kg/cm2", "kgf/cm2", "kg/cm^2"):
-			return scale(98.0665), "kg/cm²→kPa", true
 		}
-		return nil, "", false
+		// Absolute or gauge is settled by pressureKey before this is called.
+		k, name, _, ok := pressureUnit(u)
+		switch {
+		case !ok:
+			return nil, "", false
+		case k == 1:
+			return identity, "", true
+		}
+		return scale(k), name + "→kPa", true
 	}
 	temperature := func() (conversion, string, bool) {
 		switch {

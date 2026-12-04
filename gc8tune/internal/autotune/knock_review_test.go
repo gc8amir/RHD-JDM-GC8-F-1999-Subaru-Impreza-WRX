@@ -1,6 +1,7 @@
 package autotune
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"strings"
@@ -732,5 +733,50 @@ func TestKnockBaseMapAtItsLowestValue(t *testing.T) {
 	}
 	if f := finding(p.Findings, "Base spark map at its lowest value", ""); f == nil || f.Severity != Warn {
 		t.Errorf("no warning about the map at its lowest value: %v", findings(p, Warn))
+	}
+}
+
+// The whole way from a file to the result: a log whose time column is a
+// date and time with a zone, a twelve-hour clock, or text that is no time at
+// all. Every row of such a log used to count as the start of a recording,
+// so that a step of the knock retard was never seen and the result read "No
+// knock activity".
+func TestKnockIsSeenWhateverTheTimeColumnLooksLike(t *testing.T) {
+	_, cal := synth(t)
+	for name, stamp := range map[string]func(i int) string{
+		"seconds":           func(i int) string { return fmt.Sprintf("%.1f", float64(i)*0.1) },
+		"ISO 8601 with Z":   func(i int) string { return fmt.Sprintf("2026-07-04T15:%02d:%04.1fZ", 30+i/600, float64(i%600)*0.1) },
+		"twelve-hour clock": func(i int) string { return fmt.Sprintf("7/4/2026 3:%02d:%04.1f PM", 30+i/600, float64(i%600)*0.1) },
+		"no time at all":    func(i int) string { return fmt.Sprintf("row %d", i) },
+	} {
+		var b bytes.Buffer
+		b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+		for i := 0; i < 600; i++ {
+			rpm, load, tps, knock := 2500.0, 0.6, 20.0, 0.0
+			if i >= 300 && i < 380 {
+				rpm, load, tps = 3500+15*float64(i-300), 2.4, 100
+				if i >= 330 {
+					knock = -4
+				}
+			}
+			fmt.Fprintf(&b, "%s,%.0f,%.2f,%.0f,90,%.1f,0,1\r\n", stamp(i), rpm, load, tps, knock)
+		}
+		l, err := logdata.ParseCSV(name+".csv", b.Bytes(), logdata.Options{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p, err := Knock(cal, nil, []*logdata.Log{l}, DefaultKnockOptions())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n, _ := p.Extra["eventsTotal"].(int); n != 1 {
+			t.Errorf("%s: %d knock event(s) found, the retard stepped back once (%s; import warnings %v)", name, n, p.Summary, l.Warnings)
+		}
+		if n, _ := timingCuts(p); n == 0 {
+			t.Errorf("%s: a 4° knock event at 2.4 g/rev is not acted on: %s", name, p.Summary)
+		}
+		if name == "no time at all" && len(l.Warnings) == 0 {
+			t.Errorf("%s: the import says nothing about the time column", name)
+		}
 	}
 }

@@ -116,11 +116,15 @@ This is a replay through tables, not an engine simulation. It shows where on the
 
 ### Which logs work
 
-The importer accepts comma-, semicolon- or tab-separated files with a header row, with units either in the header (`Engine Speed (rpm)`) or in a row of their own. It recognises the channel names the projectLAMBDA logger uses for this car, and common names from other SSM loggers. Units are converted where they are stated; some are told apart by magnitude where they are not (AFR from lambda, for example), and the log's notes say when that happened.
+The importer accepts comma-, semicolon- or tab-separated files with a header row, with units either in the header (`Engine Speed (rpm)`) or in a row of their own. It recognises the channel names the projectLAMBDA logger uses for this car, and common names from other SSM loggers. Units are converted where they are stated; some are told apart by magnitude where they are not (AFR from lambda, millivolts from volts), and the log's notes say when that happened.
 
-Two things it deliberately refuses:
+- **Time.** Seconds, milliseconds, or a clock time: with or without a date in front, with a point, a comma or a colon before the fraction, with AM/PM, with a zone at the end. A clock that passes midnight runs on. Where a few rows hold no readable time and the rows around them show that the recording ran on, they are given times in step with their neighbours, and the log's notes count them. Where the time column cannot be read at all, the samples are taken to be 0.1 s apart and the notes say so; a pause in the recording cannot be seen then.
+- **Pressure.** A unit that says gauge or absolute decides what the column is: `Manifold Pressure (psig)` is read as pressure relative to atmosphere, `Boost (psia)` as manifold absolute pressure. Where the name spells out the opposite of the unit (`Manifold Absolute Pressure (psig)`), or the channel has no gauge form (boost target, atmospheric pressure), the column is kept but not used.
+- **A row of units.** A unit in it that the program does not know is not dropped: the column is kept but not used, and the notes name the unit. Reading it in the usual unit instead could be wrong by a large factor.
 
-- A "knock correction" column that is above zero for more than a small share of the samples. Some loggers use that name for the whole advance the knock control adds, which is positive while the engine is quiet. Read as knock retard it would make a knocking engine look quiet.
+Things it deliberately refuses:
+
+- A "knock correction" column with two readings above zero in a row, or with more than one reading above zero in a thousand. Some loggers use that name for the whole advance the knock control adds, which is positive while the engine is under load and quiet. Read as knock retard it would make a knocking engine look quiet, and the seconds of one pull in a long drive are the ones that matter. A single reading above zero between two that are not is taken for a glitch; the ignition analysis leaves that row out and reports it.
 - A load column in percent offered as load in g/rev. They are different quantities.
 
 No log written by projectLAMBDA was available when this program was built, so the exact layout of its files was not checked against a real one. If a channel you expect is listed as not recognised, that is the first thing to look at. See [safety-and-limits.md](safety-and-limits.md).
@@ -252,7 +256,7 @@ The program asks the ECU to identify itself, compares the ROM id with the open t
 
 - It only reads. It sends two kinds of request, "identify yourself" and "read these memory addresses". It has no code that writes to the ECU, clears codes or flashes.
 - It was tested against a simulated ECU. With the real tuner and car it is untested until you try it.
-- Knock correction is the one value found at the standard address. What this ECU reports there is not confirmed, so a recording is used for knock analysis only when that value never goes above zero.
+- Knock correction is the one value found at the standard address. What this ECU reports there is not confirmed, so a recording is used for knock analysis only when that value does not stay above zero: two readings above zero in a row, or more than one in a thousand, rule the column out (see "Which logs work").
 - It reads the standard diagnostic values only. The projectLAMBDA logger offers more channels for this ECU, among them the boost target, the wastegate correction and the ignition advance multiplier, and it is faster. Prefer its logs for the analyses. (The multiplier can be ticked here as an unverified value for display; the analyses do not use it.)
 - Do not accept an adapter firmware update in projectLAMBDA without reading [vendor-software-scan.md](vendor-software-scan.md#the-bluetooth-tuner): whether third-party serial access works the same after an update is not known.
 

@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 14:44 UTC.
+Last updated: 2026-12-04, 14:55 UTC.
 
 ## Done
 
@@ -197,17 +197,26 @@ current tune's text exactly.
    does.
 
    Log import:
-   - [ ] A time column in a form the importer cannot read (date with zone,
+   - [x] A time column in a form the importer cannot read (date with zone,
      AM/PM, h:m:s:ms) is accepted without a note; every row then counts as
      the start of a recording, and knock and lean detection see nothing.
-     (high)
-   - [ ] Units: "psig" on an absolute-pressure column is converted as
+     (high) Fixed: those forms are read; a clock that passes midnight runs
+     on; a few rows without a time are given one in step with their
+     neighbours and counted; a column that cannot be read at all falls back
+     to "0.1 s apart" with a warning.
+   - [x] Units: "psig" on an absolute-pressure column is converted as
      absolute; an unknown unit in a units row is dropped; "(degrees)" loses
      the column; a narrow-band voltage in mV without a unit reads as always
-     rich. (medium)
-   - [ ] A knock column whose value goes above zero in under 1 % of the
+     rich. (medium) Fixed: a unit that says gauge or absolute decides which
+     pressure the column is, or the column is not used; an unknown unit in a
+     units row keeps the column out of the analyses with a warning;
+     "degrees", "multiplier" and "percent" are read; volts and millivolts
+     are told apart by magnitude with a note.
+   - [x] A knock column whose value goes above zero in under 1 % of the
      samples is still used as knock retard; the documents say "never above
-     zero". (medium)
+     zero". (medium) Fixed: two readings above zero in a row, or more than
+     one in a thousand, rule the column out; a single one is a glitch that
+     the analysis leaves out and reports. Both documents state that rule.
 
    Ignition analysis:
    - [x] A reading that is missing or not understood (knock, fine learning,

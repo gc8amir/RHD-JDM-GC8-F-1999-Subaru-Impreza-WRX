@@ -44,6 +44,7 @@ func init() {
 		"km/h", "kph", "kmh", "mph", "λ", "lambda", "la", "afr", "a/f", ":1", "afr(gasoline)",
 		"°", "°btdc", "°atdc", "°ca", "steps", "hz", "a", "ma", "n·m", "nm", "cc", "raw", "count", "counts",
 		"gear", "on/off", "mm", "km", "mi", "l/h", "cc/min", "mpg", "l/100km", "ohm", "ohms", "bit", "hex",
+		"multiplier", "grams/sec", "%duty",
 	} {
 		knownUnits[u] = true
 	}
@@ -53,7 +54,7 @@ func init() {
 func splitHeader(h string) (name, units string) {
 	h = strings.TrimSpace(strings.Trim(strings.TrimSpace(h), `"`))
 	if m := unitSuffix.FindStringSubmatch(h); m != nil {
-		if knownUnits[normUnit(m[2])] {
+		if isUnit(normUnit(m[2])) {
 			return strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
 		}
 	}
@@ -163,17 +164,34 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	tcol := -1
 	names := make([]string, ncol)
 	units := make([]string, ncol)
+	// strange holds, per column, what the units row says where that is not a
+	// unit this program knows. Such a column must not be read as if no unit
+	// were stated: "psi abs" under a pressure is not kPa.
+	strange := make([]string, ncol)
+	knownInRow := 0
 	for c, h := range heads {
 		names[c], units[c] = splitHeader(h)
 		if unitRow != nil && units[c] == "" {
 			u := strings.TrimSpace(strings.Trim(strings.TrimSpace(unitRow[c]), `"`))
-			if knownUnits[normUnit(u)] {
+			switch nu := normUnit(u); {
+			case nu == "":
+			case isUnit(nu):
 				units[c] = u
+				knownInRow++
+			default:
+				strange[c] = u
 			}
 		}
 		if tcol < 0 && timeNames[Normalize(names[c])] {
 			tcol = c
 		}
+	}
+	if unitRow != nil && knownInRow == 0 {
+		// Not one unit in it: some other line of text, not a row of units.
+		for c := range strange {
+			strange[c] = ""
+		}
+		l.Warnings = append(l.Warnings, "the line under the header holds no unit this program knows; it was not read as a row of units, and every column is taken to be in its usual unit")
 	}
 
 	cols := make([][]float64, ncol)
@@ -233,6 +251,19 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				key = m
 			}
 		}
+		if key != "" && c < len(strange) && strange[c] != "" {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: the units row says %q, which is not a unit this program knows; the column is kept but not used for analysis", names[c], strange[c]))
+			ch.SrcUnits, ch.Units = strange[c], strange[c]
+			key = ""
+		}
+		kindNote := ""
+		if key != "" {
+			k2, note, err := pressureKey(key, names[c], units[c])
+			if err != nil {
+				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
+			}
+			key, kindNote = k2, note
+		}
 		if key != "" {
 			if prev, dup := taken[key]; dup {
 				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q looks like the same channel as %q; only %q is used", names[c], prev, prev))
@@ -244,6 +275,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
 			} else {
 				taken[key] = names[c]
+				if kindNote != "" {
+					if ch.Note != "" {
+						ch.Note += "; "
+					}
+					ch.Note += kindNote
+				}
 			}
 		}
 		l.Channels = append(l.Channels, ch)
@@ -290,20 +327,50 @@ func canonicalise(ch *Channel, key string) error {
 		// (base map advance included, positive while there is no knock).
 		// Read as retard it would make a knocking engine look quiet, so it
 		// is not accepted as this channel.
+		//
+		// Such a column stays above zero for as long as the engine is under
+		// load, so two readings above zero in a row settle it, however short
+		// that stretch is against the whole log: the seconds of one pull in
+		// a long drive are the ones that matter. A single reading above zero
+		// between two that are not is taken for a glitch; the knock analysis
+		// leaves such a row out and reports it. More than one of those in a
+		// thousand readings is no glitch either.
 		if key == Knock {
-			n, pos := 0, 0
-			for _, v := range ch.Data {
+			n, pos, run, longest, first, worst := 0, 0, 0, 0, -1, 0.0
+			for i, v := range ch.Data {
 				if math.IsNaN(v) {
 					continue
 				}
 				n++
-				if conv(v) > 0.25 {
-					pos++
+				cv := conv(v)
+				if cv <= knockRounding {
+					run = 0
+					continue
 				}
+				pos++
+				run++
+				longest = max(longest, run)
+				if first < 0 {
+					first = i
+				}
+				worst = math.Max(worst, cv)
 			}
-			if n > 0 && float64(pos) > 0.01*float64(n) {
-				return fmt.Errorf("it is above zero in %.0f %% of the samples, which feedback knock retard never is; it looks like the total knock-controlled advance, which is a different quantity", 100*float64(pos)/float64(n))
+			if longest >= 2 || pos > max(1, n/1000) {
+				return fmt.Errorf("it is above zero in %d of %d samples (first in data row %d, up to %+.1f°, %d in a row), which feedback knock retard never is; it looks like the advance the knock control adds, which is a different quantity", pos, n, first+1, worst, longest)
 			}
+		}
+	case O2Front, MAFVolts, Battery:
+		// Without units, tell volts from millivolts by magnitude: none of
+		// these sensors reads tens of volts (the battery: hundreds).
+		limit := 10.0
+		if key == O2Front {
+			limit = 5
+		}
+		if key == Battery {
+			limit = 100
+		}
+		if normUnit(ch.SrcUnits) == "" && maxOf(ch.Data) > limit {
+			conv, note = scale(0.001), "values look like millivolts; converted to volts"
 		}
 	case Load:
 		// Load in g/rev stays in single digits on this engine. Larger
@@ -325,15 +392,22 @@ func canonicalise(ch *Channel, key string) error {
 	return nil
 }
 
+// knockRounding is how far above zero a knock retard reading may lie and
+// still be zero: half a degree is the smallest step these ECUs report.
+const knockRounding = 0.25
+
 func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []string, rows int) ([]float64, []bool) {
 	t := make([]float64, rows)
 	gap := make([]bool, rows)
-	if tcol < 0 {
-		l.Warnings = append(l.Warnings, "no time column was found; samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate")
+	evenly := func() ([]float64, []bool) {
 		for i := range t {
 			t[i] = float64(i) * 0.1
 		}
 		return t, gap
+	}
+	if tcol < 0 {
+		l.Warnings = append(l.Warnings, "no time column was found; samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate")
+		return evenly()
 	}
 	raw := cols[tcol]
 	// Clock times such as 12:34:56.789.
@@ -345,9 +419,15 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	}
 	k := 1.0
 	if clock > 0 && clock >= min(rows, 50)/2 {
+		// A time of day starts again at midnight; carry the day over.
+		day, last := 0.0, math.NaN()
 		for i := 0; i < rows; i++ {
 			if v, ok := parseClock(timeText[i]); ok {
-				raw[i] = v
+				if !math.IsNaN(last) && v < last-43200 {
+					day += 86400
+				}
+				last = v
+				raw[i] = v + day
 			} else {
 				raw[i] = math.NaN()
 			}
@@ -379,6 +459,22 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			}
 		}
 	}
+	// Rows whose time could not be read. A row without a time is still a
+	// row of the recording: to treat each as the start of a new recording
+	// would hide every knock event and every lean stretch next to it.
+	bad, example := 0, ""
+	for i := 0; i < rows; i++ {
+		if math.IsNaN(raw[i]) {
+			if bad == 0 {
+				example = strings.TrimSpace(timeText[i])
+			}
+			bad++
+		}
+	}
+	if bad > rows/2 {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: %d of %d rows hold neither a number nor a clock time this program knows (for example %q). Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", bad, rows, example))
+		return evenly()
+	}
 	// Normalise: start at zero, never decrease, mark discontinuities.
 	var steps []float64
 	for i := 1; i < rows; i++ {
@@ -390,6 +486,14 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	if len(steps) > 0 {
 		sort.Float64s(steps)
 		typical = steps[len(steps)/2]
+	}
+	if bad > 0 {
+		filled := fillTimes(raw, typical/k)
+		note := "they were given times in step with the rows around them"
+		if filled < bad {
+			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
+		}
+		l.Warnings = append(l.Warnings, fmt.Sprintf("the time could not be read on %d of %d rows (for example %q); %s", bad, rows, example, note))
 	}
 	var offset, prev float64
 	started := false
@@ -430,29 +534,135 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	return t, gap
 }
 
+// fillTimes gives the rows of raw that hold no time (NaN) one, where the
+// rows around them show that the recording ran on: a run of such rows
+// between two rows that are no further apart than three typical steps per
+// row is spread evenly between them, and a run at the start or the end of
+// the file continues at the typical step. Runs that lie in a pause stay
+// without a time. It returns the number of rows filled.
+func fillTimes(raw []float64, typical float64) int {
+	n, filled := len(raw), 0
+	if !(typical > 0) {
+		return 0
+	}
+	for i := 0; i < n; {
+		if !math.IsNaN(raw[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < n && math.IsNaN(raw[j]) {
+			j++
+		}
+		// Rows i..j-1 hold no time; a is the row before, j the row after.
+		a := i - 1
+		switch {
+		case a < 0 && j >= n:
+			// Nothing to go by.
+		case a < 0:
+			for m := j - 1; m >= i; m-- {
+				raw[m] = raw[m+1] - typical
+				filled++
+			}
+		case j >= n:
+			for m := i; m < j; m++ {
+				raw[m] = raw[m-1] + typical
+				filled++
+			}
+		default:
+			span, parts := raw[j]-raw[a], float64(j-a)
+			if span > 0 && span <= 3*typical*parts {
+				for m := i; m < j; m++ {
+					raw[m] = raw[a] + span*float64(m-a)/parts
+					filled++
+				}
+			}
+		}
+		i = j
+	}
+	return filled
+}
+
+// A zone at the end of a time: "+02:00", "-0500", "+02".
+var zoneSuffix = regexp.MustCompile(`[+-]\d{2}(:?\d{2})?$`)
+
+// parseClock reads a time of day or an elapsed time written with colons and
+// returns it in seconds. It accepts minutes:seconds and
+// hours:minutes:seconds, a fraction after a point, a comma or a third colon
+// ("15:30:20:100"), a date in front, "AM"/"PM" behind, and a zone ("Z",
+// "+02:00") at the end, which is dropped: only differences between rows
+// matter.
 func parseClock(s string) (float64, bool) {
 	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), `"`))
+	// A twelve-hour clock.
+	twelve, pm := false, false
+	up := strings.ToUpper(s)
+	for _, suf := range []string{"A.M.", "P.M.", "AM", "PM"} {
+		if strings.HasSuffix(up, suf) {
+			twelve, pm = true, suf[0] == 'P'
+			s = strings.TrimSpace(s[:len(s)-len(suf)])
+			break
+		}
+	}
+	if !twelve {
+		if strings.HasSuffix(s, "Z") || strings.HasSuffix(s, "z") {
+			s = strings.TrimSpace(s[:len(s)-1])
+		} else if strings.Contains(s, ":") {
+			if m := zoneSuffix.FindStringIndex(s); m != nil && strings.Contains(s[:m[0]], ":") {
+				s = strings.TrimSpace(s[:m[0]])
+			}
+		}
+	}
 	// Drop a leading date ("2026-06-01 12:34:56.7" or "2026-06-01T12:34:56").
 	if i := strings.LastIndexAny(s, " T"); i >= 0 {
 		s = s[i+1:]
 	}
 	p := strings.Split(s, ":")
-	if len(p) < 2 || len(p) > 3 {
+	if len(p) < 2 || len(p) > 4 {
 		return 0, false
+	}
+	frac := 0.0
+	if len(p) == 4 {
+		// The last field is a fraction of a second: three digits are
+		// milliseconds, and any other width is read the same way, as the
+		// digits behind the point.
+		d := p[3]
+		if d == "" || len(d) > 9 || strings.Trim(d, "0123456789") != "" {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat("0."+d, 64)
+		if err != nil {
+			return 0, false
+		}
+		frac, p = v, p[:3]
 	}
 	var total float64
 	for i, part := range p {
 		part = strings.Replace(part, ",", ".", 1)
 		v, err := strconv.ParseFloat(part, 64)
-		if err != nil || v < 0 {
+		if err != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
 			return 0, false
 		}
 		if i < len(p)-1 && v != math.Trunc(v) {
 			return 0, false
 		}
+		if twelve && i == 0 {
+			if v < 1 || v > 12 {
+				return 0, false
+			}
+			if v == 12 {
+				v = 0
+			}
+			if pm {
+				v += 12
+			}
+		}
 		total = total*60 + v
 	}
-	return total, true
+	if twelve && len(p) == 2 {
+		total *= 60 // "3:30 PM" is hours and minutes, not minutes and seconds
+	}
+	return total + frac, true
 }
 
 // headerFields splits a header line. A delimiter at the end of the line

@@ -49,8 +49,9 @@ var Params = []Param{
 	{ID: "ign", Name: "Ignition timing", Key: logdata.Ignition, Units: "°", Addr: 0x11, Size: 1, CapByte: 2, CapBit: 7, Conv: func(v float64) float64 { return (v - 128) / 2 }, Core: true},
 	// Knock correction: negative is retard. The open-source definition says
 	// positive values are advance added by the knock control, so a recording
-	// only counts as knock retard when the value never goes positive (the
-	// log importer checks that).
+	// only counts as knock retard when the value does not stay positive (the
+	// log importer checks that: two readings above zero in a row, or more
+	// than one in a thousand, rule the column out).
 	{ID: "knock", Name: "Knock correction", Key: logdata.Knock, Units: "°", Addr: 0x22, Size: 1, CapByte: 3, CapBit: 2, Conv: func(v float64) float64 { return (v - 128) / 2 }, Core: true},
 	{ID: "ign_learned", Name: "Learned ignition timing", Units: "°", Addr: 0x28, Size: 1, CapByte: 4, CapBit: 4, Conv: func(v float64) float64 { return (v - 128) / 2 }},
 	{ID: "o2", Name: "Front oxygen sensor", Key: logdata.O2Front, Units: "V", Addr: 0x16, Size: 2, CapByte: 2, CapBit: 3, Conv: func(v float64) float64 { return v * 0.005 }, Core: true},
