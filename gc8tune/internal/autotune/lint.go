@@ -194,17 +194,44 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 
 	// Self-consistency.
 	if t := cal.Table(model.MAFScale); t != nil {
-		if grid.Monotonic(t.Z[0]) != grid.Ascending {
-			at := -1
-			for i := 1; i < len(t.Z[0]); i++ {
-				if t.Z[0][i] <= t.Z[0][i-1] {
+		// Every pair of neighbouring points is looked at: two equal points
+		// low on the curve must not hide a fall further up.
+		at, falls := -1, 0
+		for i := 1; i < len(t.Z[0]); i++ {
+			if t.Z[0][i] < t.Z[0][i-1] {
+				falls++
+				if at < 0 {
 					at = i
-					break
 				}
 			}
-			if at >= 0 && t.Z[0][at] < t.Z[0][at-1] {
-				add(Danger, model.MAFScale, "MAF curve goes backwards", "Airflow falls between %.2f V and %.2f V. More voltage must never mean less air.", t.X[at-1], t.X[at])
+		}
+		if falls > 0 {
+			more := ""
+			if falls > 1 {
+				more = fmt.Sprintf(" It falls at %d more place(s) further up the curve.", falls-1)
 			}
+			add(Danger, model.MAFScale, "MAF curve goes backwards", "Airflow falls between %.2f V and %.2f V.%s More voltage must never mean less air.", t.X[at-1], t.X[at], more)
+		}
+	}
+	// Learned advance below zero. The ECU adds learned × multiplier to the
+	// base map and lowers the multiplier after knock. With a negative value
+	// that works backwards: less multiplier, more advance.
+	for _, id := range []string{model.SparkLearned, model.SparkLearnedB} {
+		t := cal.Table(id)
+		if t == nil {
+			continue
+		}
+		n, low := 0, 0.0
+		for _, row := range t.Z {
+			for _, v := range row {
+				if v < -0.05 {
+					n++
+					low = math.Min(low, v)
+				}
+			}
+		}
+		if n > 0 {
+			add(Warn, id, "Learned advance below zero", "%d cell(s) of %s are negative, down to %.1f°. The engine gets base + learned × the ignition advance multiplier, and the ECU lowers the multiplier after knock. Where the learned value is negative, a lower multiplier means more advance, the opposite of what the multiplier is for.", n, name(cal, id), low)
 		}
 	}
 	if b, m := cal.Table(model.WGBase), cal.Table(model.WGMax); b != nil && m != nil && len(b.Z) == len(m.Z) {
@@ -256,17 +283,83 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		ref = cur
 	}
 	compareFrom := len(out)
+	// fellBack holds the maps that the reference lacks or holds in another
+	// size, and that were compared with the tune the draft was made from
+	// instead. A reference that cannot be compared in a map must not be worse
+	// than no reference at all.
+	fellBack := map[string]bool{}
 	defer func() {
-		if !noRef {
-			return
-		}
-		// The sentences below are written for a reference. Here the current
-		// tune stands in for it, and they must say so.
+		// The sentences below are written for a reference. Where the current
+		// tune stands in for it, they must say so.
 		for i := compareFrom; i < len(out); i++ {
-			out[i].Title = strings.ReplaceAll(out[i].Title, "the reference", "the current tune")
-			out[i].Detail = strings.ReplaceAll(out[i].Detail, "the reference", "the current tune")
+			f := &out[i]
+			swap := noRef
+			if !swap {
+				swap = fellBack[f.MapID]
+				for _, id := range f.deps {
+					swap = swap || fellBack[id]
+				}
+				if swap {
+					f.Detail += " The reference does not hold this map in a size that can be compared, so the current tune took its place in this comparison."
+				}
+			}
+			if swap {
+				f.Title = strings.ReplaceAll(f.Title, "the reference", "the current tune")
+				f.Detail = strings.ReplaceAll(f.Detail, "the reference", "the current tune")
+			}
 		}
 	}()
+	// rtAll returns the tables the listed maps are compared with: those of
+	// the reference when it holds every one of them in the size this tune
+	// has, otherwise those of the tune the draft was made from, otherwise
+	// nil. The maps of one comparison all come from the same side.
+	rtAll := func(ids ...string) []*model.Table {
+		pick := func(from func(id string, like *model.Table) *model.Table) []*model.Table {
+			ts := make([]*model.Table, len(ids))
+			for i, id := range ids {
+				a := cal.Table(id)
+				if a == nil {
+					return nil
+				}
+				if ts[i] = from(id, a); ts[i] == nil {
+					return nil
+				}
+			}
+			return ts
+		}
+		if ts := pick(func(id string, like *model.Table) *model.Table {
+			if r := ref.Table(id); r != nil && sameShape(r.Z, like.Z) {
+				return r
+			}
+			return nil
+		}); ts != nil {
+			return ts
+		}
+		if noRef {
+			return nil
+		}
+		ts := pick(was)
+		if ts != nil {
+			for _, id := range ids {
+				fellBack[id] = true
+			}
+		}
+		return ts
+	}
+	rt := func(id string) *model.Table {
+		if ts := rtAll(id); ts != nil {
+			return ts[0]
+		}
+		return nil
+	}
+	// side returns the tune that a map on the comparison side came from. It
+	// is asked after rt or rtAll has been called for that map.
+	side := func(id string) *model.Cal {
+		if fellBack[id] {
+			return cur
+		}
+		return ref
+	}
 
 	// A comparison needs the same map in the same size on both sides. Where
 	// the reference lacks one, the checks below skip it; say so instead of
@@ -285,7 +378,11 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 		}
 		if len(known) > 0 {
-			add(Warn, "", "Reference cannot be compared in every map", "%d map(s) are missing from the reference or have another size there: %s. The checks that compare those maps with the reference were skipped.", len(known), idList(known))
+			instead := "The checks that compare those maps with the reference were skipped."
+			if cur != nil && !noRef {
+				instead = "The checks that compare those maps compare them with the current tune instead, and say so; a map the current tune does not hold in that size either is skipped."
+			}
+			add(Warn, "", "Reference cannot be compared in every map", "%d map(s) are missing from the reference or have another size there: %s. %s", len(known), idList(known), instead)
 		}
 		if len(unknown) > 0 {
 			add(Info, "", "Reference lacks maps of this tune", "%d map(s) without a description are not in the reference in the same size: %s. They cannot be compared. That is expected when the two files were saved by different projectLAMBDA versions.", len(unknown), idList(unknown))
@@ -370,110 +467,183 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		add(Warn, dm.ID, "Axis breakpoints differ from the reference", "%s differs from the reference at %d of its %d breakpoint(s), by up to %s %s.%s%s", dm.Name, n, len(a.Z[0]), fmt.Sprintf("%.*f", dm.Dec, most), dm.Units, part, use)
 		out[len(out)-1].Inherited = u != nil && mine == 0
 	}
-	// Ignition: total advance at full IAM, for one set of spark maps.
+	// Ignition, for one set of spark maps. The advance the engine gets is
+	// base + learned × multiplier. That is a straight line in the multiplier,
+	// so its largest excess over the reference lies at one of the two ends:
+	// at a multiplier of 1 (base + learned) or of 0 (the base map alone).
+	// Both are compared and the larger counts: advance moved from the learned
+	// map into the base map is advance the engine keeps when the ECU has
+	// lowered the multiplier after knock.
 	sparkSet := func(baseID, learnedID, set string) {
-		if !cal.Has(baseID, learnedID) || !ref.Has(baseID, learnedID) {
+		if !cal.Has(baseID, learnedID) {
 			return
 		}
-		cb, cl, rb, rl := cal.Table(baseID), cal.Table(learnedID), ref.Table(baseID), ref.Table(learnedID)
-		if sameShape(cb.Z, rb.Z) && sameShape(cl.Z, rl.Z) && sameShape(cb.Z, cl.Z) {
-			ub, ul := was(baseID, cb), was(learnedID, cl)
-			al, moved := onCommonAxes(cb, cl, rb, rl, ub, ul)
-			cb, cl, rb, rl, ub, ul = al[0], al[1], al[2], al[3], al[4], al[5]
-			look(baseID, learnedID)
-			what, how := counted(moved)
-			known := ub != nil && ul != nil
-			n, nHigh := 0, 0
-			worst, wr, wc := 0.0, 0, 0
-			// What decides the serious level: the largest excess over the
-			// reference at high load, among the cells the draft itself raised
-			// (every cell when the tune the draft came from is not known).
-			worstHigh := 0.0
-			raised, raisedHigh, raisedBy := 0, 0, 0.0
-			baseUp, baseUpMine := 0, 0
-			for r := range cb.Z {
-				for c := range cb.Z[r] {
-					tot := cb.Z[r][c] + cl.Z[r][c]
-					d := tot - (rb.Z[r][c] + rl.Z[r][c])
-					if cb.Z[r][c] > rb.Z[r][c]+0.05 {
-						baseUp++
-						if ub != nil && cb.Z[r][c] > ub.Z[r][c]+0.05 {
-							baseUpMine++
+		cb, cl := cal.Table(baseID), cal.Table(learnedID)
+		rs := rtAll(baseID, learnedID)
+		if rs == nil || !sameShape(cb.Z, cl.Z) {
+			return
+		}
+		rb, rl := rs[0], rs[1]
+		ub, ul := was(baseID, cb), was(learnedID, cl)
+		al, moved := onCommonAxes(cb, cl, rb, rl, ub, ul)
+		cb, cl, rb, rl, ub, ul = al[0], al[1], al[2], al[3], al[4], al[5]
+		look(baseID, learnedID)
+		what, how := counted(moved)
+		known := ub != nil && ul != nil
+		n, nHigh := 0, 0
+		worst, wr, wc, worstAt0 := 0.0, 0, 0, false
+		// What decides the serious level: the largest excess over the
+		// reference at high load, among the cells the draft itself raised
+		// (every cell when the tune the draft came from is not known).
+		worstHigh := 0.0
+		raised, raisedHigh, raisedBy := 0, 0, 0.0
+		baseUp, baseUpMine := 0, 0
+		for r := range cb.Z {
+			for c := range cb.Z[r] {
+				d1 := cb.Z[r][c] + cl.Z[r][c] - (rb.Z[r][c] + rl.Z[r][c])
+				d0 := cb.Z[r][c] - rb.Z[r][c]
+				d := math.Max(d1, d0)
+				if d0 > 0.05 {
+					baseUp++
+					if ub != nil && cb.Z[r][c] > ub.Z[r][c]+1e-9 {
+						baseUpMine++
+					}
+				}
+				if d <= 0.05 {
+					continue
+				}
+				n++
+				high := reachesHighLoad(cb.X, c)
+				if high {
+					nHigh++
+				}
+				if d > worst {
+					worst, wr, wc, worstAt0 = d, r, c, d0 > d1+0.05
+				}
+				mine := true
+				if known {
+					// Any increase over the current tune, at either end of
+					// the multiplier, is the draft's doing.
+					by := math.Max(cb.Z[r][c]+cl.Z[r][c]-(ub.Z[r][c]+ul.Z[r][c]), cb.Z[r][c]-ub.Z[r][c])
+					mine = by > 1e-9
+					if mine {
+						raised++
+						raisedBy = math.Max(raisedBy, by)
+						if high {
+							raisedHigh++
 						}
 					}
-					if d <= 0.05 {
-						continue
-					}
-					n++
-					high := cb.X != nil && cb.X[c] >= 1.0
-					if high {
-						nHigh++
-					}
-					if d > worst {
-						worst, wr, wc = d, r, c
-					}
-					mine := true
-					if known {
-						by := tot - (ub.Z[r][c] + ul.Z[r][c])
-						mine = by > 0.05
-						if mine {
-							raised++
-							raisedBy = math.Max(raisedBy, by)
-							if high {
-								raisedHigh++
-							}
-						}
-					}
-					if mine && high {
-						worstHigh = math.Max(worstHigh, d)
-					}
 				}
-			}
-			if n > 0 {
-				sev := Info
-				if nHigh > 0 {
-					sev = Warn
+				if mine && high {
+					worstHigh = math.Max(worstHigh, d)
 				}
-				if worstHigh >= 3-1e-6 {
-					sev = Danger
-				}
-				where := ""
-				if cb.X != nil && cb.Y != nil {
-					where = fmt.Sprintf(" at %.0f rpm, %.2f g/rev", cb.Y[wr], cb.X[wc])
-				}
-				part := ""
-				if known && raised == 0 {
-					part = " The current tune already carries all of it; the draft adds no advance to these cells."
-				} else if known {
-					part = fmt.Sprintf(" The draft itself raises %d of them (%d at 1.0 g/rev or more), by up to %.1f° over the current tune.", raised, raisedHigh, raisedBy)
-				}
-				add(sev, baseID, "More ignition advance than the reference"+set, "%d %s carry more total advance (base + learned) than the reference, %d of them at 1.0 g/rev or more. The largest increase is %.1f°%s.%s%s Added timing is only as safe as the fuel and the knock logs behind it.", n, what, nHigh, worst, where, part, how)
-				alsoFrom(learnedID)
-				out[len(out)-1].Inherited = known && raised == 0
-			}
-			if baseUp > 0 {
-				part := ""
-				if ub != nil && baseUpMine == 0 {
-					part = " The current tune already has them that high; the draft raises none of them."
-				} else if ub != nil {
-					part = fmt.Sprintf(" The draft itself raises %d of them.", baseUpMine)
-				}
-				add(Info, baseID, "Base spark raised"+set, "%d %s of the base spark map are higher than the reference.%s%s The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp, what, part, how)
-				out[len(out)-1].Inherited = ub != nil && baseUpMine == 0
 			}
 		}
+		if n > 0 {
+			sev := Info
+			if nHigh > 0 {
+				sev = Warn
+			}
+			if worstHigh >= 3-1e-6 {
+				sev = Danger
+			}
+			where := ""
+			if cb.X != nil && cb.Y != nil {
+				where = fmt.Sprintf(" at %.0f rpm, %.2f g/rev", cb.Y[wr], cb.X[wc])
+			}
+			if worstAt0 {
+				where += ", with the multiplier at 0"
+			}
+			part := ""
+			if known && raised == 0 {
+				part = " The current tune already carries all of it; the draft adds no advance to these cells."
+			} else if known {
+				part = fmt.Sprintf(" The draft itself raises %d of them (%d in the part read at 1.0 g/rev or more), by up to %.1f° over the current tune.", raised, raisedHigh, raisedBy)
+			}
+			add(sev, baseID, "More ignition advance than the reference"+set, "%d %s carry more ignition advance than the reference, %d of them in the part of the map that is read at 1.0 g/rev or more. The advance is base + learned × the ignition advance multiplier; it was compared with the multiplier at 1 and at 0, and the larger increase counts. The largest increase is %.1f°%s.%s%s Added timing is only as safe as the fuel and the knock logs behind it.", n, what, nHigh, worst, where, part, how)
+			alsoFrom(learnedID)
+			out[len(out)-1].Inherited = known && raised == 0
+		}
+		if baseUp > 0 {
+			part := ""
+			if ub != nil && baseUpMine == 0 {
+				part = " The current tune already has them that high; the draft raises none of them."
+			} else if ub != nil {
+				part = fmt.Sprintf(" The draft itself raises %d of them.", baseUpMine)
+			}
+			add(Info, baseID, "Base spark raised"+set, "%d %s of the base spark map are higher than the reference.%s%s The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp, what, part, how)
+			out[len(out)-1].Inherited = ub != nil && baseUpMine == 0
+		}
+	}
+	// twins reports whether map b is a copy of map a in every tune involved:
+	// this one, the reference and, when it is known, the tune the draft was
+	// made from. Only then is a finding about a also the whole truth about b.
+	// (A copy that the draft has just brought in line with its main map is
+	// not one: against the current tune it changed.)
+	twins := func(a, b string) bool {
+		one := func(c *model.Cal) bool {
+			ta, tb := c.Table(a), c.Table(b)
+			return ta != nil && tb != nil && sameAxes(ta, tb) && diffCells(ta.Z, tb.Z, 0) == 0
+		}
+		return one(cal) && one(ref) && (cur == nil || one(cur))
 	}
 	sparkSet(model.SparkBase, model.SparkLearned, "")
 	// Map set B is judged the same way, unless that would be the same
-	// statement a second time: B a copy of A in this tune and in the
-	// reference.
-	{
-		copyOf := func(c *model.Cal) bool {
-			a, b, la, lb := c.Table(model.SparkBase), c.Table(model.SparkBaseB), c.Table(model.SparkLearned), c.Table(model.SparkLearnedB)
-			return a != nil && b != nil && la != nil && lb != nil && sameAxes(a, b) && sameAxes(la, lb) && diffCells(a.Z, b.Z, 0) == 0 && diffCells(la.Z, lb.Z, 0) == 0
+	// statement a second time.
+	if twins(model.SparkBase, model.SparkBaseB) && twins(model.SparkLearned, model.SparkLearnedB) {
+		look(model.SparkBaseB, model.SparkLearnedB)
+	} else {
+		sparkSet(model.SparkBaseB, model.SparkLearnedB, ", map set B")
+	}
+	// The spark map used during traction control has no learned map of its
+	// own in the descriptions, so its cells are compared as they are.
+	if id := "base_spark_aet"; twins(model.SparkBase, id) {
+		look(id)
+	} else if a, r := cal.Table(id), rt(id); a != nil && r != nil {
+		u := was(id, a)
+		al, moved := onCommonAxes(a, r, u)
+		a, r, u = al[0], al[1], al[2]
+		what, how := counted(moved)
+		look(id)
+		n, nHigh, raised := 0, 0, 0
+		worst, worstHigh := 0.0, 0.0
+		for i := range a.Z {
+			for j := range a.Z[i] {
+				d := a.Z[i][j] - r.Z[i][j]
+				if d <= 0.05 {
+					continue
+				}
+				n++
+				worst = math.Max(worst, d)
+				high := reachesHighLoad(a.X, j)
+				if high {
+					nHigh++
+				}
+				mine := u == nil || a.Z[i][j] > u.Z[i][j]+1e-9
+				if mine && u != nil {
+					raised++
+				}
+				if mine && high {
+					worstHigh = math.Max(worstHigh, d)
+				}
+			}
 		}
-		if !(copyOf(cal) && copyOf(ref)) {
-			sparkSet(model.SparkBaseB, model.SparkLearnedB, ", map set B")
+		if n > 0 {
+			sev := Info
+			if nHigh > 0 {
+				sev = Warn
+			}
+			if worstHigh >= 3-1e-6 {
+				sev = Danger
+			}
+			part := ""
+			if u != nil && raised == 0 {
+				part = " The current tune already has all of it; the draft raises none of these cells."
+			} else if u != nil {
+				part = fmt.Sprintf(" The draft itself raises %d of them.", raised)
+			}
+			add(sev, id, "More ignition advance than the reference, traction-control map", "%d %s of %s are higher than the reference, %d of them in the part of the map that is read at 1.0 g/rev or more, by up to %.1f°.%s%s By its description the ECU uses this map while traction control is active.", n, what, name(cal, id), nHigh, worst, part, how)
+			out[len(out)-1].Inherited = u != nil && raised == 0
 		}
 	}
 	// Map set B and other variants left behind.
@@ -485,7 +655,6 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		if diffCells(ra.Z, rb.Z, 0) > 0 {
 			continue // they were not twins in the reference either
 		}
-		look(pair[1])
 		more := 0
 		for r := range a.Z {
 			for c := range a.Z[r] {
@@ -511,8 +680,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 	// Power mode fuel targets.
 	for _, id := range []string{model.PEInitial, model.PEFinal, model.PESafe} {
-		a, r := cal.Table(id), ref.Table(id)
-		if a == nil || r == nil || !sameShape(a.Z, r.Z) {
+		a, r := cal.Table(id), rt(id)
+		if a == nil || r == nil {
 			continue
 		}
 		u := was(id, a)
@@ -537,8 +706,11 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 				}
 				mine := true
 				if u != nil {
+					// Any step leaner than the current tune counts, however
+					// small: a cell leaned one step of the stored value per
+					// draft would otherwise never be the draft's doing.
 					by := a.Z[i][j] - u.Z[i][j]
-					mine = by > 0.004
+					mine = by > 1e-9
 					if mine {
 						leaned++
 						leanedBy = math.Max(leanedBy, by)
@@ -570,8 +742,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 	// Power mode entered later.
 	for _, id := range []string{model.PEEnableLoad, model.PEEnableTPS} {
-		a, r := cal.Table(id), ref.Table(id)
-		if a == nil || r == nil || !sameShape(a.Z, r.Z) {
+		a, r := cal.Table(id), rt(id)
+		if a == nil || r == nil {
 			continue
 		}
 		look(id)
@@ -585,62 +757,188 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			add(Warn, id, "Power mode starts later than the reference", "%s is higher than the reference at %d engine speed(s), so the engine stays at a stoichiometric mixture up to a higher load or throttle before enrichment starts.", name(cal, id), n)
 		}
 	}
-	// Fuel compensation reduced under load.
-	if a, r := cal.Table(model.FuelBase), ref.Table(model.FuelBase); a != nil && r != nil && sameShape(a.Z, r.Z) {
-		al, moved := onCommonAxes(a, r)
-		a, r = al[0], al[1]
+	// Fuel compensation reduced. The whole map is judged: under load, where
+	// less fuel is a leaner mixture in power mode, and at light load, where
+	// the fuel trims have to make up for it.
+	fuelSet := func(id, set string) {
+		a, r := cal.Table(id), rt(id)
+		if a == nil || r == nil {
+			return
+		}
+		u := was(id, a)
+		al, moved := onCommonAxes(a, r, u)
+		a, r, u = al[0], al[1], al[2]
 		what, how := counted(moved)
-		look(model.FuelBase)
-		n, worst := 0, 0.0
+		look(id)
+		type tally struct {
+			n, mine          int
+			worst, mineWorst float64
+		}
+		var hi, lo tally
 		for i := range a.Z {
 			for j := range a.Z[i] {
-				if a.X != nil && a.X[j] < 1.0 {
+				d := r.Z[i][j] - a.Z[i][j]
+				if d <= 0.5 {
 					continue
 				}
-				if d := r.Z[i][j] - a.Z[i][j]; d > 0.5 {
-					n++
-					worst = math.Max(worst, d)
+				k := &lo
+				if reachesHighLoad(a.X, j) {
+					k = &hi
+				}
+				k.n++
+				k.worst = math.Max(k.worst, d)
+				if u == nil || a.Z[i][j] < u.Z[i][j]-1e-9 {
+					k.mine++
+					k.mineWorst = math.Max(k.mineWorst, d)
 				}
 			}
 		}
-		if n > 0 {
-			add(Warn, model.FuelBase, "Less fuel under load than the reference", "%d %s of the fuel load compensation at 1.0 g/rev or more are lower than the reference, by up to %.1f %%.%s", n, what, worst, how)
+		part := func(k tally) string {
+			switch {
+			case u == nil:
+				return ""
+			case k.mine == 0:
+				return " The current tune already has all of it; the draft lowers none of these cells."
+			}
+			return fmt.Sprintf(" The draft itself lowers %d of them.", k.mine)
+		}
+		if hi.n > 0 {
+			sev := Warn
+			if hi.mineWorst >= 5-1e-9 {
+				sev = Danger
+			}
+			add(sev, id, "Less fuel under load than the reference"+set, "%d %s of %s in the part of the map that is read at 1.0 g/rev or more are lower than the reference, by up to %.1f %%.%s%s In power mode nothing corrects the mixture, so less fuel here is a leaner mixture under boost.", hi.n, what, name(cal, id), hi.worst, part(hi), how)
+			out[len(out)-1].Inherited = u != nil && hi.mine == 0
+		}
+		if lo.n > 0 {
+			sev := Info
+			if lo.worst >= 10-1e-9 {
+				sev = Warn
+			}
+			add(sev, id, "Less fuel at light load than the reference"+set, "%d %s of %s below 1.0 g/rev are lower than the reference, by up to %.1f %%.%s%s In closed loop the fuel trims make up for a small difference; a large one takes them towards their limits.", lo.n, what, name(cal, id), lo.worst, part(lo), how)
+			out[len(out)-1].Inherited = u != nil && lo.mine == 0
 		}
 	}
-	// MAF curve moved a long way.
-	if a, r := cal.Table(model.MAFScale), ref.Table(model.MAFScale); a != nil && r != nil && sameShape(a.Z, r.Z) {
+	fuelSet(model.FuelBase, "")
+	if id := "fuel_base_traction"; twins(model.FuelBase, id) {
+		look(id)
+	} else {
+		fuelSet(id, ", traction-control map")
+	}
+	// MAF curve moved a long way. What is compared is the airflow the ECU
+	// ends up with at each point of the curve: the stored value minus the
+	// bias, never below zero and never above the MAF limit. A limit lowered
+	// into the curve shows here as the reduction it is.
+	if a, r := cal.Table(model.MAFScale), rt(model.MAFScale); a != nil && r != nil {
 		look(model.MAFScale, model.MAFBias)
-		ba, br := cal.MAFBiasValue(), ref.MAFBiasValue()
+		rc := side(model.MAFScale)
+		eff := func(c *model.Cal, stored float64) float64 {
+			v := math.Max(0, stored-c.MAFBiasValue())
+			if lim, ok := c.Scalar(model.MAFLimit); ok && lim > 0 && v > lim {
+				v = lim
+			}
+			return v
+		}
+		u := was(model.MAFScale, a)
 		lo, hi := 0.0, 0.0
+		// Below 3 g/s a percentage says little (one step of the stored
+		// value is a large share of it), so the bottom of the curve is
+		// compared in g/s instead.
+		lowBy, lowN := 0.0, 0
+		// The serious level: points where the reference reads 30 g/s or
+		// more, the draft itself lowered the reading, and the reading is
+		// 15 % or more below the reference.
+		mineN, mineWorst := 0, 0.0
+		capFrom, touched := -1, 0
 		for j := range a.Z[0] {
-			fa, fr := a.Z[0][j]-ba, r.Z[0][j]-br
-			if fr < 3 || fa <= 0 {
+			fa, fr := eff(cal, a.Z[0][j]), eff(rc, r.Z[0][j])
+			if u != nil && math.Abs(fa-eff(cur, u.Z[0][j])) > 1e-9 {
+				touched++
+			}
+			if capFrom < 0 && math.Max(0, a.Z[0][j]-cal.MAFBiasValue()) > fa {
+				capFrom = j
+			}
+			if fr < 3 {
+				if d := fa - fr; math.Abs(d) >= 0.3 {
+					lowN++
+					if math.Abs(d) > math.Abs(lowBy) {
+						lowBy = d
+					}
+				}
 				continue
 			}
+			// A point that now reads no air at all is the largest
+			// reduction there is, not a point to leave out.
 			pc := (fa/fr - 1) * 100
 			lo, hi = math.Min(lo, pc), math.Max(hi, pc)
+			if fr >= 30 && pc < 0 && (u == nil || fa < eff(cur, u.Z[0][j])-1e-9) {
+				mineN++
+				mineWorst = math.Min(mineWorst, pc)
+			}
+		}
+		if lowN > 0 {
+			add(Info, model.MAFScale, "MAF calibration changed at the bottom of the curve", "%d point(s) where the reference reads less than 3 g/s differ from it, by up to %+.2f g/s. That part of the curve is used at idle and on the overrun.", lowN, lowBy)
+			alsoFrom(model.MAFBias, model.MAFLimit)
+		}
+		capped := ""
+		if la, okA := cal.Scalar(model.MAFLimit); okA && capFrom >= 0 {
+			if lr, okR := rc.Scalar(model.MAFLimit); !okR || la < lr-0.5 {
+				capped = fmt.Sprintf(" The MAF limit of %.0f g/s is lower than in the reference and caps the reading from %.2f V up: above that voltage the ECU works with %.0f g/s however much air the engine takes in.", la, a.X[capFrom], la)
+			}
 		}
 		if lo <= -15 || hi >= 15 {
 			why := "A stock sensor in a stock intake should not need that much; look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it."
 			if noRef {
 				why = "A change that large moves fuelling and the load the ECU works with across the whole range. Make sure the logs behind it are sound, and look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it."
 			}
-			add(Warn, model.MAFScale, "MAF calibration far from the reference", "Airflow differs from the reference by %+.0f %% to %+.0f %%. %s", lo, hi, why)
-			alsoFrom(model.MAFBias)
+			sev, part := Warn, ""
+			if mineWorst <= -15+1e-9 {
+				sev = Danger
+			}
+			switch {
+			case u == nil:
+			case mineN == 0 && lo <= -15:
+				part = " The draft does not lower the reading anywhere from 30 g/s up; what is lower there, the current tune already holds."
+			case mineN > 0:
+				part = fmt.Sprintf(" The draft itself lowers the reading at %d point(s) where the reference reads 30 g/s or more; the lowest of them is %.0f %% below the reference. Less air read is less fuel injected and a lower load, so more ignition advance, for the same real airflow.", mineN, -mineWorst)
+			}
+			add(sev, model.MAFScale, "MAF calibration far from the reference", "Airflow differs from the reference by %+.0f %% to %+.0f %%.%s%s %s", lo, hi, capped, part, why)
+			alsoFrom(model.MAFBias, model.MAFLimit)
+			out[len(out)-1].Inherited = u != nil && touched == 0
 		} else if lo <= -1 || hi >= 1 {
-			add(Info, model.MAFScale, "MAF calibration changed", "Airflow differs from the reference by %+.1f %% to %+.1f %%.", lo, hi)
-			alsoFrom(model.MAFBias)
+			add(Info, model.MAFScale, "MAF calibration changed", "Airflow differs from the reference by %+.1f %% to %+.1f %%.%s", lo, hi, capped)
+			alsoFrom(model.MAFBias, model.MAFLimit)
 		}
 		if lo <= -5 {
 			add(Info, model.MAFScale, "Lower airflow reading shifts load", "Where the MAF curve reads less air than the reference, fuel is reduced and the ECU also looks up spark at a lower load, which usually means more advance. Check the projection before accepting.")
-			alsoFrom(model.MAFBias)
+			alsoFrom(model.MAFBias, model.MAFLimit)
 		}
 	}
-	// Boost.
-	if a, r := cal.Table(model.BoostTarget), ref.Table(model.BoostTarget); a != nil && r != nil && sameShape(a.Z, r.Z) {
+	// Boost. The targets and the limit are compared as the ECU uses them:
+	// doubled where the boost scale switch of that tune is on.
+	doubled := func(c *model.Cal, t *model.Table) *model.Table {
+		if t == nil || c == nil || !c.Flag(model.BoostDoubler) {
+			return t
+		}
+		nt := &model.Table{ID: t.ID, X: t.X, Y: t.Y, Z: make([][]float64, len(t.Z))}
+		for i, row := range t.Z {
+			nt.Z[i] = make([]float64, len(row))
+			for j, v := range row {
+				nt.Z[i][j] = 2 * v
+			}
+		}
+		return nt
+	}
+	scaleNote := func(id string) string {
+		if cal.Flag(model.BoostDoubler) && !side(id).Flag(model.BoostDoubler) {
+			return " The boost scale switch is on in this tune and off in the reference, so every value of this map counts double here."
+		}
+		return ""
+	}
+	if a, r := cal.Table(model.BoostTarget), rt(model.BoostTarget); a != nil && r != nil {
 		u := was(model.BoostTarget, a)
 		al, moved := onCommonAxes(a, r, u)
-		a, r, u = al[0], al[1], al[2]
+		a, r, u = doubled(cal, al[0]), doubled(side(model.BoostTarget), al[1]), doubled(cur, al[2])
 		what, how := counted(moved)
 		look(model.BoostTarget)
 		n, worst := 0, 0.0
@@ -657,7 +955,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 				mine := true
 				if u != nil {
 					by := a.Z[i][j] - u.Z[i][j]
-					mine = by > 0.6
+					mine = by > 1e-9
 					if mine {
 						lifted++
 						liftedBy = math.Max(liftedBy, by)
@@ -679,21 +977,24 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			} else if u != nil {
 				part = fmt.Sprintf(" The draft itself raises %d of them, by up to %.0f kPa over the current tune.", lifted, liftedBy)
 			}
-			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d %s of the boost target are higher than the reference, by up to %.0f kPa.%s%s More boost needs matching fuel and less timing.", n, what, worst, part, how)
+			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d %s of the boost target are higher than the reference, by up to %.0f kPa.%s%s%s More boost needs matching fuel and less timing.", n, what, worst, scaleNote(model.BoostTarget), part, how)
+			alsoFrom(model.BoostDoubler)
 			out[len(out)-1].Inherited = u != nil && lifted == 0
 		}
 	}
-	if a, r := cal.Table(model.BoostLimit), ref.Table(model.BoostLimit); a != nil && r != nil && sameShape(a.Z, r.Z) {
+	if a, r := cal.Table(model.BoostLimit), rt(model.BoostLimit); a != nil && r != nil {
 		look(model.BoostLimit)
+		a, r = doubled(cal, a), doubled(side(model.BoostLimit), r)
 		worst := 0.0
 		for j := range a.Z[0] {
 			worst = math.Max(worst, a.Z[0][j]-r.Z[0][j])
 		}
 		if worst > 0.6 {
-			add(Warn, model.BoostLimit, "Boost limit raised", "The fuel-cut boost limit is up to %.0f kPa higher than the reference. It is the last line of defence against an overboost.", worst)
+			add(Warn, model.BoostLimit, "Boost limit raised", "The fuel-cut boost limit is up to %.0f kPa higher than the reference.%s It is the last line of defence against an overboost.", worst, scaleNote(model.BoostLimit))
+			alsoFrom(model.BoostDoubler)
 		}
 	}
-	if a, r := cal.Table(model.WGMax), ref.Table(model.WGMax); a != nil && r != nil && sameShape(a.Z, r.Z) {
+	if a, r := cal.Table(model.WGMax), rt(model.WGMax); a != nil && r != nil {
 		al, moved := onCommonAxes(a, r)
 		a, r = al[0], al[1]
 		what, how := counted(moved)
@@ -702,7 +1003,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			add(Info, model.WGMax, "Maximum wastegate duty raised", "%d %s of the maximum wastegate duty are higher than the reference.%s The table caps how hard the ECU may drive boost up.", n, what, how)
 		}
 	}
-	if a, r := cal.Table(model.WGBase), ref.Table(model.WGBase); a != nil && r != nil && sameShape(a.Z, r.Z) {
+	if a, r := cal.Table(model.WGBase), rt(model.WGBase); a != nil && r != nil {
 		u := was(model.WGBase, a)
 		al, moved := onCommonAxes(a, r, u)
 		a, r, u = al[0], al[1], al[2]
@@ -717,7 +1018,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 				}
 				n++
 				worst = math.Max(worst, d)
-				if u != nil && a.Z[i][j]-u.Z[i][j] > 0.5 {
+				if u != nil && a.Z[i][j]-u.Z[i][j] > 1e-9 {
 					mine++
 				}
 			}
@@ -756,29 +1057,73 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	scalarCmp(model.KnockMax, "Smaller knock retard limit", "The knock retard limit is %.1f°; the reference allows %.1f°.", func(a, r float64) bool { return a > r+0.05 }, Warn)
 	scalarCmp(model.IAMInit, "Higher starting IAM", "After a reset the ignition advance multiplier starts at %.2f; the reference starts at %.2f. A higher start applies more of the learned advance before the ECU has listened for knock.", func(a, r float64) bool { return a > r+0.005 }, Warn)
 	scalarCmp("knock_retard_decay", "Faster knock retard recovery", "Knock retard is given back %.1f° at a time; the reference gives back %.1f°.", func(a, r float64) bool { return a > r+0.05 }, Info)
-	scalarCmp(model.MAFLimit, "MAF limit changed", "The airflow limit is %.0f g/s; the reference has %.0f g/s.", func(a, r float64) bool { return math.Abs(a-r) > 0.5 }, Info)
+	scalarCmp(model.MAFLimit, "MAF limit changed", "The airflow limit is %.0f g/s; the reference has %.0f g/s. What that does to the airflow the ECU works with is part of the comparison of the MAF calibration above.", func(a, r float64) bool { return math.Abs(a-r) > 0.5 }, Info)
 	for _, id := range []string{"knock_sensitivity", "knock_sensitivity_low_load", "knock_sensitivity_low_load_factor", "knock_average_tolerance", "knock_rpm_min", "knock_sampling_start", "knock_sampling_duration"} {
-		a, r := cal.Table(id), ref.Table(id)
-		if a != nil && r != nil && sameShape(a.Z, r.Z) {
+		a, r := cal.Table(id), rt(id)
+		if a != nil && r != nil {
 			look(id)
 		}
-		if a != nil && r != nil && sameShape(a.Z, r.Z) && diffCells(a.Z, r.Z, 1e-9) > 0 {
+		if a != nil && r != nil && diffCells(a.Z, r.Z, 1e-9) > 0 {
 			add(Warn, id, "Knock detection changed", "%s differs from the reference. These settings decide what the ECU hears as knock; change them only with a way to verify knock independently.", name(cal, id))
 		}
 	}
 	for _, id := range []string{"inj_latency_offset", "inj_latency_slope", "engine_disp", "map_offset", "map_slope", "baro_offset", "baro_slope", "ect_scale", "iat_scale"} {
-		a, r := cal.Table(id), ref.Table(id)
-		if a != nil && r != nil && sameShape(a.Z, r.Z) {
+		a, r := cal.Table(id), rt(id)
+		if a != nil && r != nil {
 			look(id)
 		}
-		if a != nil && r != nil && sameShape(a.Z, r.Z) && diffCells(a.Z, r.Z, 1e-9) > 0 {
+		if a != nil && r != nil && diffCells(a.Z, r.Z, 1e-9) > 0 {
 			add(Info, id, "Hardware constant changed", "%s differs from the reference. It describes the hardware fitted to the car and normally only changes when the part does.", name(cal, id))
 		}
 	}
-	if a, r := cal.Table(model.LoadMax), ref.Table(model.LoadMax); a != nil && r != nil && sameShape(a.Z, r.Z) {
+	// The load limit, both ways. Raised, the maps are read further to the
+	// right than before. Lowered, the ECU works with less load than the
+	// engine has.
+	if a, r := cal.Table(model.LoadMax), rt(model.LoadMax); a != nil && r != nil {
 		look(model.LoadMax)
 		if n := diffCellsUp(a.Z, r.Z, 0.005); n > 0 {
 			add(Info, model.LoadMax, "Load limit raised", "The engine load limit is higher than the reference at %d engine speed(s). Above the old limit the fuel and spark maps are now read at loads they were never read at before; check the cells at the right-hand edge of those maps.", n)
+		}
+		u := was(model.LoadMax, a)
+		rc := side(model.LoadMax)
+		n, mineN := 0, 0
+		by, pc, minePc := 0.0, 0.0, 0.0
+		for j := range a.Z[0] {
+			d := r.Z[0][j] - a.Z[0][j]
+			if d <= 0.005 {
+				continue
+			}
+			n++
+			by = math.Max(by, d)
+			share := 0.0
+			if r.Z[0][j] > 0 {
+				share = d / r.Z[0][j] * 100
+			}
+			pc = math.Max(pc, share)
+			if u == nil || a.Z[0][j] < u.Z[0][j]-1e-9 {
+				mineN++
+				minePc = math.Max(minePc, share)
+			}
+		}
+		if n > 0 {
+			all, mine := capEffect(cal, rc, cur)
+			sev := Warn
+			if mineN > 0 && (minePc >= 10-1e-9 || mine.adv >= 3-1e-6 || mine.lam >= 0.04-1e-9) {
+				sev = Danger
+			}
+			part := ""
+			if u != nil && mineN == 0 {
+				part = " The current tune already has it that low; the draft lowers it nowhere."
+			} else if u != nil {
+				part = fmt.Sprintf(" The draft itself lowers it at %d engine speed(s).", mineN)
+			}
+			effect := " Between the two limits the spark, power-mode and fuel maps of this tune hold nothing that differs from what the reference gives there; other maps read by load were not compared."
+			if all.adv > 0.05 || all.lam > 0.004 || all.fuel > 0.5 {
+				effect = fmt.Sprintf(" Read at the limit instead of at the load the engine has, the maps of this tune give up to %.1f° more ignition advance, a power-mode target up to %.3f lambda leaner and up to %.1f %% less fuel compensation than the reference gives between the two limits.", all.adv, all.lam, all.fuel)
+			}
+			add(sev, model.LoadMax, "Load limit lowered", "The engine load limit is lower than the reference at %d engine speed(s), by up to %.2f g/rev (%.0f %%).%s By its description the calculated load is capped at this value: once the engine takes in more air than that, the ECU still works with the limit. The maps are then read at the limit, and whatever the ECU meters from load, fuel included, stops rising there.%s Whether the engine reaches these loads is something the logs show, not the tune.", n, by, pc, part, effect)
+			alsoFrom(model.SparkBase, model.SparkLearned, model.SparkBaseB, model.SparkLearnedB, model.PEInitial, model.PEFinal, model.PESafe, model.FuelBase)
+			out[len(out)-1].Inherited = u != nil && mineN == 0
 		}
 	}
 
@@ -1061,4 +1406,121 @@ func diffCellsUp(a, b [][]float64, tol float64) int {
 		}
 	}
 	return n
+}
+
+// reachesHighLoad reports whether column c of a map read by load has a say
+// at 1.0 g/rev or more. A column at or above 1.0 g/rev has. So has the last
+// column below it when the next breakpoint lies above 1.0 g/rev, because
+// between two breakpoints the ECU reads a mix of both columns, and the
+// column at the top end of the axis, whose values hold for every load beyond
+// it.
+func reachesHighLoad(xs []float64, c int) bool {
+	if c < 0 || c >= len(xs) {
+		return false
+	}
+	if xs[c] >= 1.0 {
+		return true
+	}
+	top := true // no neighbour at a higher load
+	for _, j := range []int{c - 1, c + 1} {
+		if j < 0 || j >= len(xs) || xs[j] <= xs[c] {
+			continue
+		}
+		top = false
+		if xs[j] > 1.0+1e-9 {
+			return true
+		}
+	}
+	return top
+}
+
+// capShift is what a lowered load limit does to what the maps read by load
+// give the engine.
+type capShift struct {
+	adv  float64 // ° more ignition advance
+	lam  float64 // lambda leaner power-mode target
+	fuel float64 // % less fuel compensation
+}
+
+// capEffect works out what the engine gets where the load limit of cal is
+// lower than that of ref. At such an engine speed every load between the two
+// limits is read at the limit of cal, where ref reads it at the load itself.
+// The result is the largest difference between what the maps of cal give at
+// its limit and what the maps of ref give at the loads in between: over all
+// engine speeds (all), and over those at which the limit of cal is also
+// lower than that of cur (mine; every such speed when cur is nil).
+//
+// The maps are read the way the model reads them. Engine speeds are taken at
+// every breakpoint involved and at three points between neighbours, loads at
+// every breakpoint between the two limits and at the upper limit.
+func capEffect(cal, ref, cur *model.Cal) (all, mine capShift) {
+	byLoad := []string{model.SparkBase, model.SparkLearned, model.SparkBaseB, model.SparkLearnedB, model.PEInitial, model.PEFinal, model.PESafe, model.FuelBase}
+	var rpmAxes, loadAxes [][]float64
+	for _, c := range []*model.Cal{cal, ref} {
+		if t := c.Table(model.LoadMax); t != nil && t.X != nil {
+			rpmAxes = append(rpmAxes, t.X)
+		}
+		for _, id := range byLoad {
+			if t := c.Table(id); t != nil && t.X != nil && t.Y != nil {
+				rpmAxes, loadAxes = append(rpmAxes, t.Y), append(loadAxes, t.X)
+			}
+		}
+	}
+	pts := allPoints(rpmAxes)
+	var rpms []float64
+	for i, v := range pts {
+		rpms = append(rpms, v)
+		if i+1 < len(pts) {
+			for k := 1; k <= 3; k++ {
+				rpms = append(rpms, v+(pts[i+1]-v)*float64(k)/4)
+			}
+		}
+	}
+	loads := allPoints(loadAxes)
+	at := func(c *model.Cal, id string, rpm, load float64) float64 {
+		if t := c.Table(id); t != nil {
+			return t.At(rpm, load)
+		}
+		return math.NaN()
+	}
+	up := func(dst *float64, v float64) {
+		if !math.IsNaN(v) && v > *dst {
+			*dst = v
+		}
+	}
+	for _, rpm := range rpms {
+		la, lr := cal.LoadCap(rpm), ref.LoadCap(rpm)
+		if math.IsNaN(la) || math.IsNaN(lr) || !(la < lr-0.005) {
+			continue
+		}
+		xs := []float64{lr}
+		for _, x := range loads {
+			if x > la && x < lr {
+				xs = append(xs, x)
+			}
+		}
+		var s capShift
+		for _, x := range xs {
+			for _, set := range [][2]string{{model.SparkBase, model.SparkLearned}, {model.SparkBaseB, model.SparkLearnedB}} {
+				b := at(cal, set[0], rpm, la) - at(ref, set[0], rpm, x)
+				up(&s.adv, b)
+				up(&s.adv, b+at(cal, set[1], rpm, la)-at(ref, set[1], rpm, x))
+			}
+			for _, id := range []string{model.PEInitial, model.PEFinal, model.PESafe} {
+				up(&s.lam, at(cal, id, rpm, la)-at(ref, id, rpm, x))
+			}
+			up(&s.fuel, at(ref, model.FuelBase, rpm, x)-at(cal, model.FuelBase, rpm, la))
+		}
+		for _, dst := range []*capShift{&all, &mine} {
+			if dst == &mine && cur != nil {
+				if lu := cur.LoadCap(rpm); math.IsNaN(lu) || !(la < lu-1e-9) {
+					continue
+				}
+			}
+			up(&dst.adv, s.adv)
+			up(&dst.lam, s.lam)
+			up(&dst.fuel, s.fuel)
+		}
+	}
+	return all, mine
 }

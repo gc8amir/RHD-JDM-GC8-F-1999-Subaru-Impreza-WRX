@@ -65,12 +65,34 @@ The Review screen runs these on the whole draft. They are rules of thumb.
 |---|---|
 | The file | Demonstration data; not an AE481 tune; an unexpected car or ROM id; maps whose size, units or axes are not the expected ones |
 | Switches | Learning off; short-term trim off; wideband input on; MAF sensor disabled; speed density blended in; boost scale doubled; launch mode on; wastegate control off |
-| Shape | MAF curve that goes backwards; base wastegate duty above the maximum duty; boost target at or close to the boost limit |
-| Against the reference | Axis breakpoints that differ; more ignition advance, for each of the two sets of spark maps; base spark raised; leaner power-mode target; power mode starting later; less fuel under load; MAF calibration changed or far away; higher boost target; boost limit, rev limit, load limit, base or maximum wastegate duty raised; knock detection settings changed; hardware constants changed |
+| Shape | MAF curve that goes backwards anywhere; learned advance below zero; base wastegate duty above the maximum duty; boost target at or close to the boost limit |
+| Against the reference | Axis breakpoints that differ; more ignition advance, for each of the two sets of spark maps and for the traction-control spark map; base spark raised; leaner power-mode target; power mode starting later; less fuel under load and at light load, in the fuel map and in its traction-control copy; airflow read changed or far away (MAF calibration and MAF limit together); higher boost target; boost limit, rev limit, base or maximum wastegate duty raised; load limit raised or lowered; knock detection settings changed; hardware constants changed |
 | Consistency | A map copy left behind when its twin was changed |
 | Coverage | Maps in the file that this program has no description for; maps it expects that are missing; maps that could not be compared because the reference does not hold them in the same size; every other map that differs from the reference without a check of its own, by name |
 
-Three of them turn serious at a fixed distance from the reference: 3 degrees more advance at 1.0 g/rev or more (in either set of spark maps), 0.04 leaner in lambda in power mode, and 20 kPa more boost target. Those numbers are this program's choice of where to ask for a second look. They are not limits of the engine.
+Six of them turn serious at a fixed distance from the reference, when the draft itself moves that way:
+
+- 3 degrees more ignition advance in the part of a spark map that is read at 1.0 g/rev or more (either set of spark maps, or the traction-control spark map);
+- 0.04 leaner in lambda in a power-mode target;
+- 20 kPa more boost target;
+- 5 % less fuel compensation in the part of the map that is read at 1.0 g/rev or more;
+- 15 % less airflow read at a point of the MAF curve where the reference reads 30 g/s or more;
+- a load limit lowered by 10 % or more, or lowered so far that the maps, read at the limit, give 3 degrees more advance or a power-mode target 0.04 leaner than the reference gives between the two limits.
+
+Those numbers are this program's choice of where to ask for a second look. They are not limits of the engine.
+
+**What is compared is what the engine gets, as far as the maps show it.**
+
+- Ignition advance is base + learned × the ignition advance multiplier. It is compared with the multiplier at 1 and at 0, and the larger increase counts. The advance is a straight line in the multiplier, so nothing in between can be larger. Advance moved from the learned map into the base map therefore counts in full: it is what the engine keeps when the ECU has lowered the multiplier after knock.
+- "Read at 1.0 g/rev or more" includes the last column below 1.0 g/rev when the next breakpoint lies above it. Between two breakpoints the ECU reads a mix of both columns, so a value in that column reaches the engine at 1.0 g/rev and above.
+- Boost targets and the boost limit count double where the boost scale switch of that tune is on.
+- The airflow compared is the stored MAF curve minus the bias, never below zero and never above the MAF limit. A MAF limit lowered into the curve shows as the reduction in airflow that it is.
+- A lowered load limit is judged through the maps: where the limit is lower than in the reference, the spark, power-mode and fuel maps are read at the limit and compared with what the reference gives at the loads between the two limits. The vendor's description says the calculated load is capped at the limit. This program takes from that that everything the ECU works out from load stops rising there, fuel included; that has not been confirmed on the car.
+- Any step the draft takes beyond the current tune in the risky direction makes a cell the draft's doing, however small the step.
+
+**Copies of a map.** Map set B, the traction-control spark map and the traction-control fuel map are judged with their main map only when they are copies of it in the draft, in the current tune and in the reference. Otherwise each is compared with the reference on its own. A copy that a draft raises to what the main map of the current tune already holds is the draft's doing.
+
+**A reference that cannot be compared in a map.** If the reference lacks a map or holds it in another size, the draft is compared with the current tune in that map, and the finding says so. A map the current tune does not hold in that size either is skipped, and a warning names it.
 
 **When axis breakpoints differ.** The spark, fuel, boost target and wastegate maps have their axes in the tune file. If the draft, the current tune and the reference do not all hold the same breakpoints for a map, cell 5,7 of one is not the same engine speed and load as cell 5,7 of another. The comparisons of ignition advance, power-mode mixture, fuel under load, boost target and wastegate duty are then made at matching operating points: each tune's map is read at every breakpoint of any of them, with straight lines between its own breakpoints. That is how this program models a table lookup; how the ECU interpolates has not been confirmed, and the comparison is off by whatever the difference is. The other maps on a moved axis are not compared with the reference; the finding about the axis names them.
 

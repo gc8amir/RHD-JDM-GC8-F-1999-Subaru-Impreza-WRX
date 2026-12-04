@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 13:54 UTC.
+Last updated: 2026-12-04, 14:12 UTC.
 
 ## Done
 
@@ -161,24 +161,40 @@ current tune's text exactly.
      name. (low) Fixed.
 
    Checks on the draft:
-   - [ ] Lowering the load limit or the MAF limit, or taking fuel out below
+   - [x] Lowering the load limit or the MAF limit, or taking fuel out below
      1.0 g/rev, gets no finding or only a note, although the maps are then
-     read at a lower load (more timing, leaner target). (high)
-   - [ ] "MAF curve goes backwards" is missed when two equal cells come
-     before the fall; a cell set to 0 airflow gets no finding. (high)
-   - [ ] Switching the boost doubler on doubles every boost target and is
-     only a warning. (medium)
-   - [ ] Timing added in the column just below 1.0 g/rev is graded as low
-     load although it applies up to the next breakpoint. (medium)
-   - [ ] Timing or less fuel added to a copy of a map gets no finding when
-     the copy then equals the main map of the current tune. (medium)
-   - [ ] Advance moved from the learned map into the base map is only a
+     read at a lower load (more timing, leaner target). (high) Fixed: a
+     lowered load limit is judged by what the maps give at the limit; the
+     airflow compared is the MAF curve with the MAF limit applied; the whole
+     fuel map is judged. Each of the three can turn serious.
+   - [x] "MAF curve goes backwards" is missed when two equal cells come
+     before the fall; a cell set to 0 airflow gets no finding. (high) Fixed:
+     every pair of points is looked at; no airflow counts as -100 %.
+   - [x] Switching the boost doubler on doubles every boost target and is
+     only a warning. (medium) Fixed: targets and limit count double where
+     the switch is on.
+   - [x] Timing added in the column just below 1.0 g/rev is graded as low
+     load although it applies up to the next breakpoint. (medium) Fixed.
+   - [x] Timing or less fuel added to a copy of a map gets no finding when
+     the copy then equals the main map of the current tune. (medium) Fixed:
+     a copy is judged with its main map only when it is a copy in the
+     draft, the current tune and the reference; the traction-control spark
+     and fuel maps have a comparison of their own.
+   - [x] Advance moved from the learned map into the base map is only a
      note, although the engine then gets more timing whenever the ECU lowers
-     the multiplier after knock. (medium)
-   - [ ] A power-mode cell leaned by one ECU step per draft is never counted
-     as the draft's doing. (medium)
-   - [ ] A reference that holds a graded map in another size switches that
+     the multiplier after knock. (medium) Fixed: advance is compared with
+     the multiplier at 1 and at 0; negative learned advance is a warning.
+   - [x] A power-mode cell leaned by one ECU step per draft is never counted
+     as the draft's doing. (medium) Fixed: any step beyond the current tune
+     counts.
+   - [x] A reference that holds a graded map in another size switches that
      comparison off instead of falling back to the current tune. (low)
+     Fixed.
+
+   Added while fixing these, not from the review: less fuel compensation
+   under load and less airflow read can now turn serious as well (5 % and
+   15 %), because both lean the mixture the way a leaner power-mode target
+   does.
 
    Log import:
    - [ ] A time column in a form the importer cannot read (date with zone,
