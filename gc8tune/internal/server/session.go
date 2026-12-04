@@ -351,18 +351,32 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, fmt.Errorf("cell %d,%d: the new value is not a number", c.R+1, c.C+1)
 		}
+		// The value as the file would hold it if it were stored as asked.
+		asked, err := m.Format(c.R, c.C, v)
+		if err != nil {
+			return nil, err
+		}
+		if asked == old {
+			// The cell already holds this value, so it is left exactly as
+			// it is, whatever else is true of that value. The tools on the
+			// page send the cells they do not mean to change too (the two
+			// ends of an interpolation, a pasted block that repeats what is
+			// there), and those must not be moved to another value step or
+			// refused for a range the cell was outside of before.
+			res.Unchanged++
+			continue
+		}
 		if v < lo || v > hi {
 			return nil, fmt.Errorf("cell %d,%d: %v is outside the range this tool accepts for this map (%v to %v %s)", c.R+1, c.C+1, v, lo, hi, d.Units)
 		}
+		snapped := false
 		if g, ok := d.OnGrid(v); ok {
 			tol := 0.5 * math.Pow(10, -float64(d.Dec))
 			if d.Snap {
 				if g < lo || g > hi {
 					return nil, fmt.Errorf("cell %d,%d: the nearest value the ECU can store (%v) is outside the range this tool accepts for this map (%v to %v %s)", c.R+1, c.C+1, g, lo, hi, d.Units)
 				}
-				if math.Abs(g-v) > 1e-9 {
-					res.Snapped++
-				}
+				snapped = true
 				v = g
 			} else if math.Abs(g-v) > tol {
 				warn(fmt.Sprintf("The published values of this map all sit on steps of %s. The ECU may round a value in between.", stepText(d)))
@@ -371,6 +385,11 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 		tok, err := m.Format(c.R, c.C, v)
 		if err != nil {
 			return nil, err
+		}
+		if snapped && tok != asked {
+			// Counted only where the file ends up holding another number
+			// than the one asked for.
+			res.Snapped++
 		}
 		if tok == old {
 			res.Unchanged++

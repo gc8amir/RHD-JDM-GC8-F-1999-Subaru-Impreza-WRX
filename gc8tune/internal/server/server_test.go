@@ -256,11 +256,99 @@ type testEdit struct {
 			Map string `json:"map"`
 			New string `json:"new"`
 		} `json:"changes"`
-		Warnings []string `json:"warnings"`
-		Snapped  int      `json:"snapped"`
-		Mirrored int      `json:"mirrored"`
+		Warnings  []string `json:"warnings"`
+		Snapped   int      `json:"snapped"`
+		Unchanged int      `json:"unchanged"`
+		Mirrored  int      `json:"mirrored"`
 	} `json:"result"`
 	State testState `json:"state"`
+}
+
+// The tools on the page send every cell of the selection, also the ones they
+// leave as they are: the two ends of an interpolation, a pasted block that
+// repeats what is there. Such a cell must stay exactly as it is. It is not
+// moved to another of the ECU's value steps, it is not counted as moved, and
+// it does not get the edit refused for a range it was outside of before.
+func TestEditLeavesAnUnchangedCellAlone(t *testing.T) {
+	a := newApp(t)
+	f, err := tune.Parse(plainTune())
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(id string, r, c int, tok string) {
+		t.Helper()
+		if err := f.Map(id).SetText(r, c, tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Wastegate duty is stored in steps of 100/256 %: 30.3 lies between two
+	// of them (30.1 and 30.5 as the file prints them), 39.8 is one.
+	set("wg_base", 2, 2, "30.3")
+	set("wg_base", 2, 3, "20.0")
+	set("wg_base", 2, 4, "39.8")
+	// A spark value outside the range this program accepts in an edit.
+	set("base_spark_mt", 4, 4, "95.0")
+	set("base_spark_mt", 4, 5, "10.0")
+	a.must("POST", "/api/tune?slot=current", f.Bytes(), nil)
+	text := func(id string, r, c int) string {
+		t.Helper()
+		var mv testMap
+		a.must("GET", "/api/map?id="+id, nil, &mv)
+		return mv.Draft.Text[r][c]
+	}
+	cells := func(list ...[3]float64) []map[string]any {
+		var out []map[string]any
+		for _, c := range list {
+			out = append(out, map[string]any{"r": int(c[0]), "c": int(c[1]), "v": c[2]})
+		}
+		return out
+	}
+
+	// What "interpolate" sends for three cells in a row: both ends as they
+	// are, and a new value between them.
+	var ed testEdit
+	a.must("POST", "/api/edit", map[string]any{"mapId": "wg_base", "mirror": false, "cells": cells([3]float64{2, 2, 30.3}, [3]float64{2, 3, 33.0}, [3]float64{2, 4, 39.8})}, &ed)
+	if len(ed.Result.Changes) != 1 || ed.Result.Unchanged != 2 || ed.Result.Snapped != 1 {
+		t.Errorf("ends of an interpolation: %d changes, %d unchanged, %d moved to a step; want 1, 2, 1", len(ed.Result.Changes), ed.Result.Unchanged, ed.Result.Snapped)
+	}
+	if got := text("wg_base", 2, 2); got != "30.3" {
+		t.Errorf("the first end held 30.3 and was sent unchanged; it now holds %s", got)
+	}
+	if got := text("wg_base", 2, 4); got != "39.8" {
+		t.Errorf("the last end held 39.8 and was sent unchanged; it now holds %s", got)
+	}
+	if got := text("wg_base", 2, 3); got != "32.8" {
+		t.Errorf("33.0 %% duty is stored as %s, want 32.8 (84 steps of 100/256)", got)
+	}
+	// The same values again change nothing at all.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "wg_base", "mirror": false, "cells": cells([3]float64{2, 2, 30.3}, [3]float64{2, 3, 32.8}, [3]float64{2, 4, 39.8})}, &ed)
+	if len(ed.Result.Changes) != 0 || ed.Result.Unchanged != 3 || ed.Result.Snapped != 0 {
+		t.Errorf("the same values again: %d changes, %d unchanged, %d moved to a step; want 0, 3, 0", len(ed.Result.Changes), ed.Result.Unchanged, ed.Result.Snapped)
+	}
+	// A typed value that the file prints exactly as typed was not moved.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "wg_base", "mirror": false, "cells": cells([3]float64{2, 3, 35.2})}, &ed)
+	if len(ed.Result.Changes) != 1 || ed.Result.Snapped != 0 || text("wg_base", 2, 3) != "35.2" {
+		t.Errorf("35.2 %% duty: %d changes, %d moved to a step, stored as %s; want 1, 0, 35.2", len(ed.Result.Changes), ed.Result.Snapped, text("wg_base", 2, 3))
+	}
+	// A value between two steps that is really asked for still moves.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "wg_base", "mirror": false, "cells": cells([3]float64{2, 4, 30.3})}, &ed)
+	if got := text("wg_base", 2, 4); len(ed.Result.Changes) != 1 || ed.Result.Snapped != 1 || (got != "30.1" && got != "30.5") {
+		t.Errorf("30.3 %% duty typed into another cell: %d changes, %d moved to a step, stored as %s", len(ed.Result.Changes), ed.Result.Snapped, got)
+	}
+
+	// A cell outside the accepted range that is sent as it is does not stop
+	// the edit of its neighbour, and stays as it is.
+	a.must("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "mirror": false, "cells": cells([3]float64{4, 4, 95.0}, [3]float64{4, 5, 12.0})}, &ed)
+	if len(ed.Result.Changes) != 1 || ed.Result.Unchanged != 1 || text("base_spark_mt", 4, 4) != "95.0" || text("base_spark_mt", 4, 5) != "12.0" {
+		t.Errorf("beside a cell outside the range: %d changes, %d unchanged, cells now %s and %s", len(ed.Result.Changes), ed.Result.Unchanged, text("base_spark_mt", 4, 4), text("base_spark_mt", 4, 5))
+	}
+	// Another value outside the range is still refused, whole.
+	if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": "base_spark_mt", "mirror": false, "cells": cells([3]float64{4, 4, 95.5}, [3]float64{4, 5, 14.0})}); code != 422 || !strings.Contains(msg, "outside the range") {
+		t.Errorf("a new value outside the range: %d %q", code, msg)
+	}
+	if got := text("base_spark_mt", 4, 5); got != "12.0" {
+		t.Errorf("a refused edit changed the neighbour to %s", got)
+	}
 }
 
 // One step up or down moves a cell to the next value the ECU can store, goes
