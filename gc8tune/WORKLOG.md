@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 19:45 UTC.
+Last updated: 2026-12-04, 20:00 UTC.
 
 ## Progress
 
-**About 89 % (estimate).** The figure is points done out of points in the
+**About 84 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -22,14 +22,22 @@ is worked out again; the change is noted under the table.
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
-| 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | running since 19:15 UTC (fourth run, see "Still open") |
-| 7. Fix what they confirm | 3 | a guess until step 6 has reported |
+| 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | running since 19:15 UTC (fourth run, see "Open"); two of its five reviewers have written findings so far |
+| 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
+| 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | open |
+| 7c. Fourth run: what the three remaining reviewers and the second agents report | 4 | a guess until they have reported |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **100** | **89 done** |
+| **Total** | **109** | **92 done** |
 
-Changes to the plan: none yet.
+Changes to the plan:
+
+- 2026-12-04, 20:00 UTC. Step 7 was a guess of 3 points. Two of the five
+  reviewers of the fourth run have written ten findings so far (four medium,
+  six low), which is more work than that. Step 7 is now 12 points in three
+  parts (7a to 7c). The total went from 100 to 109 points, and the figure
+  from 89 % to 84 % with 7a done. 7c is still a guess.
 
 ## Done
 
@@ -484,9 +492,55 @@ current tune's text exactly.
    fixes made since the third run (analyses and log import; live link,
    recordings, log folder, upload). Each reviewer writes its findings to a
    file as it goes; each except the one for the documents is followed by
-   a second agent that tries to refute them. State: running. If the usage
-   limit cuts it off, it is resumed from where it stopped. Its findings
-   and what became of them are listed here once they are in.
+   a second agent that tries to refute them. State at 20:00 UTC: running;
+   the first two reviewers have written their findings, the other three
+   and the second agents have not started. If the usage limit cuts it off,
+   it is resumed from where it stopped.
+
+   Fourth run, findings so far. Each was reproduced with the reviewer's
+   own test before anything was changed:
+
+   - [x] A reference that lacks a map silenced the checks that read a
+     single value from it (rev limit, knock retard step and limit,
+     starting multiplier) and the list of maps without a check of their
+     own, while the warning promised a comparison with the current tune.
+     A reference without the MAF bias map was read as "no bias", which
+     made a 0.2 g/s change a serious finding. (medium) Fixed: every
+     comparison, also of single values, axis breakpoints and map copies,
+     falls back to the current tune and says so; the MAF curve, its bias
+     and its limit come from the same tune; maps without a check of their
+     own that had to be compared with the current tune are listed apart.
+   - [x] "Load limit lowered" stayed a warning marked "already so in the
+     current tune" while the draft raised what the maps give at that
+     limit past 3 degrees or 0.04 lambda. (medium) Fixed: what the draft
+     adds at a limit the current tune already has is counted for each set
+     of spark maps, each power-mode target and the fuel map; the finding
+     is then the draft's, and serious past the same two figures.
+   - [x] Findings said "the current tune" (and "the reference does not
+     hold this map") where the comparison had been made with the
+     reference. (low) Fixed: each finding carries the side its own
+     comparison was made with.
+   - [x] Exactly 15 % less airflow was serious at some points of the MAF
+     curve and a note at others. (low) Fixed with the same tolerance the
+     other limits have.
+   - [ ] A confirmed serious warning stays confirmed while the draft is
+     made worse, as long as the sentence of the warning does not change.
+     (medium)
+   - [ ] A write or an edit from a page that is out of date (a second
+     window) is accepted: the file can hold cells the Review screen never
+     listed. (medium)
+   - [ ] When the read-back of a written draft itself fails, the
+     unverified file stays in the drafts folder as a `.tune` file. (low)
+   - [ ] The "overwrite conflicting cells" tick stays set for the life of
+     the page, so a later "Accept everything" can overwrite a hand edit;
+     the safety document says accepting is refused in that case, which is
+     not what happens. (low)
+   - [ ] For some names of the opened tune (a leading bracket or dash,
+     two dots in a row, a device name before the first dot) the program
+     refuses the draft name it suggests itself, without saying what is
+     wrong with it. (low)
+   - [ ] Pasting a block whose rows end in a bare carriage return glues
+     the last number of one row to the first of the next. (low)
 
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final

@@ -88,8 +88,13 @@ func LintDraft(draft, cur, ref *model.Cal) []Finding {
 // lint does the work of Lint and LintDraft. cur is the tune the draft was
 // made from, or nil when that is not known.
 func lint(cal, ref, cur *model.Cal) (out []Finding) {
+	// standIn says which side the comparison in hand is made with: the
+	// reference, or (true) the tune the draft was made from standing in for
+	// it. rtAll sets it for the maps it is asked for, and every finding is
+	// stamped with it as it is added.
+	standIn := false
 	add := func(sev, mapID, title, format string, a ...any) {
-		out = append(out, Finding{Severity: sev, Title: title, Detail: fmt.Sprintf(format, a...), MapID: mapID})
+		out = append(out, Finding{Severity: sev, Title: title, Detail: fmt.Sprintf(format, a...), MapID: mapID, stoodIn: standIn})
 	}
 	// alsoFrom names further maps the finding just added was worked out from.
 	alsoFrom := func(ids ...string) { out[len(out)-1].deps = ids }
@@ -283,27 +288,22 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		ref = cur
 	}
 	compareFrom := len(out)
-	// fellBack holds the maps that the reference lacks or holds in another
-	// size, and that were compared with the tune the draft was made from
-	// instead. A reference that cannot be compared in a map must not be worse
-	// than no reference at all.
+	// fellBack says, for each map that was last asked for, whether the
+	// reference lacks it or holds it in another size, so that it was
+	// compared with the tune the draft was made from instead. A reference
+	// that cannot be compared in a map must not be worse than no reference
+	// at all.
 	fellBack := map[string]bool{}
 	defer func() {
 		// The sentences below are written for a reference. Where the current
-		// tune stands in for it, they must say so.
+		// tune stood in for it in the comparison a finding comes from, the
+		// finding must say so; where the reference was used, it must not.
 		for i := compareFrom; i < len(out); i++ {
 			f := &out[i]
-			swap := noRef
-			if !swap {
-				swap = fellBack[f.MapID]
-				for _, id := range f.deps {
-					swap = swap || fellBack[id]
-				}
-				if swap {
-					f.Detail += " The reference does not hold this map in a size that can be compared, so the current tune took its place in this comparison."
-				}
+			if f.stoodIn && !noRef {
+				f.Detail += " The reference does not hold this map in a size that can be compared, so the current tune took its place in this comparison."
 			}
-			if swap {
+			if f.stoodIn || noRef {
 				f.Title = strings.ReplaceAll(f.Title, "the reference", "the current tune")
 				f.Detail = strings.ReplaceAll(f.Detail, "the reference", "the current tune")
 			}
@@ -314,6 +314,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	// has, otherwise those of the tune the draft was made from, otherwise
 	// nil. The maps of one comparison all come from the same side.
 	rtAll := func(ids ...string) []*model.Table {
+		standIn = false
 		pick := func(from func(id string, like *model.Table) *model.Table) []*model.Table {
 			ts := make([]*model.Table, len(ids))
 			for i, id := range ids {
@@ -333,6 +334,9 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			return nil
 		}); ts != nil {
+			for _, id := range ids {
+				fellBack[id] = false
+			}
 			return ts
 		}
 		if noRef {
@@ -340,6 +344,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		}
 		ts := pick(was)
 		if ts != nil {
+			standIn = true
 			for _, id := range ids {
 				fellBack[id] = true
 			}
@@ -353,7 +358,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		return nil
 	}
 	// side returns the tune that a map on the comparison side came from. It
-	// is asked after rt or rtAll has been called for that map.
+	// is asked after rt or rtAll has been called for that map, within the
+	// same check.
 	side := func(id string) *model.Cal {
 		if fellBack[id] {
 			return cur
@@ -406,8 +412,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		if !dm.IsAxis {
 			continue
 		}
-		a, r := cal.Table(dm.ID), ref.Table(dm.ID)
-		if a == nil || r == nil || !sameShape(a.Z, r.Z) {
+		a, r := cal.Table(dm.ID), rt(dm.ID)
+		if a == nil || r == nil {
 			continue
 		}
 		look(dm.ID)
@@ -648,10 +654,11 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 	// Map set B and other variants left behind.
 	for _, pair := range [][2]string{{model.SparkBase, model.SparkBaseB}, {model.SparkLearned, model.SparkLearnedB}, {model.SparkBase, "base_spark_aet"}, {model.FuelBase, "fuel_base_traction"}} {
-		a, b, ra, rb := cal.Table(pair[0]), cal.Table(pair[1]), ref.Table(pair[0]), ref.Table(pair[1])
-		if a == nil || b == nil || ra == nil || rb == nil || !sameShape(a.Z, b.Z) || !sameShape(ra.Z, rb.Z) || !sameShape(a.Z, ra.Z) {
+		a, b, rs := cal.Table(pair[0]), cal.Table(pair[1]), rtAll(pair[0], pair[1])
+		if a == nil || b == nil || rs == nil || !sameShape(a.Z, b.Z) {
 			continue
 		}
+		ra, rb := rs[0], rs[1]
 		if diffCells(ra.Z, rb.Z, 0) > 0 {
 			continue // they were not twins in the reference either
 		}
@@ -829,8 +836,20 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	// ends up with at each point of the curve: the stored value minus the
 	// bias, never below zero and never above the MAF limit. A limit lowered
 	// into the curve shows here as the reduction it is.
-	if a, r := cal.Table(model.MAFScale), rt(model.MAFScale); a != nil && r != nil {
-		look(model.MAFScale, model.MAFBias)
+	//
+	// The curve means nothing without its bias and its limit, so the three
+	// are taken from the same side: a reference that lacks the bias map is
+	// not read as a reference with no bias, and one that lacks the limit
+	// not as a reference without a limit.
+	mafIDs := []string{model.MAFScale}
+	for _, id := range []string{model.MAFBias, model.MAFLimit} {
+		if cal.Table(id) != nil {
+			mafIDs = append(mafIDs, id)
+		}
+	}
+	if a, rs := cal.Table(model.MAFScale), rtAll(mafIDs...); a != nil && rs != nil {
+		r := rs[0]
+		look(model.MAFScale, model.MAFBias, model.MAFLimit)
 		rc := side(model.MAFScale)
 		eff := func(c *model.Cal, stored float64) float64 {
 			v := math.Max(0, stored-c.MAFBiasValue())
@@ -886,7 +905,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 				capped = fmt.Sprintf(" The MAF limit of %.0f g/s is lower than in the reference and caps the reading from %.2f V up: above that voltage the ECU works with %.0f g/s however much air the engine takes in.", la, a.X[capFrom], la)
 			}
 		}
-		if lo <= -15 || hi >= 15 {
+		if lo <= -15+1e-9 || hi >= 15-1e-9 {
 			why := "A stock sensor in a stock intake should not need that much; look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it."
 			if noRef {
 				why = "A change that large moves fuelling and the load the ECU works with across the whole range. Make sure the logs behind it are sound, and look for an intake leak, a dirty sensor or a fuel delivery problem before trusting it."
@@ -897,7 +916,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			switch {
 			case u == nil:
-			case mineN == 0 && lo <= -15:
+			case mineN == 0 && lo <= -15+1e-9:
 				part = " The draft does not lower the reading anywhere from 30 g/s up; what is lower there, the current tune already holds."
 			case mineN > 0:
 				part = fmt.Sprintf(" The draft itself lowers the reading at %d point(s) where the reference reads 30 g/s or more; the lowest of them is %.0f %% below the reference. Less air read is less fuel injected and a lower load, so more ignition advance, for the same real airflow.", mineN, -mineWorst)
@@ -1035,8 +1054,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		}
 	}
 	// Limiters and knock control.
-	if a, okA := cal.RevCut(); okA {
-		if r, okR := ref.RevCut(); okR && a > r+1 {
+	if a, okA := cal.RevCut(); okA && rt(model.RevLimit) != nil {
+		if r, okR := side(model.RevLimit).RevCut(); okR && a > r+1 {
 			add(Warn, model.RevLimit, "Rev limit raised", "Fuel cut starts at %.0f rpm; the reference cuts at %.0f rpm.", a, r)
 			// Only the start of the fuel cut is judged here. When that is
 			// not raised, any other difference in the map is named below.
@@ -1045,7 +1064,10 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 	scalarCmp := func(id, title, detail string, worse func(a, r float64) bool, sev string) {
 		a, okA := cal.Scalar(id)
-		r, okR := ref.Scalar(id)
+		r, okR := 0.0, false
+		if rt(id) != nil {
+			r, okR = side(id).Scalar(id)
+		}
 		if okA && okR {
 			look(id)
 		}
@@ -1106,15 +1128,24 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 		}
 		if n > 0 {
+			// mine is the part of the effect that is the draft's doing:
+			// where the draft lowered the limit, and where it changed the
+			// maps that are read at a limit the current tune already has,
+			// so that they give more there than before.
 			all, mine := capEffect(cal, rc, cur)
+			grew := u != nil && mineN == 0 && (mine.adv > 0 || mine.lam > 0 || mine.fuel > 0)
 			sev := Warn
-			if mineN > 0 && (minePc >= 10-1e-9 || mine.adv >= 3-1e-6 || mine.lam >= 0.04-1e-9) {
+			if (mineN > 0 && minePc >= 10-1e-9) || mine.adv >= 3-1e-6 || mine.lam >= 0.04-1e-9 {
 				sev = Danger
 			}
 			part := ""
-			if u != nil && mineN == 0 {
+			switch {
+			case u == nil:
+			case grew:
+				part = " The current tune already has the limit that low and the draft lowers it nowhere, but with the draft's changes the maps give more at the limit than they do in the current tune: what the engine gets there is further from the reference than before."
+			case mineN == 0:
 				part = " The current tune already has it that low; the draft lowers it nowhere."
-			} else if u != nil {
+			default:
 				part = fmt.Sprintf(" The draft itself lowers it at %d engine speed(s).", mineN)
 			}
 			effect := " Between the two limits the spark, power-mode and fuel maps of this tune hold nothing that differs from what the reference gives there; other maps read by load were not compared."
@@ -1123,7 +1154,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(sev, model.LoadMax, "Load limit lowered", "The engine load limit is lower than the reference at %d engine speed(s), by up to %.2f g/rev (%.0f %%).%s By its description the calculated load is capped at this value: once the engine takes in more air than that, the ECU still works with the limit. The maps are then read at the limit, and whatever the ECU meters from load, fuel included, stops rising there.%s Whether the engine reaches these loads is something the logs show, not the tune.", n, by, pc, part, effect)
 			alsoFrom(model.SparkBase, model.SparkLearned, model.SparkBaseB, model.SparkLearnedB, model.PEInitial, model.PEFinal, model.PESafe, model.FuelBase)
-			out[len(out)-1].Inherited = u != nil && mineN == 0
+			out[len(out)-1].Inherited = u != nil && mineN == 0 && !grew
 		}
 	}
 
@@ -1131,15 +1162,31 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	// of the checks above has judged is named here. The checks have no
 	// opinion on it, and saying so is better than a silence that reads as
 	// "nothing found".
-	var names, mineNames []string
-	weighty, mineWeighty := false, false
+	//
+	// A map that the reference lacks or holds in another size is compared
+	// with the tune the draft was made from, as in the checks. Those maps
+	// get a list of their own, so that each list says which side it was
+	// compared with.
+	type others struct {
+		names, mineNames     []string
+		weighty, mineWeighty bool
+	}
+	var withRef, withCur others
 	for _, m := range cal.Tune.Maps {
 		if looked[m.ID] {
 			continue
 		}
 		rm := ref.Tune.Map(m.ID)
+		g := &withRef
 		if rm == nil || rm.Rows() != m.Rows() || rm.Cols() != m.Cols() {
-			continue // named above: the reference cannot be compared here
+			if noRef || cur == nil || cur.Tune == nil {
+				continue // named above: the reference cannot be compared here
+			}
+			rm = cur.Tune.Map(m.ID)
+			if rm == nil || rm.Rows() != m.Rows() || rm.Cols() != m.Cols() {
+				continue
+			}
+			g = &withCur
 		}
 		n, most, odd := valueDiff(m.Values(), rm.Values())
 		if n == 0 {
@@ -1161,8 +1208,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			entry = fmt.Sprintf("%s (now off)", dm.Name)
 		}
 		heavy := weightyMap(dm)
-		names = append(names, entry)
-		weighty = weighty || heavy
+		g.names = append(g.names, entry)
+		g.weighty = g.weighty || heavy
 		if cur != nil && cur.Tune != nil {
 			cm := cur.Tune.Map(m.ID)
 			if cm != nil && cm.Rows() == m.Rows() && cm.Cols() == m.Cols() {
@@ -1170,24 +1217,39 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 					continue // the current tune holds the same values
 				}
 			}
-			mineNames = append(mineNames, dm.Name)
-			mineWeighty = mineWeighty || heavy
+			g.mineNames = append(g.mineNames, dm.Name)
+			g.mineWeighty = g.mineWeighty || heavy
 		}
 	}
-	if len(names) > 0 {
+	// The texts name their side themselves, so neither is rewritten.
+	standIn = false
+	if g := withRef; len(g.names) > 0 {
 		known := cur != nil && cur.Tune != nil
 		sev := Info
-		if (known && mineWeighty) || (!known && weighty) || (known && len(mineNames) == 0 && weighty) {
+		if (known && g.mineWeighty) || (!known && g.weighty) || (known && len(g.mineNames) == 0 && g.weighty) {
 			sev = Warn
 		}
 		part := ""
-		if known && len(mineNames) == 0 {
+		if known && len(g.mineNames) == 0 {
 			part = " The current tune already holds all of these differences; the draft changes none of these maps."
 		} else if known {
-			part = fmt.Sprintf(" The draft itself changes %d of them: %s.", len(mineNames), nameList(mineNames, 12))
+			part = fmt.Sprintf(" The draft itself changes %d of them: %s.", len(g.mineNames), nameList(g.mineNames, 12))
 		}
-		add(sev, "", "Other maps differ from the reference", "%d map(s) differ from the reference without a check of their own: %s.%s Nothing here says whether these changes are sound. Open each one in the map view with the reference shown and make sure the change is one you intend.", len(names), nameList(names, 12), part)
-		out[len(out)-1].Inherited = known && len(mineNames) == 0
+		side := "the reference"
+		if noRef {
+			side = "the current tune"
+		}
+		add(sev, "", "Other maps differ from "+side, "%d map(s) differ from %s without a check of their own: %s.%s Nothing here says whether these changes are sound. Open each one in the map view with %s shown and make sure the change is one you intend.", len(g.names), side, nameList(g.names, 12), part, side)
+		out[len(out)-1].Inherited = known && len(g.mineNames) == 0
+	}
+	if g := withCur; len(g.names) > 0 {
+		// Every one of these is a change of the draft: they differ from
+		// the tune it was made from.
+		sev := Info
+		if g.weighty {
+			sev = Warn
+		}
+		add(sev, "", "Other maps differ from the current tune", "%d map(s) that the reference lacks or holds in another size differ from the current tune, which took the place of the reference for them, without a check of their own: %s. Nothing here says whether these changes are sound. Open each one in the map view and make sure the change is one you intend.", len(g.names), nameList(g.names, 12))
 	}
 	return out
 }
@@ -1447,8 +1509,11 @@ type capShift struct {
 // limits is read at the limit of cal, where ref reads it at the load itself.
 // The result is the largest difference between what the maps of cal give at
 // its limit and what the maps of ref give at the loads in between: over all
-// engine speeds (all), and over those at which the limit of cal is also
-// lower than that of cur (mine; every such speed when cur is nil).
+// engine speeds (all), and the part of it that cal adds to cur (mine; all
+// of it when cur is nil). At an engine speed where the limit of cal is
+// lower than that of cur, everything is counted as added. Where cur has the
+// limit that low already, a difference is counted as added when the maps of
+// cal give more of it at the limit than those of cur do.
 //
 // The maps are read the way the model reads them. Engine speeds are taken at
 // every breakpoint involved and at three points between neighbours, loads at
@@ -1488,10 +1553,15 @@ func capEffect(cal, ref, cur *model.Cal) (all, mine capShift) {
 			*dst = v
 		}
 	}
-	for _, rpm := range rpms {
-		la, lr := cal.LoadCap(rpm), ref.LoadCap(rpm)
+	// shift returns what c gives at its limit beyond what ref gives between
+	// the two limits at one engine speed, and whether its limit is lower
+	// than that of ref there at all. The result is kept apart for the two
+	// sets of spark maps, the three power-mode targets and the fuel map.
+	type parts [6]float64
+	shift := func(c *model.Cal, rpm float64) (p parts, lower bool) {
+		la, lr := c.LoadCap(rpm), ref.LoadCap(rpm)
 		if math.IsNaN(la) || math.IsNaN(lr) || !(la < lr-0.005) {
-			continue
+			return p, false
 		}
 		xs := []float64{lr}
 		for _, x := range loads {
@@ -1499,27 +1569,53 @@ func capEffect(cal, ref, cur *model.Cal) (all, mine capShift) {
 				xs = append(xs, x)
 			}
 		}
-		var s capShift
 		for _, x := range xs {
-			for _, set := range [][2]string{{model.SparkBase, model.SparkLearned}, {model.SparkBaseB, model.SparkLearnedB}} {
-				b := at(cal, set[0], rpm, la) - at(ref, set[0], rpm, x)
-				up(&s.adv, b)
-				up(&s.adv, b+at(cal, set[1], rpm, la)-at(ref, set[1], rpm, x))
+			for i, set := range [][2]string{{model.SparkBase, model.SparkLearned}, {model.SparkBaseB, model.SparkLearnedB}} {
+				b := at(c, set[0], rpm, la) - at(ref, set[0], rpm, x)
+				up(&p[i], b)
+				up(&p[i], b+at(c, set[1], rpm, la)-at(ref, set[1], rpm, x))
 			}
-			for _, id := range []string{model.PEInitial, model.PEFinal, model.PESafe} {
-				up(&s.lam, at(cal, id, rpm, la)-at(ref, id, rpm, x))
+			for i, id := range []string{model.PEInitial, model.PEFinal, model.PESafe} {
+				up(&p[2+i], at(c, id, rpm, la)-at(ref, id, rpm, x))
 			}
-			up(&s.fuel, at(ref, model.FuelBase, rpm, x)-at(cal, model.FuelBase, rpm, la))
+			up(&p[5], at(ref, model.FuelBase, rpm, x)-at(c, model.FuelBase, rpm, la))
 		}
-		for _, dst := range []*capShift{&all, &mine} {
-			if dst == &mine && cur != nil {
-				if lu := cur.LoadCap(rpm); math.IsNaN(lu) || !(la < lu-1e-9) {
-					continue
-				}
+		return p, true
+	}
+	field := func(s *capShift, i int) *float64 {
+		switch {
+		case i < 2:
+			return &s.adv
+		case i < 5:
+			return &s.lam
+		}
+		return &s.fuel
+	}
+	// A difference counts as added by cal when it is larger than in cur by
+	// more than a tenth of what the text of the finding shows.
+	margin := parts{0.005, 0.005, 0.00005, 0.00005, 0.00005, 0.005}
+	for _, rpm := range rpms {
+		p, lower := shift(cal, rpm)
+		if !lower {
+			continue
+		}
+		// What of it cal adds: everything where it lowered the limit (or
+		// where cur is not known), otherwise what a group of its maps
+		// gives at the limit beyond what the same maps of cur give there.
+		var before parts
+		lowered := cur == nil
+		if cur != nil {
+			if lu := cur.LoadCap(rpm); !math.IsNaN(lu) && cal.LoadCap(rpm) < lu-1e-9 {
+				lowered = true
+			} else {
+				before, _ = shift(cur, rpm)
 			}
-			up(&dst.adv, s.adv)
-			up(&dst.lam, s.lam)
-			up(&dst.fuel, s.fuel)
+		}
+		for i, v := range p {
+			up(field(&all, i), v)
+			if lowered || v > before[i]+margin[i] {
+				up(field(&mine, i), v)
+			}
 		}
 	}
 	return all, mine
