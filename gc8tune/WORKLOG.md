@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 19:35 UTC.
+Last updated: 2026-12-04, 20:05 UTC.
 
 ## Progress
 
-**About 83 % (estimate).** The figure is points done out of points in the
+**About 84 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -18,7 +18,7 @@ is worked out again; the change is noted under the table.
 |---|---|---|
 | Vendor downloads and scan, file format, 183 map definitions, editor with the three-way overlay, log import, four analyses, draft checks and writer, Bluetooth live link, documents, fixes from the first two review rounds | 79 | done |
 | 1. Third review run: coarse time column, knock event placement, retard already in place | 3 | done |
-| 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | open |
+| 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | done |
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | open |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | open |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | open |
@@ -27,7 +27,7 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **100** | **82 done, rounded to "about 83 %" with the part of step 4 that is already in** |
+| **Total** | **100** | **84 done** |
 
 Changes to the plan: none yet.
 
@@ -408,9 +408,17 @@ current tune's text exactly.
 
    Third run, still open:
 
-   - [ ] Airflow analysis: a wideband logged without the column for the
-     commanded mixture is dropped without a word, and the cell loses
-     airflow where that wideband read lean in power mode. (medium)
+   - [x] Airflow analysis: a wideband logged without the column for the
+     commanded mixture was dropped without a word, and the cell lost
+     airflow where that wideband read lean in power mode. (medium) Fixed:
+     a power-mode wideband reading that cannot be judged (no commanded
+     mixture, or no long-term trim, on that row) sizes nothing but keeps
+     the airflow of the points it falls on, and a warning counts those
+     samples and names the column to add. A commanded mixture of zero is
+     no longer read as an infinitely lean reading. "Use wideband data in
+     power mode" switched off leaves the wideband out altogether, as
+     before; that now gives a warning when the log holds a wideband, and
+     the option and both documents say what is lost with it.
    - [ ] The folder watcher follows symbolic links and can wait on a pipe
      while it holds the session lock. (low/medium)
    - [ ] No limit on the number of columns of a log: a small file with a

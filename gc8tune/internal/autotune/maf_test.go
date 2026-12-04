@@ -720,3 +720,156 @@ func TestMAFVeryLeanPowerModeSamplesHoldTheCell(t *testing.T) {
 		t.Errorf("very rich in power mode: findings %v, left out %v", p.Findings, p.Samples.Rejected)
 	}
 }
+
+// A wideband logged next to the ECU's channels, without the column for the
+// mixture the ECU commanded: the reading cannot be judged, so it sizes
+// nothing. It still keeps airflow from being taken out of the cell it was
+// taken on, and the result says so. Before the fix those samples were dropped
+// as "power mode (open loop)" without a word and the cell lost airflow.
+func TestMAFWidebandThatCannotBeJudgedHoldsTheCell(t *testing.T) {
+	_, cal := synth(t)
+	tbl := cal.Table(model.MAFScale)
+	bias := cal.MAFBiasValue()
+	const cell, nClosed, nOpen = 38, 300, 40
+	split := func(a, b float64) func(int) float64 {
+		return func(i int) float64 {
+			if i < nClosed {
+				return a
+			}
+			return b
+		}
+	}
+	// 300 closed-loop samples with a trim of -6 % and 40 power-mode samples
+	// at the same MAF voltage.
+	build := func(change func(cols map[string]func(int) float64)) *logdata.Log {
+		cols := map[string]func(int) float64{
+			logdata.MAFVolts: konst(tbl.X[cell]),
+			logdata.RPM:      split(4400, 2800),
+			logdata.TPS:      split(22, 100),
+			logdata.Load:     split(0.9, 2.4),
+			logdata.ECT:      konst(90),
+			logdata.STFT: func(i int) float64 {
+				if i < nClosed {
+					return -6 + 0.5*math.Sin(float64(i))
+				}
+				return 0
+			},
+			logdata.LTFT: konst(0),
+		}
+		change(cols)
+		return handLog("wb", nClosed+nOpen, cols)
+	}
+	run := func(l *logdata.Log, opt MAFOptions) (*Proposal, float64) {
+		p, err := MAF(cal, []*logdata.Log{l}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range p.Maps[0].Cells {
+			if c.Col == cell {
+				return p, ((c.New-bias)/(c.Old-bias) - 1) * 100
+			}
+		}
+		return p, 0
+	}
+	const (
+		noTarget = "Wideband reading without the commanded mixture"
+		noTrim   = "Wideband reading without the long-term trim"
+		ignored  = "Wideband data ignored"
+		veryLean = "Wideband read very lean in power mode"
+		label    = "power mode, wideband reading that cannot be judged"
+	)
+	if cal.PE(2800, 2.4, 100) != model.PEOn {
+		t.Fatal("the test log is not in power mode where it should be")
+	}
+
+	// No wideband at all: the closed-loop trims decide, as before.
+	p, pc := run(build(func(map[string]func(int) float64) {}), DefaultMAFOptions())
+	if pc > -5 || hasFinding(p.Findings, noTarget) {
+		t.Errorf("no wideband in the log: cell changes by %+.1f %%, findings %v", pc, findings(p, Warn))
+	}
+
+	for _, tc := range []struct {
+		name     string
+		wideband float64
+		change   func(cols map[string]func(int) float64)
+		finding  string
+	}{
+		{"the commanded mixture is not logged, wideband 0.92", 0.92, func(map[string]func(int) float64) {}, noTarget},
+		{"the commanded mixture is not logged, wideband leaner than any power-mode target", 1.03, func(map[string]func(int) float64) {}, noTarget},
+		{"the commanded mixture is not logged, wideband rich", 0.74, func(map[string]func(int) float64) {}, noTarget},
+		{"the commanded mixture is empty on the power-mode rows", 0.92, func(cols map[string]func(int) float64) {
+			cols[logdata.LambdaTarget] = split(1, math.NaN())
+		}, noTarget},
+		{"the commanded mixture reads zero on the power-mode rows", 0.92, func(cols map[string]func(int) float64) {
+			cols[logdata.LambdaTarget] = func(i int) float64 {
+				if i < nClosed {
+					return 1
+				}
+				if i%2 == 0 {
+					return 0
+				}
+				return math.NaN()
+			}
+		}, noTarget},
+		{"the long-term trim is empty on the power-mode rows", 0.92, func(cols map[string]func(int) float64) {
+			cols[logdata.LambdaTarget] = split(1, 0.80)
+			cols[logdata.LTFT] = split(0, math.NaN())
+		}, noTrim},
+	} {
+		l := build(func(cols map[string]func(int) float64) {
+			cols[logdata.Lambda] = split(1, tc.wideband)
+			tc.change(cols)
+		})
+		p, pc := run(l, DefaultMAFOptions())
+		if pc != 0 {
+			t.Errorf("%s: the cell changes by %+.2f %% (%s)", tc.name, pc, p.Summary)
+		}
+		if !hasFinding(p.Findings, tc.finding) {
+			t.Errorf("%s: no finding %q: %v", tc.name, tc.finding, findings(p, Warn))
+		}
+		if hasFinding(p.Findings, veryLean) || hasFinding(p.Findings, "Wideband data used") {
+			t.Errorf("%s: a reading that cannot be judged was judged: %v", tc.name, findings(p, Warn))
+		}
+		if n := p.Samples.Rejected[label]; n < 30 || n > nOpen {
+			t.Errorf("%s: %d samples counted as %q: %v", tc.name, n, label, p.Samples.Rejected)
+		}
+		if !strings.Contains(p.Summary, "could not be judged") || !strings.Contains(p.Summary, "left alone") {
+			t.Errorf("%s: summary: %s", tc.name, p.Summary)
+		}
+	}
+
+	// The closed-loop trims ask for more airflow: nothing holds that back.
+	l := build(func(cols map[string]func(int) float64) {
+		cols[logdata.Lambda] = split(1, 0.92)
+		cols[logdata.STFT] = func(i int) float64 {
+			if i < nClosed {
+				return 6 + 0.5*math.Sin(float64(i))
+			}
+			return 0
+		}
+	})
+	if p, pc := run(l, DefaultMAFOptions()); pc < 5 || !hasFinding(p.Findings, noTarget) {
+		t.Errorf("trims ask for more airflow: cell changes by %+.1f %%, findings %v", pc, findings(p, Warn))
+	}
+
+	// "Use wideband data in power mode" switched off: the wideband is left
+	// out altogether, which is what the option says, and the result says
+	// that nothing guards the cell then.
+	opt := DefaultMAFOptions()
+	opt.OpenLoop = false
+	l = build(func(cols map[string]func(int) float64) {
+		cols[logdata.Lambda] = split(1, 0.92)
+		cols[logdata.LambdaTarget] = split(1, 0.80)
+	})
+	p, pc = run(l, opt)
+	if pc > -5 {
+		t.Errorf("wideband switched off: cell changes by %+.1f %%", pc)
+	}
+	if !hasFinding(p.Findings, ignored) || hasFinding(p.Findings, noTarget) {
+		t.Errorf("wideband switched off: findings %v", findings(p, Warn))
+	}
+	// Without a wideband in the log the option has nothing to report.
+	if p, _ := run(build(func(map[string]func(int) float64) {}), opt); hasFinding(p.Findings, ignored) {
+		t.Errorf("no wideband in the log: %v", findings(p, Warn))
+	}
+}

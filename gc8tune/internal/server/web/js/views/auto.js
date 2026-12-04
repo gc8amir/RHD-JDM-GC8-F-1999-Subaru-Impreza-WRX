@@ -31,7 +31,7 @@ const OPTIONS = {
     maxAirRate: N('Airflow transient above (share/s)', 'Faster airflow change is treated as a transient.', 0.05),
     minEct: N('Coolant temperature needed (°C)', '0 takes it from the tune\'s warm-up table, at least 70 °C.', 1),
     maxTrim: N('Ignore trims beyond (%)', 'A total trim larger than this is treated as a fault, not as calibration error.', 1),
-    openLoop: B('Use wideband data in power mode', 'Only has an effect when the log carries a wideband lambda channel.'),
+    openLoop: B('Use wideband data in power mode', 'Only has an effect when the log carries a wideband lambda channel. Switched off, the wideband is left out altogether: nothing then keeps airflow from being taken out where it read lean in power mode.'),
     widebandDelay: N('Wideband delay (s)', 'How late the wideband reads compared with the engine.', 0.05),
   },
   knock: {
