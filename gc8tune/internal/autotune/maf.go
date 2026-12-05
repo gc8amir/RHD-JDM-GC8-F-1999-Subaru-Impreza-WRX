@@ -100,7 +100,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	var maxAbsTrim float64
 	var openTrim grid.Accumulator // long-term trim during the power-mode samples
 
-	for _, l := range logs {
+	var side sideRows
+	for _, full := range logs {
+		// Rows that hold no engine channel are set aside; the wideband is
+		// read from the whole log by time further down.
+		l, rows := side.engine(p, full)
 		rpm, tps, ect := l.Get(logdata.RPM), l.Get(logdata.TPS), l.Get(logdata.ECT)
 		volts, air, load := l.Get(logdata.MAFVolts), l.Get(logdata.MAF), l.Get(logdata.Load)
 		stft, ltft := l.Get(logdata.STFT), l.Get(logdata.LTFT)
@@ -136,8 +140,9 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		// one, so that a reading is never halved by the one next to it.
 		var lamW, lamLo, lamHi []float64
 		if hasWB {
-			lamW = l.Shifted(logdata.Lambda, opt.WidebandDelay)
-			lamLo, lamHi = l.ShiftedRange(logdata.Lambda, opt.WidebandDelay)
+			lamW = logdata.Pick(full.Shifted(logdata.Lambda, opt.WidebandDelay), rows)
+			lamLo, lamHi = full.ShiftedRange(logdata.Lambda, opt.WidebandDelay)
+			lamLo, lamHi = logdata.Pick(lamLo, rows), logdata.Pick(lamHi, rows)
 		}
 		// keep notes that a sample speaks against taking airflow out of
 		// the cells it lies on.
@@ -177,11 +182,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			}
 			return false, false
 		}
-		pe := make([]bool, l.Len())
+		pe, modeKnown := make([]bool, l.Len()), make([]bool, l.Len())
 		for i := range pe {
-			pe[i], _ = mode(i)
+			pe[i], modeKnown[i] = mode(i)
 		}
-		edge := peEdges(l, pe)
+		edge := peEdges(l, pe, modeKnown)
 		// Runs of power-mode samples in which the wideband read leaner
 		// than the limit for trims, and in which it read lean at all.
 		var lean, lean4 spell
@@ -222,6 +227,12 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			cold := ect != nil && (nan(ect[i]) || ect[i] < minECT)
 			pos, ok := place(i)
 			inPE, known := mode(i)
+			if known && !inPE {
+				// A sample that is not one of power mode ends a run of lean
+				// power-mode samples. One that says nothing does not.
+				lean.end()
+				lean4.end()
+			}
 			// Is there a wideband reading taken near this moment?
 			near := hasWB && !nan(lamHi[i])
 			if cold && !(ok && pos.Clamped == 0 && near && opt.OpenLoop && (inPE || !known)) {
@@ -322,7 +333,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					// the cells it lies on. Whether it counts is settled
 					// when the run of such samples ends.
 					w := leanest{m, where(pos), lamHi[i], ref, byMap}
-					lean.add(i, pr.dt[i], func(long bool) {
+					lean.add(i, l.Time[i], pr.dt[i], func(long bool) {
 						if cold && (long || !onEdge) {
 							coldLean++
 						}
@@ -344,13 +355,18 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 							}
 						}
 					})
-					lean4.add(i, pr.dt[i], func(long bool) {
+					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
 						if long {
 							keep(slow, pos)
 						}
 					})
 					left("power mode, leaner than the limit for trims")
 					continue
+				}
+				if haveTgt {
+					// Judged against the commanded mixture and not that far
+					// out: a run of very lean samples ends here.
+					lean.end()
 				}
 				// A wideband reading says nothing without the mixture the
 				// ECU commanded at that moment, and it cannot be worked out
@@ -363,6 +379,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						blindNoTarget++
 					} else {
 						blindNoTrim++
+						if (lamHi[i]/tgt-1)*100 <= leanMin {
+							// Not lean as measured: a run of lean samples
+							// ends here.
+							lean4.end()
+						}
 					}
 					left("power mode, wideband reading that cannot be judged")
 					continue
@@ -380,9 +401,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					// lined up well enough to size a correction. Where the
 					// wideband read lean for a while all the same, the
 					// cells in question keep their airflow.
-					if measured > leanMin {
+					if measured <= leanMin {
+						lean4.end()
+					} else {
 						w := leanest{measured, where(pos), lam, tgt, false}
-						lean4.add(i, pr.dt[i], func(long bool) {
+						lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
 							if long {
 								keep(slow, pos)
 								slowN++
@@ -408,12 +431,14 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					}
 					continue
 				}
-				if measured > leanMin {
+				if measured <= leanMin {
+					lean4.end()
+				} else {
 					// Sized below. Lean for a while, it also keeps the cells
 					// it lies on from losing airflow, whatever the other
 					// samples of those cells average.
 					w := leanest{measured, where(pos), lam, tgt, false}
-					lean4.add(i, pr.dt[i], func(long bool) {
+					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
 						if long {
 							keep(slow, pos)
 							slowN++
@@ -844,6 +869,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	if coldLean > 0 {
 		p.find(Info, "Wideband read lean before the engine was warm", "%d of the lean power-mode samples named above were taken with the coolant below %.0f °C. Nothing is sized from a sample of an engine that is not warm, because the ECU enriches the mixture then. A lean wideband in power mode counts there as it does anywhere else: the points of the curve those samples fall on lose no airflow. If the log starts with a cold start, bear in mind that a wideband controller does not measure the mixture while its sensor heats up, and what it puts out then can look like a lean reading.", coldLean, minECT)
 	}
+	side.report(p, true)
 	if noReading > 0 {
 		p.find(Warn, "Power-mode samples without a wideband reading", "%d power-mode sample(s) of logs that hold a wideband column have no wideband reading within %.1f s of their moment. Nothing is known about the mixture there, so they were left out like the power-mode samples of a log without a wideband: nothing checks the points of the curve they fall on against the wideband.", noReading, logdata.Bridge)
 	}

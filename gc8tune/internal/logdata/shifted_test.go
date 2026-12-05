@@ -167,3 +167,106 @@ func TestShiftedRangeStaysInItsRecording(t *testing.T) {
 		}
 	}
 }
+
+// A log into which a wideband log was merged by time: the rows of the ECU
+// alternate with rows that hold the wideband reading and nothing else, and
+// the file was stopped and started again half way. Without the rows that
+// hold no engine channel the log is what the ECU's logger wrote; the
+// wideband is read from the whole log by time and picked for those rows.
+func TestEngineRows(t *testing.T) {
+	const n = 40
+	l := &Log{Name: "merged", TimeEstimated: true, Warnings: []string{"a note"}}
+	l.Time = make([]float64, 2*n)
+	l.Gap = make([]bool, 2*n)
+	l.Restart = make([]bool, 2*n)
+	rpm, maf, lam, other := make([]float64, 2*n), make([]float64, 2*n), make([]float64, 2*n), make([]float64, 2*n)
+	for i := 0; i < n; i++ {
+		at := float64(i) * 0.1
+		if i >= n/2 {
+			at += 100 // the second recording
+		}
+		l.Time[2*i], l.Time[2*i+1] = at, at+0.04
+		rpm[2*i], rpm[2*i+1] = 3000+float64(i), math.NaN()
+		maf[2*i], maf[2*i+1] = 2+float64(i)*0.01, math.NaN()
+		lam[2*i], lam[2*i+1] = math.NaN(), 0.8+float64(i)*0.001
+		other[2*i], other[2*i+1] = math.NaN(), 7
+	}
+	// The break falls between the two sources' rows: it is flagged on the
+	// first row after it, which is an ECU row here.
+	l.Gap[n], l.Restart[n] = true, true
+	// One ECU row lost its engine speed but kept its MAF voltage: still an
+	// engine row. One lost both: no engine row.
+	rpm[10] = math.NaN()
+	rpm[20], maf[20] = math.NaN(), math.NaN()
+	l.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: rpm})
+	l.Add(&Channel{Name: "MAF Voltage", Key: MAFVolts, Data: maf})
+	l.Add(&Channel{Name: "Lambda", Key: Lambda, Data: lam})
+	l.Add(&Channel{Name: "EGT", Data: other})
+
+	e, rows := l.EngineRows()
+	if e == l || len(rows) != n-1 || e.Len() != n-1 {
+		t.Fatalf("%d rows left of %d, list of %d", e.Len(), 2*n, len(rows))
+	}
+	if !e.TimeEstimated || len(e.Warnings) != 1 || e.Name != "merged" || len(e.Channels) != 4 {
+		t.Errorf("what belongs to the log was not carried over: %+v", e)
+	}
+	for k, i := range rows {
+		if i%2 != 0 || i == 20 {
+			t.Fatalf("row %d of the log is among the engine rows", i)
+		}
+		if e.Time[k] != l.Time[i] || !same(e.Get(RPM)[k], rpm[i]) || !same(e.Get(MAFVolts)[k], maf[i]) || !math.IsNaN(e.Get(Lambda)[k]) {
+			t.Fatalf("engine row %d is not row %d of the log", k, i)
+		}
+		wantBreak := i == n
+		if e.Gap[k] != wantBreak || e.Restarts(k) != wantBreak {
+			t.Errorf("engine row %d (row %d of the log): break %v, restart %v, want %v", k, i, e.Gap[k], e.Restarts(k), wantBreak)
+		}
+	}
+	// The wideband, read from the whole log at the time of each engine row
+	// and picked: every engine row away from the break has a value, read
+	// between the two wideband rows around it.
+	w := Pick(l.Shifted(Lambda, 0), rows)
+	for k, i := range rows {
+		if i == 0 || i == n {
+			continue // no reading before the first row of a recording
+		}
+		if math.IsNaN(w[k]) || math.Abs(w[k]-(0.8+float64(i/2)*0.001)) > 0.001 {
+			t.Errorf("engine row %d (row %d of the log): wideband %v", k, i, w[k])
+		}
+	}
+
+	// A break that is flagged on a row that is set aside counts for the
+	// next engine row.
+	l.Gap[n], l.Restart[n] = false, false
+	l.Gap[n-1], l.Restart[n-1] = true, true
+	e, rows = l.EngineRows()
+	for k, i := range rows {
+		if want := i == n; e.Gap[k] != want || e.Restarts(k) != want {
+			t.Errorf("break on a row that was set aside: engine row %d (row %d of the log): break %v, restart %v", k, i, e.Gap[k], e.Restarts(k))
+		}
+	}
+
+	// A log that has no such row comes back as it is, as does one without
+	// any engine channel and one whose engine channels are empty.
+	plain := &Log{Time: []float64{0, 0.1}, Gap: make([]bool, 2)}
+	plain.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: []float64{800, 810}})
+	plain.Add(&Channel{Name: "Lambda", Key: Lambda, Data: []float64{math.NaN(), 1}})
+	if e, rows := plain.EngineRows(); e != plain || rows != nil {
+		t.Error("a log with an engine reading on every row was copied")
+	}
+	bare := &Log{Time: []float64{0, 0.1}, Gap: make([]bool, 2)}
+	bare.Add(&Channel{Name: "Lambda", Key: Lambda, Data: []float64{math.NaN(), 1}})
+	if e, rows := bare.EngineRows(); e != bare || rows != nil {
+		t.Error("a log without engine channels was copied")
+	}
+	empty := &Log{Time: []float64{0, 0.1}, Gap: make([]bool, 2)}
+	empty.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: []float64{math.NaN(), math.NaN()}})
+	if e, rows := empty.EngineRows(); e != empty || rows != nil {
+		t.Error("a log whose engine channels are empty was copied")
+	}
+	if v := []float64{1, 2, 3}; len(Pick(v, nil)) != 3 || Pick(nil, []int{0}) != nil || Pick(v, []int{2, 0})[0] != 3 {
+		t.Error("Pick")
+	}
+}
+
+func same(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }

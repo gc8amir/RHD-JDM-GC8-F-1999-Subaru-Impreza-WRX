@@ -130,7 +130,11 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		}
 		return nil
 	}
-	for _, l := range logs {
+	var side sideRows
+	defer func() { side.report(p, false) }()
+	for _, full := range logs {
+		// Rows that hold no engine channel are set aside.
+		l, _ := side.engine(p, full)
 		rpm, load := l.Get(logdata.RPM), l.Get(logdata.Load)
 		kn, fine, iam := filled(l.Get(logdata.Knock)), filled(l.Get(logdata.FineKnock)), filled(l.Get(logdata.IAM))
 		ect, iat := filled(l.Get(logdata.ECT)), l.Get(logdata.IAT)

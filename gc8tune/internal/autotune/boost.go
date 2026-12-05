@@ -103,7 +103,11 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	satLo, satHi := math.Inf(1), math.Inf(-1)
 	var targetFromTune int
 
-	for _, l := range logs {
+	var side sideRows
+	defer func() { side.report(p, false) }()
+	for _, full := range logs {
+		// Rows that hold no engine channel are set aside.
+		l, _ := side.engine(p, full)
 		rpm, tps, mapv := l.Get(logdata.RPM), l.Get(logdata.TPS), l.Get(logdata.MAP)
 		baro, iat := l.Get(logdata.Baro), l.Get(logdata.IAT)
 		tgt, duty, integ := l.Get(logdata.BoostTarget), l.Get(logdata.WGDuty), l.Get(logdata.WGIntegral)

@@ -245,32 +245,56 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 // mixture; half a second of them cannot.
 const spellMin = 0.5
 
-// spell follows a run of consecutive samples that share a condition, such
-// as the wideband reading lean in power mode. When the run ends, each of
-// its samples is told whether the run lasted at least spellMin seconds.
-// What a sample makes of that is its own business: one taken in steady
-// running usually counts whatever the answer.
+// timeSlack is what two lengths of time may differ by and still count as
+// the same, in seconds. Times in a log are sums and differences of decimal
+// fractions, which do not come out exact: five samples of 0.1 s must not
+// fall short of half a second by a rounding error.
+const timeSlack = 1e-6
+
+// spellGap is how long, in seconds, a run of samples that share a condition
+// survives without one of its samples. Samples in between that say nothing
+// about the condition (an empty field, a sample that cannot be placed or
+// judged) do not end the run; a longer silence does.
+const spellGap = 0.5
+
+// spell follows a run of samples that share a condition, such as the
+// wideband reading lean in power mode. When the run ends, each of its
+// samples is told whether the run lasted at least spellMin seconds. What a
+// sample makes of that is its own business: one taken in steady running
+// usually counts whatever the answer.
+//
+// A run ends when its owner says so (end), which it does at a sample that
+// shows the condition is over and at a break in the recording, or when more
+// than spellGap seconds pass without a sample of the run. Samples that say
+// nothing either way are simply not added.
 type spell struct {
-	last int // the last sample of the run
+	last int     // the last sample of the run
+	to   float64 // where the run reaches to: the time of its last sample plus what that sample stands for
 	dur  float64
 	rows []func(long bool)
 }
 
-// add puts sample i, which stands for dt seconds, into the run. A sample
-// that does not follow the last one starts a new run. A sample is added
-// once.
-func (s *spell) add(i int, dt float64, settle func(long bool)) {
-	if len(s.rows) > 0 && s.last != i-1 {
-		s.end()
+// add puts sample i, taken at time at and standing for dt seconds, into the
+// run. A sample is added once.
+func (s *spell) add(i int, at, dt float64, settle func(long bool)) {
+	if len(s.rows) > 0 && i != s.last+1 {
+		// Samples in between said nothing. A short silence is part of the
+		// run; a long one ends it.
+		switch silent := at - s.to; {
+		case silent > spellGap+timeSlack:
+			s.end()
+		case silent > 0:
+			s.dur += silent
+		}
 	}
-	s.last = i
+	s.last, s.to = i, at+dt
 	s.dur += dt
 	s.rows = append(s.rows, settle)
 }
 
 // end closes the run, if there is one, and settles its samples.
 func (s *spell) end() {
-	long := s.dur >= spellMin
+	long := s.dur >= spellMin-timeSlack
 	for _, settle := range s.rows {
 		settle(long)
 	}
@@ -290,35 +314,95 @@ const leanMin = 4.0
 const peEdge = 0.3
 
 // peEdges marks the samples of power mode that lie within peEdge seconds of
-// the start or the end of their run of power mode. A run that starts with
-// the recording has no start in this sense, and one that ends with it no
-// end: nothing changed there.
-func peEdges(l *logdata.Log, pe []bool) []bool {
+// the start or the end of their run of power mode. pe says whether a sample
+// is one of power mode, known whether the log shows that at all. A run
+// starts after a sample that is known not to be power mode and ends before
+// the next such sample; samples whose mode is not known lie inside a run or
+// outside it without ending it, and are not marked themselves. A run that
+// starts with the recording has no start in this sense, and one that ends
+// with it no end: nothing changed there.
+func peEdges(l *logdata.Log, pe, known []bool) []bool {
 	n := len(pe)
 	out := make([]bool, n)
-	for i := 0; i < n; {
-		if !pe[i] {
-			i++
-			continue
+	for a := 0; a < n; {
+		// One recording: samples a..b-1.
+		b := a + 1
+		for b < n && !l.Gap[b] {
+			b++
 		}
-		j := i
-		for j+1 < n && pe[j+1] && !l.Gap[j+1] {
-			j++
-		}
-		// The run is samples i..j.
-		startsInside := i > 0 && !l.Gap[i]
-		endsInside := j+1 < n && !l.Gap[j+1]
-		for k := i; k <= j; k++ {
-			if startsInside && l.Time[k]-l.Time[i] < peEdge {
-				out[k] = true
-			}
-			if endsInside && l.Time[j]-l.Time[k] < peEdge {
-				out[k] = true
+		// The samples of it whose mode is known, in order.
+		var ks []int
+		for i := a; i < b; i++ {
+			if known[i] {
+				ks = append(ks, i)
 			}
 		}
-		i = j + 1
+		for u := 0; u < len(ks); {
+			if !pe[ks[u]] {
+				u++
+				continue
+			}
+			v := u
+			for v+1 < len(ks) && pe[ks[v+1]] {
+				v++
+			}
+			// The run is the known samples ks[u]..ks[v].
+			startsInside, endsInside := u > 0, v+1 < len(ks)
+			first, last := l.Time[ks[u]], l.Time[ks[v]]
+			for _, k := range ks[u : v+1] {
+				if startsInside && l.Time[k]-first < peEdge {
+					out[k] = true
+				}
+				if endsInside && last-l.Time[k] < peEdge {
+					out[k] = true
+				}
+			}
+			u = v + 1
+		}
+		a = b
 	}
 	return out
+}
+
+// sideRows counts the rows that were set aside because they hold no engine
+// channel: see logdata.Log.EngineRows.
+type sideRows struct {
+	rows, logs int
+	name       string // the first such log
+}
+
+// engine returns the log an analysis goes through, which is the log without
+// such rows, and the row of the full log each of its rows is. The rows that
+// were set aside are counted as samples that were left out.
+func (s *sideRows) engine(p *Proposal, full *logdata.Log) (*logdata.Log, []int) {
+	l, rows := full.EngineRows()
+	if rows == nil {
+		return l, nil
+	}
+	k := full.Len() - l.Len()
+	s.rows += k
+	s.logs++
+	if s.name == "" {
+		s.name = full.Name
+	}
+	p.Samples.Total += k
+	if p.Samples.Rejected == nil {
+		p.Samples.Rejected = map[string]int{}
+	}
+	p.Samples.Rejected["row without an engine channel"] += k
+	return l, rows
+}
+
+// report says that rows were set aside, and what became of what they hold.
+func (s *sideRows) report(p *Proposal, wideband bool) {
+	if s.rows == 0 {
+		return
+	}
+	what := "Nothing on those rows is used by this analysis."
+	if wideband {
+		what = "A wideband reading on one of those rows is still used, at the time of its own row; nothing else on them is."
+	}
+	p.find(Info, "Rows without an engine channel", "%d row(s) in %d log(s) (%s is one) hold no reading of engine speed, load, airflow, MAF voltage or throttle. A log has such rows when a second log, a wideband controller's for example, was merged into it by time. They were set aside, and the analysis went through the rows of the engine channels as the ECU's logger wrote them. %s", s.rows, s.logs, s.name, what)
 }
 
 // active reports, for each sample, whether a channel is moving: its range

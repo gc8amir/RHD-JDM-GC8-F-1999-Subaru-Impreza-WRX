@@ -190,6 +190,86 @@ func (l *Log) Rate(key string) []float64 {
 	return out
 }
 
+// EngineRows returns the log without the rows that hold no reading of any
+// channel a sample is placed with (engine speed, load, mass airflow, MAF
+// voltage, throttle), and for each row that is left the number of its row
+// in l. A log into which a second log was merged by time has such rows: the
+// readings of the second source, a wideband controller for example, sit on
+// rows of their own between the rows of the ECU. To an analysis that goes
+// from row to row they are holes in every engine channel: no rate of change
+// can be worked out next to one, and nothing lasts longer than one row.
+// Without them the log is what the ECU's logger wrote.
+//
+// A log that has no such row is returned as it is, with a nil list. What a
+// channel shows on a row that was taken out is not in the result: read such
+// a channel from l by time (Shifted, ShiftedRange) and take the rows with
+// Pick.
+func (l *Log) EngineRows() (*Log, []int) {
+	n := l.Len()
+	var cols [][]float64
+	for _, k := range []string{RPM, Load, MAF, MAFVolts, TPS} {
+		if v := l.Get(k); v != nil {
+			cols = append(cols, v)
+		}
+	}
+	if len(cols) == 0 {
+		return l, nil
+	}
+	rows := make([]int, 0, n)
+	for i := 0; i < n; i++ {
+		for _, v := range cols {
+			if !math.IsNaN(v[i]) {
+				rows = append(rows, i)
+				break
+			}
+		}
+	}
+	if len(rows) == n || len(rows) == 0 {
+		return l, nil
+	}
+	out := &Log{Name: l.Name, Warnings: l.Warnings, TimeEstimated: l.TimeEstimated}
+	out.Time = make([]float64, len(rows))
+	out.Gap = make([]bool, len(rows))
+	if l.Restart != nil {
+		out.Restart = make([]bool, len(rows))
+	}
+	for k, i := range rows {
+		out.Time[k] = l.Time[i]
+		if k == 0 {
+			// The first row that is left is where the log starts.
+			continue
+		}
+		// A break anywhere since the row before is a break before this row.
+		for j := rows[k-1] + 1; j <= i; j++ {
+			if l.Gap != nil && l.Gap[j] {
+				out.Gap[k] = true
+			}
+			if l.Restarts(j) {
+				out.Restart[k] = true
+			}
+		}
+	}
+	for _, c := range l.Channels {
+		cc := *c
+		cc.Data = Pick(c.Data, rows)
+		out.Add(&cc)
+	}
+	return out, rows
+}
+
+// Pick returns the values of v on the given rows. With a nil list, or
+// without v, it returns v as it is.
+func Pick(v []float64, rows []int) []float64 {
+	if v == nil || rows == nil {
+		return v
+	}
+	out := make([]float64, len(rows))
+	for k, i := range rows {
+		out[k] = v[i]
+	}
+	return out
+}
+
 // Bridge is the longest time, in seconds, between two readings of a channel
 // across which Shifted reads a value, and the furthest a reading may lie
 // from a moment and still be counted as taken near it by ShiftedRange. A

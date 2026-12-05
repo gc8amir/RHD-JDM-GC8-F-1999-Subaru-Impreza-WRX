@@ -24,24 +24,67 @@ func TestSpellSettlesEachSampleWhenTheRunEnds(t *testing.T) {
 			}
 		}
 	}
+	// add puts in row i of a log written ten times a second.
+	add := func(i int, name string) { s.add(i, float64(i)*0.1, 0.1, note(name)) }
+	check := func(what, want string) {
+		t.Helper()
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: got %v, want %s", what, got, want)
+		}
+		got = nil
+	}
 	// Three samples in a row, 0.3 s in all: a short run.
-	s.add(10, 0.1, note("a"))
-	s.add(11, 0.1, note("b"))
-	s.add(12, 0.1, note("c"))
+	add(10, "a")
+	add(11, "b")
+	add(12, "c")
 	if len(got) != 0 {
 		t.Fatalf("settled before the run ended: %v", got)
 	}
-	// A sample that does not follow the last one starts a new run, which
+	// More than spellGap later the next sample starts a new run, which
 	// lasts 0.6 s.
 	for i := 20; i < 26; i++ {
-		s.add(i, 0.1, note("d"))
+		add(i, "d")
 	}
 	s.end()
 	s.end() // nothing left
-	want := "a:short b:short c:short d:long d:long d:long d:long d:long d:long"
-	if strings.Join(got, " ") != want {
-		t.Errorf("got %v, want %s", got, want)
-	}
+	check("two runs", "a:short b:short c:short d:long d:long d:long d:long d:long d:long")
+
+	// Rows in between that say nothing do not end a run, and the time they
+	// stand for is part of it: rows 30, 32 and 34 with rows 31 and 33 not
+	// added span 0.5 s.
+	add(30, "e")
+	add(32, "e")
+	add(34, "e")
+	s.end()
+	check("a run with rows that say nothing in it", "e:long e:long e:long")
+
+	// The same three rows with the owner ending the run at rows 31 and 33,
+	// which show the condition is over: three runs of one row each.
+	add(30, "f")
+	s.end()
+	add(32, "f")
+	s.end()
+	add(34, "f")
+	s.end()
+	check("a run ended by its owner", "f:short f:short f:short")
+
+	// A silence of exactly spellGap is still one run; a longer one is not.
+	add(40, "g")
+	add(46, "g") // 0.5 s after row 40 ended
+	s.end()
+	check("a silence of half a second", "g:long g:long")
+	add(40, "h")
+	add(47, "h")
+	s.end()
+	check("a silence of more than half a second", "h:short h:short")
+
+	// Rows that follow each other are one run whatever their times say: a
+	// pause in the log that is no break in the recording counts for what
+	// the rows stand for, not for the pause.
+	s.add(50, 5.0, 0.1, note("i"))
+	s.add(51, 8.0, 0.1, note("i"))
+	s.end()
+	check("two rows either side of a pause", "i:short i:short")
 }
 
 func TestPEEdges(t *testing.T) {
@@ -50,24 +93,47 @@ func TestPEEdges(t *testing.T) {
 	// before row 60), and again from row 60 to the end.
 	n := 80
 	l := &logdata.Log{Time: make([]float64, n), Gap: make([]bool, n)}
-	pe := make([]bool, n)
+	pe, known := make([]bool, n), make([]bool, n)
 	for i := range pe {
 		l.Time[i] = float64(i) * 0.1
 		pe[i] = i < 5 || i >= 20 && i < 40 || i >= 50
+		known[i] = true
 	}
 	l.Gap[60] = true
-	edge := peEdges(l, pe)
 	want := map[int]bool{
 		2: true, 3: true, 4: true, // about to end
 		20: true, 21: true, 22: true, // just entered
 		37: true, 38: true, 39: true, // about to end
 		50: true, 51: true, 52: true, // just entered; the recording ends at 59
 	}
-	for i := range edge {
-		if edge[i] != want[i] {
-			t.Errorf("row %d: edge %v, want %v", i, edge[i], want[i])
+	check := func(what string, edge []bool) {
+		t.Helper()
+		for i := range edge {
+			if edge[i] != want[i] {
+				t.Errorf("%s, row %d: edge %v, want %v", what, i, edge[i], want[i])
+			}
 		}
 	}
+	check("every row known", peEdges(l, pe, known))
+
+	// Rows whose mode is not known do not end a run of power mode and are
+	// not marked themselves: rows 25-29 inside the second run, row 45
+	// between two runs, and every second row of the last recording.
+	for _, i := range []int{25, 26, 27, 28, 29, 45, 61, 63, 65, 67, 69} {
+		pe[i], known[i] = false, false
+	}
+	check("some rows not known", peEdges(l, pe, known))
+
+	// A run that begins after rows whose mode is not known, with no row
+	// before them that is known not to be power mode, starts with the
+	// recording as far as the log shows: rows 0-9 unknown, power mode from
+	// row 10, closed loop from row 30.
+	for i := range pe {
+		pe[i], known[i] = i >= 10 && i < 30, i >= 10
+	}
+	l.Gap[60] = false
+	want = map[int]bool{27: true, 28: true, 29: true}
+	check("unknown rows before the first run", peEdges(l, pe, known))
 }
 
 // pullAtOnePoint builds a drive logged ten times a second: 30 s of
