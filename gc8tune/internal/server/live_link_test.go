@@ -466,3 +466,160 @@ func TestROMIdIsComparedWithTheTuneThatIsOpenNow(t *testing.T) {
 	}
 	a.must("POST", "/api/live/disconnect", nil, nil)
 }
+
+// stuckPort is a simulated ECU behind a port whose writes can stop coming
+// back, as a write to a serial port can when the Bluetooth link behind it is
+// gone. A stuck write stays stuck until the test lets it go, whether the port
+// is closed or not: what a real port does then was not examined on hardware,
+// and the next link must not depend on it.
+type stuckPort struct {
+	*ssm.SimECU
+	stuck   atomic.Bool
+	waiting atomic.Int32 // writes that got stuck
+	closed  atomic.Int32
+	letGo   chan struct{}
+	once    sync.Once
+}
+
+func newStuckPort() *stuckPort {
+	p := &stuckPort{SimECU: ssm.NewSimECU(), letGo: make(chan struct{})}
+	p.Echo = true
+	return p
+}
+
+func (p *stuckPort) Write(b []byte) (int, error) {
+	if p.stuck.Load() {
+		p.waiting.Add(1)
+		<-p.letGo
+	}
+	return p.SimECU.Write(b)
+}
+
+func (p *stuckPort) Close() error {
+	p.closed.Add(1)
+	return p.SimECU.Close()
+}
+
+// stick makes the next request written to the port stay on the wire, and
+// waits until one does.
+func (p *stuckPort) stick(t *testing.T, name string) {
+	t.Helper()
+	p.stuck.Store(true)
+	if !within(5*time.Second, func() bool { return p.waiting.Load() > 0 }) {
+		t.Fatalf("set-up: no request was written to %s", name)
+	}
+}
+
+// release lets every stuck write go on.
+func (p *stuckPort) release() { p.once.Do(func() { close(p.letGo) }) }
+
+// within reports whether ok becomes true within d.
+func within(d time.Duration, ok func() bool) bool {
+	deadline := time.Now().Add(d)
+	for !ok() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+// codesWithin asks for the trouble codes and waits at most d for the answer.
+// It returns the status of the answer (0 when none came) and the message of
+// a refusal.
+func codesWithin(a *app, d time.Duration) (int, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", a.ts.URL+"/api/live/codes", nil)
+	if err != nil {
+		return 0, err.Error()
+	}
+	req.Header.Set("X-GC8-Token", "test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, ""
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Error string `json:"error"`
+	}
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out.Error
+}
+
+// A request that does not come back holds the lock of its link's port.
+// Disconnect gives up on such a reader after LinkWait. The link connected
+// next must not wait for it: it reads, and its trouble codes can be read.
+// The port of the reader that was given up is closed, so that it can be
+// opened again.
+func TestRequestThatDoesNotComeBackHoldsUpNothingOfTheNextLink(t *testing.T) {
+	ports := map[string]*stuckPort{"COM7": newStuckPort(), "COM8": newStuckPort()}
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 300 * time.Millisecond
+		cfg.OpenPort = func(name string) (ssm.Port, error) {
+			if p := ports[name]; p != nil {
+				return p, nil
+			}
+			return nil, os.ErrNotExist
+		}
+	})
+	// Registered after the app's own clean-up, so it runs first.
+	t.Cleanup(func() {
+		for _, p := range ports {
+			p.release()
+		}
+	})
+	first := ports["COM7"]
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7"}, nil)
+	waitLink(t, a, "the first link", func(s linkStatus) bool { return s.State == "on" && s.Polls >= 2 })
+	first.stick(t, "COM7")
+	var st linkStatus
+	a.must("POST", "/api/live/disconnect", nil, &st)
+	if st.State != "off" {
+		t.Fatalf("set-up: after Disconnect the link reads %+v", st)
+	}
+	if !within(time.Second, func() bool { return first.closed.Load() > 0 }) {
+		t.Error("Disconnect gave up on a reader whose request does not come back and left its port open: that port cannot be connected again")
+	}
+
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM8"}, nil)
+	if !within(3*time.Second, func() bool {
+		st = linkStatus{}
+		a.must("GET", "/api/live/status", nil, &st)
+		return st.State == "on" && st.Polls >= 2
+	}) {
+		t.Errorf("the link connected next has read nothing in 3 s (%+v): it waits for the request of the link before it, which does not come back", st)
+	}
+	if code, msg := codesWithin(a, 2*time.Second); code != 200 {
+		t.Errorf("\"Read trouble codes\" on the link connected next: answered %d %q (0 is no answer in 2 s), not the codes", code, msg)
+	}
+	a.must("POST", "/api/live/disconnect", nil, nil)
+}
+
+// "Read trouble codes" waits for the request on the wire. When that request
+// does not come back, it waits no longer than Disconnect would, and the
+// answer says why the codes were not read.
+func TestTroubleCodesAreNotWaitedForBehindARequestThatDoesNotComeBack(t *testing.T) {
+	port := newStuckPort()
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 300 * time.Millisecond
+		cfg.OpenPort = func(string) (ssm.Port, error) { return port, nil }
+	})
+	t.Cleanup(port.release) // runs before the app's own clean-up
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7"}, nil)
+	waitLink(t, a, "the link", func(s linkStatus) bool { return s.State == "on" && s.Polls >= 2 })
+	if code, msg := codesWithin(a, 2*time.Second); code != 200 {
+		t.Fatalf("set-up: trouble codes on a link that answers: %d %q", code, msg)
+	}
+	port.stick(t, "COM7")
+	t0 := time.Now()
+	code, msg := codesWithin(a, 2*time.Second)
+	switch {
+	case code == 0:
+		t.Errorf("\"Read trouble codes\" behind a request that does not come back has not answered after %v: it waits for that request without a limit", time.Since(t0).Round(time.Millisecond))
+	case code != 422 || !strings.Contains(msg, "has not come back"):
+		t.Errorf("\"Read trouble codes\" behind a request that does not come back: answered %d %q, not a refusal that says why", code, msg)
+	}
+	a.must("POST", "/api/live/disconnect", nil, nil)
+}

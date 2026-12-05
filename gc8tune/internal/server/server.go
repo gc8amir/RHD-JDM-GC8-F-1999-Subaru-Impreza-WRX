@@ -48,7 +48,7 @@ type Config struct {
 	Token         string                              // secret the browser must present; generated when empty
 	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
 	WatchInterval time.Duration                       // how often the log folder is looked at
-	LinkWait      time.Duration                       // how long Disconnect waits for the live link to let go of its port
+	LinkWait      time.Duration                       // how long Disconnect, or a request for the trouble codes, waits for the live link to let go of its port
 	ReadWait      time.Duration                       // how long a file of the watched folder may take to read
 	ReadFile      func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
 	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
@@ -1162,7 +1162,7 @@ func (sv *Server) hRecord(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) hCodes(w http.ResponseWriter, r *http.Request) {
-	codes, err := sv.live.readCodes()
+	codes, err := sv.live.readCodes(sv.cfg.LinkWait)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

@@ -117,17 +117,43 @@ type recording struct {
 	params []ssm.Param
 }
 
+// wireLock is the lock of one link's port: one request on the wire at a time.
+type wireLock chan struct{}
+
+func newWireLock() wireLock { return make(wireLock, 1) }
+
+func (w wireLock) lock()   { w <- struct{}{} }
+func (w wireLock) unlock() { <-w }
+
+// lockWithin takes the lock, or gives up after d and reports false.
+func (w wireLock) lockWithin(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case w <- struct{}{}:
+		return true
+	case <-t.C:
+		return false
+	}
+}
+
 type live struct {
 	mu     sync.Mutex
 	st     liveStatus
 	client *ssm.Client
-	link   sync.Mutex // one request on the wire at a time
 	info   *ssm.ECUInfo
 	plan   *ssm.Plan
 	stop   chan struct{}
 	ended  chan struct{}
 	subs   map[chan []byte]bool
 	rec    *recording
+	// wire is the lock of the current link's port. Every link has a lock of
+	// its own: a request of a link that was given up, stuck on a port that
+	// does not come back, holds up nothing of the link connected after it.
+	wire wireLock
+	// closePort closes the port of the current link, once. Disconnect uses
+	// it when the link's reader does not let go of the port in time.
+	closePort func()
 	// lastRec outlives the link it was made on: the status of a link that
 	// is off still says what became of its recording.
 	lastRec *lastRecording
@@ -290,6 +316,9 @@ func (sv *Server) connect(req connectRequest) error {
 		}
 		var port ssm.Port
 		var err error
+		// closeNow closes the port once, whoever comes first: this loop, or
+		// Disconnect when this loop does not let go of the port in time.
+		var closeNow func()
 		// This loop runs on its own, outside any request. A fault in it
 		// (an answer from the ECU the code does not expect, say) ends the
 		// link, not the program.
@@ -299,7 +328,9 @@ func (sv *Server) connect(req connectRequest) error {
 				return
 			}
 			log.Printf("internal error on the live link: %v\n%s", v, debug.Stack())
-			if port != nil {
+			if closeNow != nil {
+				closeNow()
+			} else if port != nil {
 				port.Close()
 			}
 			fail(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
@@ -336,12 +367,17 @@ func (sv *Server) connect(req connectRequest) error {
 		}
 		// Opening can take long (a Bluetooth port whose device is not
 		// there). If the link was given up meanwhile, the port is closed
-		// again and nothing is said.
+		// again and nothing is said. Otherwise the link keeps a way to
+		// close it, for Disconnect.
+		closeNow = sync.OnceFunc(func() { port.Close() })
 		l.mu.Lock()
 		mine := current()
+		if mine {
+			l.closePort = closeNow
+		}
 		l.mu.Unlock()
 		if !mine {
-			port.Close()
+			closeNow()
 			return
 		}
 		client := ssm.NewClient(port)
@@ -349,14 +385,14 @@ func (sv *Server) connect(req connectRequest) error {
 		for try := 0; try < 3 && info == nil; try++ {
 			select {
 			case <-stop:
-				port.Close()
+				closeNow()
 				return
 			default:
 			}
 			info, err = client.Init()
 		}
 		if err != nil {
-			port.Close()
+			closeNow()
 			if errors.Is(err, ssm.ErrNoAnswer) {
 				fail("The port opened, but the ECU did not answer. Check that the ignition is on, that the tuner is plugged into the diagnostic connector, and that this is the tuner's outgoing port (Windows creates two).")
 			} else {
@@ -384,13 +420,13 @@ func (sv *Server) connect(req connectRequest) error {
 			}
 		}
 		if len(chosen) == 0 {
-			port.Close()
+			closeNow()
 			fail("The ECU answered, but reports none of the requested values as supported.")
 			return
 		}
 		plan, err := ssm.NewPlan(chosen)
 		if err != nil {
-			port.Close()
+			closeNow()
 			fail(err.Error())
 			return
 		}
@@ -403,13 +439,14 @@ func (sv *Server) connect(req connectRequest) error {
 		for _, p := range ssm.Available(info, true) {
 			st.Available = append(st.Available, paramView(p))
 		}
+		wire := newWireLock()
 		l.mu.Lock()
 		if !current() {
 			l.mu.Unlock()
-			port.Close()
+			closeNow()
 			return
 		}
-		l.st, l.client, l.info, l.plan = st, client, info, plan
+		l.st, l.client, l.info, l.plan, l.wire = st, client, info, plan, wire
 		l.mu.Unlock()
 		l.publish("status", l.status())
 
@@ -418,9 +455,9 @@ func (sv *Server) connect(req connectRequest) error {
 		misses := 0
 		// closePort closes the port once no request is on the wire.
 		closePort := func() {
-			l.link.Lock()
-			defer l.link.Unlock()
-			port.Close()
+			wire.lock()
+			defer wire.unlock()
+			closeNow()
 		}
 		for {
 			select {
@@ -432,8 +469,8 @@ func (sv *Server) connect(req connectRequest) error {
 			// The lock is released on the way out whatever happens inside,
 			// so a fault while reading cannot leave the link locked.
 			vals, err := func() ([]float64, error) {
-				l.link.Lock()
-				defer l.link.Unlock()
+				wire.lock()
+				defer wire.unlock()
 				return client.Poll(plan)
 			}()
 			now := time.Now()
@@ -517,16 +554,24 @@ func (sv *Server) disconnect() {
 func (sv *Server) disconnectLocked() {
 	l := sv.live
 	l.mu.Lock()
-	stop, ended := l.stop, l.ended
-	l.stop, l.ended = nil, nil
+	stop, ended, closePort := l.stop, l.ended, l.closePort
+	l.stop, l.ended, l.closePort = nil, nil, nil
 	l.mu.Unlock()
 	if stop != nil {
 		close(stop)
-		// A loop that is stuck opening its port is not waited for beyond
-		// this: it finds itself replaced when it comes back, and goes.
+		// A loop that is stuck is not waited for beyond this: one that is
+		// opening its port, or one inside a request that does not come back
+		// (a write to a port whose Bluetooth link is gone can block). It
+		// finds itself replaced when it comes back, and goes. A port it has
+		// open is closed now, so that it can be opened again and a request
+		// stuck on it can end. That is done on the side, so that Disconnect
+		// answers even if closing the port takes long.
 		select {
 		case <-ended:
 		case <-time.After(sv.cfg.LinkWait):
+			if closePort != nil {
+				go closePort()
+			}
 		}
 	}
 	l.mu.Lock()
@@ -537,7 +582,7 @@ func (sv *Server) disconnectLocked() {
 	}
 	l.mu.Lock()
 	l.st = liveStatus{State: "off"}
-	l.client, l.rec = nil, nil
+	l.client, l.wire, l.rec = nil, nil, nil
 	l.mu.Unlock()
 	l.publish("status", l.status())
 }
@@ -762,15 +807,20 @@ const liveLogNote = "Recorded over the diagnostic link, which reads a few values
 	"and the advance multiplier and the fine learning value are not part of the recording. " +
 	"For knock work, prefer a projectLAMBDA log of the same drive."
 
-// readCodes reads the trouble code memory between two polls.
-func (l *live) readCodes() ([]ssm.Code, error) {
+// readCodes reads the trouble code memory between two polls. It waits for
+// the request on the wire for as long as Disconnect waits for a reader
+// (wait); a request that has not come back by then is not waited for, and
+// the answer says so.
+func (l *live) readCodes(wait time.Duration) ([]ssm.Code, error) {
 	l.mu.Lock()
-	client, info, state := l.client, l.info, l.st.State
+	client, info, state, wire := l.client, l.info, l.st.State, l.wire
 	l.mu.Unlock()
-	if client == nil || state == "off" || state == "connecting" {
+	if client == nil || wire == nil || state == "off" || state == "connecting" {
 		return nil, errors.New("connect first")
 	}
-	l.link.Lock()
-	defer l.link.Unlock()
+	if !wire.lockWithin(wait) {
+		return nil, fmt.Errorf("The trouble codes were not read: the request before them has not come back from the ECU after %s. The tuner may have lost its connection; disconnect and connect again.", wait)
+	}
+	defer wire.unlock()
 	return client.ReadCodes(info)
 }
