@@ -572,19 +572,24 @@ func (sv *Server) startRecording() error {
 	return sv.live.startRecording()
 }
 
+// startRecording begins a recording. Every window is told by a status event,
+// so that each of them offers "Stop" from then on.
 func (l *live) startRecording() error {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.st.State != "on" && l.st.State != "silent" {
+		l.mu.Unlock()
 		return errors.New("connect first")
 	}
 	if l.rec != nil {
+		l.mu.Unlock()
 		return errors.New("already recording")
 	}
 	r := &recording{start: time.Now(), sim: l.st.Sim, params: l.plan.Params}
 	r.cols = make([][]float64, len(r.params))
 	l.rec = r
 	l.lastRec = nil
+	l.mu.Unlock()
+	l.publish("status", l.status())
 	return nil
 }
 
@@ -619,7 +624,12 @@ var errNotRecording = errors.New("not recording")
 // became of it is kept in the status of the link and written to the
 // program's own output, so that it is known however the recording ended:
 // by "Stop", by "Disconnect", by a fault on the link or when the program is
-// closed, when no page is there to show an answer.
+// closed, when no page is there to show an answer. A status event tells
+// every window that the recording has ended.
+//
+// A recording stopped before it held two readings has nothing to keep. That
+// is said in the note; it is not an error, because the recording has ended
+// all the same.
 func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	l := sv.live
 	l.mu.Lock()
@@ -629,7 +639,11 @@ func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	if r == nil {
 		return nil, "", "", errNotRecording
 	}
-	e, saved, note, err = sv.endRecording(r)
+	if len(r.t) < 2 {
+		note = fmt.Sprintf("It was stopped after %d reading(s), before it held the two a log needs, so there was nothing to keep.", len(r.t))
+	} else {
+		e, saved, note, err = sv.endRecording(r)
+	}
 	out := &lastRecording{Samples: len(r.t), Saved: saved, Note: note, Sim: r.sim}
 	if e != nil {
 		out.Name = e.Name
@@ -640,6 +654,7 @@ func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	l.mu.Lock()
 	l.lastRec = out
 	l.mu.Unlock()
+	l.publish("status", l.status())
 	switch {
 	case saved != "":
 		log.Printf("recording saved: %d readings in %s", out.Samples, saved)
