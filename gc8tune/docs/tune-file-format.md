@@ -83,7 +83,7 @@ Locked for editing:
 
 ## How a draft is verified
 
-After a draft is written, the file is read back from disk and compared with the current tune:
+A draft is first written under a working name, `<name>.tune.part`. That file is read back from disk and compared with the current tune:
 
 1. The bytes on disk equal the bytes that were built.
 2. Exactly the cells in the change list differ, and each holds the intended text.
@@ -91,7 +91,7 @@ After a draft is written, the file is read back from disk and compared with the 
 4. `.cal_id`, `.car_id`, `.rom_id` and `.version` are unchanged.
 5. The `.meta` members are the same, with the same contents apart from `Comments` if you replaced it.
 
-If one of these fails, the file is renamed to `<name>.tune.REJECTED`.
+Only when all of these hold does the file get the name `<name>.tune`, and it never replaces a file to get it. If one of them fails, the file is set aside as `<name>.tune.REJECTED` (with `-2`, `-3` and so on when that name is taken); if it cannot be read back at all, it is removed. No file that failed a check, or that was not checked, is left under a name that ends in `.tune`.
 
 What this cannot show is how projectLAMBDA reads the file. Its message texts indicate that a map it cannot read is replaced by factory values and that an invalid cell is reported. That is why the checklist after writing asks you to read projectLAMBDA's log window, and why the **round-trip check** exists: save the draft again from projectLAMBDA and open that file here; every cell that comes back different was rounded, limited or replaced.
 

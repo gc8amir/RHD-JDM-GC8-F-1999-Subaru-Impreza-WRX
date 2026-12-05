@@ -68,7 +68,7 @@ If your Documents folder is somewhere else (for example redirected to a cloud dr
 ## Where things are saved
 
 - Drafts: `<data>/drafts/<name>.tune`, each with `<name>.changes.md` beside it. A draft never replaces a file; an existing name is refused.
-- A written file that fails its read-back check is renamed to `<name>.tune.REJECTED`.
+- A draft is written and checked as `<name>.tune.part` and gets its name only when the read-back check has passed. A file that fails the check is set aside as `<name>.tune.REJECTED` (`-2`, `-3` and so on when that name is taken); it never has a name that ends in `.tune`.
 - Live recordings: `<data>/logs/live_<date>-<time>.csv`. (A recording of the simulated car is not saved.)
 - The tune and logs you open are read and never modified.
 

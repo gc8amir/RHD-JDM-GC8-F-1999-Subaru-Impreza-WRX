@@ -280,6 +280,37 @@ func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+// staleAnswer refuses a request that was made from a screen which no
+// longer shows what the program holds, and sends the state to draw instead.
+func (sv *Server) staleAnswer(w http.ResponseWriter, msg string) {
+	writeJSON(w, http.StatusConflict, map[string]any{"error": msg, "stale": true, "state": sv.state()})
+}
+
+// fromThisDraft reports whether a request that changes or writes the draft
+// was made from the draft as it is now. Every such request carries the
+// revision of the draft its screen was drawn from. A screen that shows
+// another state (a second window is the usual way to get one) has not shown
+// its user what the request would change or write, so the request is
+// refused and the answer carries the state to draw instead. It is called
+// with the session lock held, before anything is changed.
+func (sv *Server) fromThisDraft(w http.ResponseWriter, rev *int) bool {
+	switch {
+	case rev == nil:
+		sv.staleAnswer(w, "This request does not say which state of the draft it was made from, so it was refused. Nothing was changed or written. Reload the page.")
+	case *rev != sv.s.rev:
+		sv.staleAnswer(w, "The draft was changed since this screen was drawn, in another window or tab of this program. Nothing was changed or written. The screen now shows the draft as it is: look at it, and repeat the step if it is still what you want.")
+	default:
+		return true
+	}
+	return false
+}
+
+// revRequest is the body of a request that carries nothing but the
+// revision of the draft it was made from.
+type revRequest struct {
+	Rev *int `json:"rev"`
+}
+
 // fileName returns the name the browser sent for an uploaded file, reduced
 // to its last path element.
 func fileName(r *http.Request, fallback string) string {
@@ -589,6 +620,8 @@ type editRequest struct {
 	// steps up or down from the value they hold; the values sent with the
 	// cells are then ignored.
 	Nudge int `json:"nudge"`
+	// Rev is the revision of the draft the screen showed.
+	Rev *int `json:"rev"`
 }
 
 func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
@@ -615,6 +648,9 @@ func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if !sv.fromThisDraft(w, req.Rev) {
+		return
+	}
 	if req.Nudge != 0 {
 		var err error
 		if cells, err = sv.s.nudged(req.MapID, cells, req.Nudge); err != nil {
@@ -631,8 +667,15 @@ func (sv *Server) hEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) hUndo(w http.ResponseWriter, r *http.Request) {
+	var req revRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if !sv.fromThisDraft(w, req.Rev) {
+		return
+	}
 	g, err := sv.s.undoLast()
 	if err != nil {
 		fail(w, 422, err.Error())
@@ -642,8 +685,15 @@ func (sv *Server) hUndo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) hRedo(w http.ResponseWriter, r *http.Request) {
+	var req revRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if !sv.fromThisDraft(w, req.Rev) {
+		return
+	}
 	g, err := sv.s.redoLast()
 	if err != nil {
 		fail(w, 422, err.Error())
@@ -656,6 +706,7 @@ type revertRequest struct {
 	MapID  string   `json:"mapId"`
 	Cells  [][2]int `json:"cells"`
 	Mirror *bool    `json:"mirror"`
+	Rev    *int     `json:"rev"` // the revision of the draft the screen showed
 }
 
 func (sv *Server) hRevert(w http.ResponseWriter, r *http.Request) {
@@ -669,6 +720,9 @@ func (sv *Server) hRevert(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if !sv.fromThisDraft(w, req.Rev) {
+		return
+	}
 	ch, err := sv.s.revert(req.MapID, req.Cells, mirror)
 	if err != nil {
 		fail(w, 422, err.Error())
@@ -817,6 +871,10 @@ type applyRequest struct {
 		Col   int    `json:"col"`
 	} `json:"cells"` // empty: everything
 	Force bool `json:"force"`
+	// Rev is the revision of the draft and Run the number of the result
+	// the screen showed (both come with the view of a result).
+	Rev *int `json:"rev"`
+	Run *int `json:"run"`
 }
 
 func (sv *Server) hApply(w http.ResponseWriter, r *http.Request) {
@@ -836,6 +894,17 @@ func (sv *Server) hApply(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if !sv.fromThisDraft(w, req.Rev) {
+		return
+	}
+	// The request names cells, not values. It must be for the result the
+	// screen showed: an analysis that was run again since (from another
+	// window, or with other logs or settings) holds other values in the
+	// same cells.
+	if p := sv.s.proposals[req.Module]; p != nil && (req.Run == nil || *req.Run != sv.s.runs[p]) {
+		sv.staleAnswer(w, "This analysis was run again since this screen was drawn, so the suggestions on it are no longer the ones the program holds. Nothing was changed. The screen now shows the suggestions as they are: look at them, and accept again if they are still what you want.")
+		return
+	}
 	res, err := sv.s.applyProposal(req.Module, only, req.Force)
 	if err != nil {
 		fail(w, 422, err.Error())
@@ -848,7 +917,7 @@ func (sv *Server) hLint(w http.ResponseWriter, r *http.Request) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	if sv.s.current == nil {
-		writeJSON(w, 200, map[string]any{"findings": []autotune.Finding{}})
+		writeJSON(w, 200, map[string]any{"findings": []autotune.Finding{}, "rev": sv.s.rev})
 		return
 	}
 	findings := autotune.LintDraft(sv.s.cal(), sv.s.current.Cal, sv.s.refCal())
@@ -856,8 +925,11 @@ func (sv *Server) hLint(w http.ResponseWriter, r *http.Request) {
 		"findings":     findings,
 		"hasReference": sv.s.reference != nil,
 		// Sent back with the confirmation, so that it counts for these
-		// serious warnings and no others.
-		"ackKey": ackKey(findings),
+		// serious warnings of this draft and no others.
+		"ackKey": sv.s.ackKey(findings),
+		// The revision of the draft these checks were run on. The Review
+		// screen sends it back when it asks for the draft to be written.
+		"rev": sv.s.rev,
 	})
 }
 
@@ -888,10 +960,10 @@ func (sv *Server) hDiff(w http.ResponseWriter, r *http.Request) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	if sv.s.current == nil {
-		writeJSON(w, 200, map[string]any{"maps": []diffMap{}})
+		writeJSON(w, 200, map[string]any{"maps": []diffMap{}, "rev": sv.s.rev})
 		return
 	}
-	out := map[string]any{"maps": sv.s.diffMaps(sv.s.current.File, sv.s.draft)}
+	out := map[string]any{"maps": sv.s.diffMaps(sv.s.current.File, sv.s.draft), "rev": sv.s.rev}
 	if sv.s.reference != nil {
 		out["vsReference"] = sv.s.diffMaps(sv.s.reference.File, sv.s.draft)
 	}
@@ -905,6 +977,11 @@ func (sv *Server) hWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	// The file must hold what the Review screen listed, so the request
+	// counts only for the draft that screen was drawn from.
+	if !sv.fromThisDraft(w, req.Rev) {
+		return
+	}
 	res, err := sv.writeDraft(req)
 	if err != nil {
 		fail(w, 422, err.Error())

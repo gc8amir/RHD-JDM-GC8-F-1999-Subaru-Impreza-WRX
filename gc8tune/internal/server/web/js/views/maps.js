@@ -2,7 +2,7 @@
 // reference laid over each other, and the tools to edit the draft.
 import * as api from '../api.js';
 import { h, clear, add, icon, tuneKey, TUNES, fmtSig, signed, plural, cssVar, mix, rgbCss, inkOn, showTip, hideTip, tipRows, seriesKey, fmtDuration } from '../util.js';
-import { readNumber } from '../number.js';
+import { readNumber, readBlock } from '../number.js';
 import { XYChart } from '../charts.js';
 
 const VIEWS = {
@@ -214,7 +214,7 @@ export default {
       if (why) { app.toast('info', why); return; }
       if (!cellValues.length) return;
       if (cellValues.some((x) => !Number.isFinite(x.v))) { app.toast('danger', 'That would not give a number in every selected cell.'); return; }
-      const res = await app.run(() => api.post('/api/edit', { mapId, cells: cellValues, mirror: mem.mirror, expert: mem.expert, label }));
+      const res = await app.run(() => api.post('/api/edit', { mapId, cells: cellValues, mirror: mem.mirror, expert: mem.expert, label, rev: mv.rev }));
       if (!res) return;
       report(res.result);
       app.setState(res.state);
@@ -242,7 +242,7 @@ export default {
       if (why) { app.toast('info', why); return; }
       const sel = selected();
       if (!sel.length) return;
-      const res = await app.run(() => api.post('/api/edit', { mapId, cells: sel.map(({ r, c }) => ({ r, c, v: 0 })), nudge: n, mirror: mem.mirror, expert: mem.expert, label: `${n > 0 ? 'Step up' : 'Step down'} in ${mv.info.name}` }));
+      const res = await app.run(() => api.post('/api/edit', { mapId, cells: sel.map(({ r, c }) => ({ r, c, v: 0 })), nudge: n, mirror: mem.mirror, expert: mem.expert, label: `${n > 0 ? 'Step up' : 'Step down'} in ${mv.info.name}`, rev: mv.rev }));
       if (!res) return;
       report(res.result);
       app.setState(res.state);
@@ -302,7 +302,7 @@ export default {
     async function revert() {
       const sel = selected().filter(({ r, c }) => changedCell(r, c));
       if (!sel.length) { app.toast('info', 'The selected cells already hold the current tune\'s values.'); return; }
-      const res = await app.run(() => api.post('/api/revert', { mapId, cells: sel.map(({ r, c }) => [r, c]), mirror: mem.mirror }));
+      const res = await app.run(() => api.post('/api/revert', { mapId, cells: sel.map(({ r, c }) => [r, c]), mirror: mem.mirror, rev: mv.rev }));
       if (!res) return;
       app.toast('ok', `${plural(res.changes.length, 'cell')} put back to the current tune's value.`);
       app.setState(res.state);
@@ -446,25 +446,15 @@ export default {
     gridWrap.addEventListener('paste', (e) => {
       if (!mv || editor) return;
       e.preventDefault();
-      const raw = (e.clipboardData.getData('text/plain') || '').replace(/\r/g, '').replace(/\n+$/, '');
-      if (!raw) return;
       // Every pasted cell must be a number. An empty cell is not a zero.
-      let block = [];
-      const lines = raw.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        const row = [];
-        const parts = lines[i].split('\t');
-        for (let j = 0; j < parts.length; j++) {
-          const n = readNumber(parts[j]);
-          if (n.v === undefined) {
-            const at = lines.length > 1 || parts.length > 1 ? ` (row ${i + 1}, column ${j + 1} of what was copied)` : '';
-            app.toast('danger', n.why ? `${n.why}${at}. Nothing was pasted.` : `The clipboard has an empty cell${at}. It is not taken as 0; nothing was pasted.`);
-            return;
-          }
-          row.push(n.v);
-        }
-        block.push(row);
+      const got = readBlock(e.clipboardData.getData('text/plain'));
+      if (!got.block) {
+        const at = got.many ? ` (row ${got.row + 1}, column ${got.col + 1} of what was copied)` : '';
+        app.toast('danger', got.why ? `${got.why}${at}. Nothing was pasted.` : `The clipboard has an empty cell${at}. It is not taken as 0; nothing was pasted.`);
+        return;
       }
+      let block = got.block;
+      if (!block.length) return;
       const sel = selected();
       // What a pasted number does to the cell it lands on.
       const how = PASTE[mem.paste] ? mem.paste : 'set';

@@ -95,11 +95,16 @@ type session struct {
 	nextLog int
 
 	proposals map[string]*autotune.Proposal
-	written   []writtenDraft
+	// runs numbers the results of the analyses, so that a request to
+	// accept suggestions can say which result its screen showed. A number
+	// is never used twice.
+	runs    map[*autotune.Proposal]int
+	nextRun int
+	written []writtenDraft
 }
 
 func newSession() *session {
-	return &session{proposals: map[string]*autotune.Proposal{}}
+	return &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{}}
 }
 
 func sha(b []byte) string {
@@ -152,6 +157,7 @@ func (s *session) loadTune(which, name string, data []byte) error {
 		s.rev++
 		s.undo, s.redo = nil, nil
 		s.proposals = map[string]*autotune.Proposal{}
+		s.runs = map[*autotune.Proposal]int{}
 		s.written = nil
 	case "reference":
 		if s.current != nil {
@@ -706,7 +712,10 @@ type applyResult struct {
 	Changes   []tune.Change `json:"changes"`
 	Already   int           `json:"already"`   // cells that already held the suggested value
 	Conflicts int           `json:"conflicts"` // cells the draft had changed to something else
-	Notes     []string      `json:"notes"`
+	// Overwritten counts the cells that held such a value and were written
+	// all the same, because the request asked for it.
+	Overwritten int      `json:"overwritten"`
+	Notes       []string `json:"notes"`
 }
 
 // applyProposal writes accepted suggestions into the draft. Suggestions are
@@ -779,8 +788,11 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 			switch {
 			case cur == newTok:
 				res.Already++
-			case cur == oldTok || force:
+			case cur == oldTok:
 				plan = append(plan, write{dm, mc.MapID, c.Row, c.Col, cur, newTok})
+			case force:
+				plan = append(plan, write{dm, mc.MapID, c.Row, c.Col, cur, newTok})
+				res.Overwritten++
 			default:
 				res.Conflicts++
 			}
@@ -795,6 +807,9 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 		return nil, err
 	}
 	res.Changes = ch
+	if res.Overwritten > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d cells held a value the draft had been given since the analysis started from the current tune, by hand or by another step. They now hold the suggestion instead, as asked. Undo puts them back.", res.Overwritten))
+	}
 	return res, nil
 }
 

@@ -28,7 +28,11 @@ async function request(method, path, body, headers = {}) {
     try { data = JSON.parse(text); } catch (e) { data = null; }
   }
   if (!resp.ok) {
-    throw new Error((data && data.error) || `The request failed (${resp.status}).`);
+    const err = new Error((data && data.error) || `The request failed (${resp.status}).`);
+    // A step asked for from a screen that no longer shows what the program
+    // holds is refused, and the answer carries the state to draw instead.
+    if (data && data.stale) { err.stale = true; err.state = data.state || null; }
+    throw err;
   }
   return data;
 }

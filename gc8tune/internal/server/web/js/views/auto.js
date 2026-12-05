@@ -81,7 +81,7 @@ export default {
   id: 'auto',
   title: 'Auto-tune',
   mount(host, app, arg) {
-    const mem = app.memory.auto || (app.memory.auto = { module: 'maf', options: {}, logs: null, picked: {}, force: false, heat: {} });
+    const mem = app.memory.auto || (app.memory.auto = { module: 'maf', options: {}, logs: null, picked: {}, heat: {} });
     if (arg && MODULES.some((m) => m.id === arg)) mem.module = arg;
     const root = h('div', { class: 'auto' });
     host.append(root);
@@ -94,6 +94,12 @@ export default {
     let busy = false;
     let dead = false;
     let shownRev = -1;
+    // "Overwrite conflicting cells too" is asked for one accept at a time. It
+    // counts for the result on screen only: it is dropped after every accept,
+    // when the result is drawn again, when the analysis is run again, and
+    // with another analysis or another tune. A tick left standing would let
+    // a later "Accept everything" write over a cell changed by hand.
+    let force = false;
 
     const picked = () => (mem.picked[mem.module] || (mem.picked[mem.module] = new Set()));
     const opts = () => {
@@ -110,6 +116,7 @@ export default {
     async function loadProposal() {
       view = null;
       mapViews = {};
+      force = false;
       try {
         const r = await api.get('/api/autotune/proposal?module=' + mem.module);
         if (dead) return;
@@ -131,6 +138,7 @@ export default {
       const ids = logIds();
       if (!ids.length) { app.toast('info', 'Tick at least one log to analyse.'); return; }
       busy = true;
+      force = false;
       drawMain();
       const r = await app.run(() => api.post('/api/autotune/run', { module: mem.module, logs: ids, options: opts() }));
       busy = false;
@@ -152,13 +160,17 @@ export default {
     }
 
     async function accept(cells) {
-      const body = { module: mem.module, cells: cells || [], force: mem.force };
+      // rev and run say which draft and which result this screen shows. The
+      // program accepts suggestions only for those.
+      const body = { module: mem.module, cells: cells || [], force, rev: view ? view.rev : null, run: view ? view.run : null };
+      force = false;
       const r = await app.run(() => api.post('/api/autotune/apply', body));
-      if (!r) return;
+      if (!r) { drawMain(); return; }
       view = r.view;
       picked().clear();
       const res = r.result;
       let msg = `${plural(res.changes.length, 'cell')} written to the draft`;
+      if (res.overwritten) msg += ` (${res.overwritten} of them over a value the draft already held there, as you asked)`;
       if (res.already) msg += `, ${res.already} already held the suggested value`;
       if (res.conflicts) msg += `, ${res.conflicts} skipped because the draft holds something else there`;
       app.toast(res.changes.length ? 'ok' : 'info', msg + '.', res.changes.length ? { label: 'Look at the changes', run: () => app.go('review') } : null);
@@ -506,9 +518,9 @@ export default {
           h('div', { class: 'row' }, h('h3', { text: 'Result' }),
             h('span', { class: 'chip strong', text: `${view.pending} waiting · ${view.applied} accepted · ${view.conflict} in conflict` }),
             h('span', { class: 'spacer' }),
-            view.conflict ? h('label', { class: 'check small', title: 'A conflict is a cell the draft has already changed to something other than the suggestion.' }, h('input', { type: 'checkbox', checked: mem.force, on: { change: (e) => { mem.force = e.target.checked; } } }), 'Overwrite conflicting cells too') : null,
+            view.conflict ? h('label', { class: 'check small', title: 'A conflict is a cell the draft has already changed to something other than the suggestion.' }, h('input', { type: 'checkbox', checked: force, on: { change: (e) => { force = e.target.checked; drawMain(); } } }), 'Overwrite conflicting cells too, this once') : null,
             pk.size ? h('button', { class: 'quiet', text: `Clear the ${plural(pk.size, 'pick')}`, on: { click: () => { pk.clear(); drawMain(); } } }) : null,
-            (view.pending || (view.conflict && mem.force)) && !Object.keys(view.blocked || {}).length ? h('button', { class: 'primary', text: 'Accept everything', on: { click: () => accept(null) } }) : null),
+            (view.pending || (view.conflict && force)) && !Object.keys(view.blocked || {}).length ? h('button', { class: 'primary', text: force ? 'Accept everything, conflicts too' : 'Accept everything', on: { click: () => accept(null) } }) : null),
           h('p', { text: p.summary || '' }),
           sampleLine(p.samples),
           (p.findings || []).length ? h('div', { style: { marginTop: '6px' } }, p.findings.map(findingRow)) : null);
@@ -557,6 +569,10 @@ export default {
         drawSide();
         if (st.draft.rev !== shownRev) loadProposal();
       },
+      // The program refused a step because this screen was out of date. The
+      // result may be another one although the draft is the same (the
+      // analysis was run again elsewhere), so it is fetched again.
+      stale() { loadProposal(); },
       retheme() { drawMain(); },
       destroy() { dead = true; for (const c of charts) c.destroy(); hideTip(); },
     };

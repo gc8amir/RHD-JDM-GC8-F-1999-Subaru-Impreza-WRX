@@ -213,6 +213,62 @@ func TestWriteNewNeverOverwrites(t *testing.T) {
 	}
 }
 
+// A file that cannot be read back after writing, or that reads back as
+// something else, was never shown to hold what was meant. WriteNew must not
+// leave it behind under the name it was asked to write: the next person to
+// open the folder would take it for a tune.
+func TestWriteNewKeepsNothingItCouldNotReadBack(t *testing.T) {
+	f, err := Parse(synthetic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(was func(string) ([]byte, error)) { readFile = was }(readFile)
+
+	cases := []struct {
+		name string
+		read func(string) ([]byte, error)
+		want string
+	}{
+		{"the read fails", func(string) ([]byte, error) { return nil, os.ErrPermission }, "could not be read back"},
+		{"other bytes come back", func(p string) ([]byte, error) {
+			b, err := os.ReadFile(p)
+			if err == nil && len(b) > 0 {
+				b[len(b)/2] ^= 1
+			}
+			return b, err
+		}, "not what was written"},
+		{"a shorter file comes back", func(p string) ([]byte, error) {
+			b, err := os.ReadFile(p)
+			return b[:len(b)/2], err
+		}, "not what was written"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, "draft.tune")
+			readFile = c.read
+			err := f.WriteNew(p)
+			if err == nil {
+				t.Fatal("WriteNew reported success for a file it could not read back")
+			}
+			if !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "not kept") {
+				t.Errorf("the error does not say what happened and that the file was not kept: %v", err)
+			}
+			if left, _ := os.ReadDir(dir); len(left) != 0 {
+				t.Errorf("WriteNew left %q behind after a failed read-back", left[0].Name())
+			}
+			// The name is free again: a second attempt with a working read succeeds.
+			readFile = os.ReadFile
+			if err := f.WriteNew(p); err != nil {
+				t.Fatalf("the name was not free after the failed write: %v", err)
+			}
+			if got, _ := os.ReadFile(p); !bytes.Equal(got, synthetic()) {
+				t.Error("the second write did not produce the tune")
+			}
+		})
+	}
+}
+
 // TestRealTunes runs against real .tune files when GC8TUNE_REAL_TUNES names a
 // directory containing some. Vendor files are not part of this repository.
 func TestRealTunes(t *testing.T) {

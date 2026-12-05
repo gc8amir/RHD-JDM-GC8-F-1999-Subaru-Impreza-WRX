@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-04, 20:00 UTC.
+Last updated: 2026-12-05, 05:10 UTC.
 
 ## Progress
 
-**About 84 % (estimate).** The figure is points done out of points in the
+**About 87 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -22,14 +22,15 @@ is worked out again; the change is noted under the table.
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
-| 6. Run the three reviewers that never ran, each with a second agent that tries to refute it | 4 | running since 19:15 UTC (fourth run, see "Open"); two of its five reviewers have written findings so far |
+| 6. Run the reviewers that never ran | 4 | the fourth run was ended by the usage limit with two of five reviewers on paper; the fifth run is under way since 2026-12-05, 04:47 UTC (see "Open") |
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
-| 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | open |
-| 7c. Fourth run: what the three remaining reviewers and the second agents report | 4 | a guess until they have reported |
+| 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
+| 7c. What the reviewers of the fifth run report | 4 | a guess until they have reported |
+| 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | open |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **109** | **92 done** |
+| **Total** | **111** | **97 done** |
 
 Changes to the plan:
 
@@ -38,6 +39,11 @@ Changes to the plan:
   six low), which is more work than that. Step 7 is now 12 points in three
   parts (7a to 7c). The total went from 100 to 109 points, and the figure
   from 89 % to 84 % with 7a done. 7c is still a guess.
+- 2026-12-05, 05:10 UTC. The first reviewer of the fourth run wrote two
+  more findings in the draft checks after the last update (a MAF limit of
+  0; changes in a direction no check looks at). They are a new part 7d of
+  2 points, so the total went from 109 to 111. With 7b done, 97 of 111
+  points are done: 87 %. Without the new part it would have been 89 %.
 
 ## Done
 
@@ -492,13 +498,34 @@ current tune's text exactly.
    fixes made since the third run (analyses and log import; live link,
    recordings, log folder, upload). Each reviewer writes its findings to a
    file as it goes; each except the one for the documents is followed by
-   a second agent that tries to refute them. State at 20:00 UTC: running;
-   the first two reviewers have written their findings, the other three
-   and the second agents have not started. If the usage limit cuts it off,
-   it is resumed from where it stopped.
+   a second agent that tries to refute them. The account's usage limit
+   ended the run that evening. "What ends up in the written file" had
+   finished (four findings). "Break the fixes in the draft checks and the
+   write gate" had written eight findings when its agent failed at the
+   end. The other three reviewers never started, and no second agent ran.
 
-   Fourth run, findings so far. Each was reproduced with the reviewer's
-   own test before anything was changed:
+   **Fifth run, first part**, started 2026-12-05 at 04:47 UTC on commit
+   `c976231`: the two reviewers of the code that never started (the fixes
+   in the analyses and the log import; live link, recordings, log folder,
+   upload). Each writes its findings, what it covered, and a failing test
+   for every finding to a folder of its own as it goes. There are no
+   second agents in this run. **Second part**, not started: a reviewer for
+   the documents and one that tries to break the fixes of 7a, 7b and 7d,
+   on the commit that holds all three.
+
+   How findings are checked, since no second agent has run in any of the
+   five runs: every finding is reproduced here with the reviewer's own
+   failing test before anything is changed, and every fix gets a test in
+   the repository that fails on the commit before the fix. For 7b the new
+   tests were run against commit `c976231` and fail there. Two of them
+   exercise parts that did not exist before (the step that gives a
+   verified draft its name, and a stand-in for a read-back that fails);
+   for the failed read-back the reviewer's own reproduction (a file that
+   cannot be read, run without the rights that would let it be read
+   anyway) was run on the old and on the new code instead.
+
+   Fourth run, findings. Each was reproduced with the reviewer's own test
+   before anything was changed:
 
    - [x] A reference that lacks a map silenced the checks that read a
      single value from it (rev limit, knock retard step and limit,
@@ -523,24 +550,51 @@ current tune's text exactly.
    - [x] Exactly 15 % less airflow was serious at some points of the MAF
      curve and a note at others. (low) Fixed with the same tolerance the
      other limits have.
-   - [ ] A confirmed serious warning stays confirmed while the draft is
+   - [x] A confirmed serious warning stays confirmed while the draft is
      made worse, as long as the sentence of the warning does not change.
-     (medium)
-   - [ ] A write or an edit from a page that is out of date (a second
+     (medium) Fixed: the confirmation is for the draft itself. Its key
+     covers the draft, the current tune and the reference, so a change
+     to one cell of the draft, or another reference, clears it.
+   - [x] A write or an edit from a page that is out of date (a second
      window) is accepted: the file can hold cells the Review screen never
-     listed. (medium)
-   - [ ] When the read-back of a written draft itself fails, the
+     listed. (medium) Fixed: every step that changes or writes the draft
+     names the state of the draft its screen was drawn from, and
+     accepting also names the result of the analysis it showed. A step
+     from a screen that is out of date is refused, changes nothing, and
+     the screen is drawn again with the draft as it is.
+   - [x] When the read-back of a written draft itself fails, the
      unverified file stays in the drafts folder as a `.tune` file. (low)
-   - [ ] The "overwrite conflicting cells" tick stays set for the life of
+     Fixed: a draft is written and checked as `<name>.tune.part` and gets
+     its name only when every check has passed, without ever replacing a
+     file. One that fails is set aside as `.REJECTED` (numbered when that
+     name is taken) or removed.
+   - [x] The "overwrite conflicting cells" tick stays set for the life of
      the page, so a later "Accept everything" can overwrite a hand edit;
      the safety document says accepting is refused in that case, which is
-     not what happens. (low)
-   - [ ] For some names of the opened tune (a leading bracket or dash,
+     not what happens. (low) Fixed: the tick counts for one accept, the
+     answer says how many values were replaced, and the documents now say
+     what happens (a conflict is skipped and counted).
+   - [x] For some names of the opened tune (a leading bracket or dash,
      two dots in a row, a device name before the first dot) the program
      refuses the draft name it suggests itself, without saying what is
-     wrong with it. (low)
-   - [ ] Pasting a block whose rows end in a bare carriage return glues
-     the last number of one row to the first of the next. (low)
+     wrong with it. (low) Fixed: the suggested name is built to pass the
+     program's own check (tested with 5,000 made-up names), and a name
+     that is refused is refused with the reason.
+   - [x] Pasting a block whose rows end in a bare carriage return glues
+     the last number of one row to the first of the next. (low) Fixed:
+     one function reads a pasted block, and a row ends with a line feed,
+     a carriage return or both.
+   - [ ] A MAF limit of 0 is read as "no limit", so lowering the limit
+     to 0 gets a note while lowering it to 0.01 g/s is serious. (low)
+   - [ ] A change in the direction a check does not look at gets no
+     finding: the boost limit set to 0 in every cell, wastegate control
+     switched on, the MAF sensor switched back on, the wideband input
+     switched off. (medium)
+
+   Still to be looked at in a browser (step 8): the page side of the
+   fixes above. A step from a second window is refused and the window is
+   drawn again; the overwrite tick is cleared after an accept; a block
+   with bare carriage returns is pasted row by row; writing from Review.
 
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final

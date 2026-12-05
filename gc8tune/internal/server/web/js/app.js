@@ -40,10 +40,24 @@ export const app = {
       if (okMessage) this.toast('ok', okMessage);
       return out;
     } catch (e) {
+      // The program refused a step because this screen no longer showed
+      // what it holds (the draft was changed in another window, or an
+      // analysis was run again there). Draw what it holds now, then say so.
+      if (e.stale) {
+        if (e.state) this.setState(e.state);
+        if (this.view && this.view.stale) this.view.stale();
+        this.toast('warn', e.message || String(e));
+        return undefined;
+      }
       this.toast('danger', e.message || String(e));
       return undefined;
     }
   },
+
+  // rev is the revision of the draft this page last drew. It goes with
+  // every request that changes the draft, so that the program can refuse a
+  // step made from a screen that is out of date.
+  rev() { return this.state && this.state.draft ? this.state.draft.rev : null; },
 
   go(id, arg = '') {
     const target = '#' + id + (arg ? '/' + encodeURIComponent(arg) : '');
@@ -63,12 +77,12 @@ export const app = {
   },
 
   async undo() {
-    const r = await this.run(() => api.post('/api/undo'));
+    const r = await this.run(() => api.post('/api/undo', { rev: this.rev() }));
     if (r) { this.setState(r.state); this.toast('info', `Undone: ${r.group.label}`); }
   },
 
   async redo() {
-    const r = await this.run(() => api.post('/api/redo'));
+    const r = await this.run(() => api.post('/api/redo', { rev: this.rev() }));
     if (r) { this.setState(r.state); this.toast('info', `Redone: ${r.group.label}`); }
   },
 

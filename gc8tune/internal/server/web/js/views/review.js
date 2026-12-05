@@ -53,6 +53,11 @@ export default {
       loadedRev = st.current.sha256 + '|' + (st.reference ? st.reference.sha256 : '') + '|' + st.draft.rev;
       try {
         [lint, diff] = await Promise.all([api.get('/api/lint'), api.get('/api/diff')]);
+        // The checks and the list of changes must describe the same draft.
+        // If it was changed between the two answers, ask again.
+        for (let i = 0; i < 3 && !dead && lint.rev !== diff.rev; i++) {
+          [lint, diff] = await Promise.all([api.get('/api/lint'), api.get('/api/diff')]);
+        }
       } catch (e) { app.toast('danger', e.message); }
       if (dead) return;
       draw();
@@ -76,7 +81,7 @@ export default {
 
     async function revertMap(m) {
       if (!window.confirm(`Put all ${plural(m.cells.length, 'changed cell')} of "${m.name}" back to the current tune's values?`)) return;
-      const r = await app.run(() => api.post('/api/revert', { mapId: m.id, cells: m.cells.map((c) => [c.row, c.col]), mirror: false }));
+      const r = await app.run(() => api.post('/api/revert', { mapId: m.id, cells: m.cells.map((c) => [c.row, c.col]), mirror: false, rev: diff ? diff.rev : null }));
       if (r) { app.toast('ok', `${m.name} is back to the current tune.`); app.setState(r.state); }
     }
 
@@ -84,7 +89,9 @@ export default {
       const st = app.state;
       writing = true;
       draw();
-      const body = { name: mem.name || st.draft.suggestedName, note: mem.note, ack: acked(), ackKey: mem.ackKey };
+      // rev says which draft the checks and the list of changes on this
+      // screen describe. The program writes only that draft.
+      const body = { name: mem.name || st.draft.suggestedName, note: mem.note, ack: acked(), ackKey: mem.ackKey, rev: lint && diff && lint.rev === diff.rev ? lint.rev : null };
       if (mem.editComments && mem.comments !== null) body.comments = mem.comments;
       const r = await app.run(() => api.post('/api/draft/write', body));
       writing = false;

@@ -23,10 +23,15 @@ type proposalView struct {
 	Conflict int                          `json:"conflict"`
 	Primary  []string                     `json:"primary"` // maps that are not just a mirror of another map in the proposal
 	Blocked  map[string]string            `json:"blocked"` // map id → why its suggestions cannot be applied to this draft
+	// Run is the number of this result and Rev the revision of the draft
+	// its cells were compared with. A request to accept suggestions sends
+	// both back, so that it counts only for what this view showed.
+	Run int `json:"run"`
+	Rev int `json:"rev"`
 }
 
 func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
-	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}}
+	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}, Run: s.runs[p], Rev: s.rev}
 	inProposal := map[string]bool{}
 	for _, mc := range p.Maps {
 		inProposal[mc.MapID] = true
@@ -130,6 +135,9 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	if err != nil {
 		return nil, err
 	}
+	delete(s.runs, s.proposals[module])
+	s.nextRun++
+	s.runs[p] = s.nextRun
 	s.proposals[module] = p
 	return p, nil
 }

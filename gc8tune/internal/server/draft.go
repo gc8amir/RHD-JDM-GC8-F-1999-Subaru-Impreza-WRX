@@ -45,11 +45,29 @@ func reservedName(name string) bool {
 
 // usableName reports whether name is a plain file name that means the same
 // file on every system this program runs on.
-func usableName(name string) bool {
-	if !safeName.MatchString(name) || strings.Contains(name, "..") {
-		return false
+func usableName(name string) bool { return nameProblem(name) == "" }
+
+// nameProblem says what keeps name from being used for a draft, or "" when
+// nothing does.
+func nameProblem(name string) string {
+	alnum := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 	}
-	return !reservedName(name)
+	switch {
+	case name == "":
+		return "the file name is empty"
+	case !alnum(name[0]):
+		return "a file name has to begin with a letter or a digit"
+	case len(name) > 120:
+		return "a file name can have 120 characters at most"
+	case !safeName.MatchString(name):
+		return "use a plain file name: letters, digits, spaces, dots, dashes, underscores and round brackets"
+	case strings.Contains(name, ".."):
+		return "a file name must not have two dots in a row"
+	case reservedName(name):
+		return "the part of the name before its first dot is a name Windows keeps for a device (CON, NUL, COM1 and the like)"
+	}
+	return ""
 }
 
 type writeRequest struct {
@@ -58,13 +76,17 @@ type writeRequest struct {
 	Comments *string `json:"comments"` // replaces the tune's comment text when set
 	Ack      bool    `json:"ack"`      // the user has read the warnings
 	AckKey   string  `json:"ackKey"`   // which warnings: the key the checks gave out with them
+	Rev      *int    `json:"rev"`      // the revision of the draft the Review screen showed
 }
 
-// ackKey names the serious findings of a list. A confirmation counts only
-// for the warnings it was given for: the page sends back the key it got
-// with the checks, and a draft whose serious warnings have changed since
-// has another key.
-func ackKey(findings []autotune.Finding) string {
+// ackKey names the serious findings of a list, for the draft as it is. A
+// confirmation counts only for what it was given for: the page sends back
+// the key it got with the checks, and it is another key as soon as the
+// draft, the current tune, the reference or one of the serious warnings is
+// another one. The text of a warning alone is not enough to go by: a draft
+// can be made worse without one sentence of it changing. The key is empty
+// when there is no serious finding, and then nothing has to be confirmed.
+func (s *session) ackKey(findings []autotune.Finding) string {
 	h := sha256.New()
 	n := 0
 	for _, f := range findings {
@@ -77,6 +99,13 @@ func ackKey(findings []autotune.Finding) string {
 	if n == 0 {
 		return ""
 	}
+	fmt.Fprintf(h, "draft %s\n", sha(s.draft.Bytes()))
+	if s.current != nil {
+		fmt.Fprintf(h, "current %s\n", s.current.SHA)
+	}
+	if s.reference != nil {
+		fmt.Fprintf(h, "reference %s\n", s.reference.SHA)
+	}
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
@@ -88,6 +117,10 @@ type writeResult struct {
 	Findings  []autotune.Finding `json:"findings"`
 }
 
+// defaultDraftName suggests a file name for a draft of the tune that was
+// opened as current. Whatever that file was called, the suggestion is a name
+// the writer accepts: the program must not refuse a name it put in the box
+// itself.
 func defaultDraftName(current string, now time.Time) string {
 	base := strings.TrimSuffix(filepath.Base(current), filepath.Ext(current))
 	clean := make([]rune, 0, len(base))
@@ -99,15 +132,33 @@ func defaultDraftName(current string, now time.Time) string {
 			clean = append(clean, '_')
 		}
 	}
-	base = strings.Trim(string(clean), " ._")
-	if base == "" {
-		base = "tune"
+	base = string(clean)
+	for strings.Contains(base, "..") {
+		base = strings.ReplaceAll(base, "..", ".")
 	}
+	// A name begins with a letter or a digit.
+	base = strings.TrimLeft(base, " ._()-")
 	if len(base) > 60 {
 		base = base[:60]
 	}
-	return fmt.Sprintf("%s_draft_%s.tune", base, now.Format("20060102-150405"))
+	base = strings.TrimRight(base, " ._")
+	if base == "" {
+		base = "tune"
+	}
+	stamp := now.Format("20060102-150405")
+	name := fmt.Sprintf("%s_draft_%s.tune", base, stamp)
+	if reservedName(name) {
+		name = "tune_" + name
+	}
+	if !usableName(name) {
+		name = fmt.Sprintf("tune_draft_%s.tune", stamp)
+	}
+	return name
 }
+
+// readDraftBack reads a draft back after it was written. Tests replace it
+// to stand for a drive or a program that gets in the way at that moment.
+var readDraftBack = os.ReadFile
 
 // changeKey identifies one cell change for set comparison.
 func changeKey(c tune.Change) string {
@@ -117,7 +168,7 @@ func changeKey(c tune.Change) string {
 // verifyWritten proves that the file on disk is the current tune with
 // exactly the intended cells changed and nothing else touched.
 func verifyWritten(current, draft *tune.File, path string, commentsEdited bool) ([]string, error) {
-	onDisk, err := os.ReadFile(path)
+	onDisk, err := readDraftBack(path)
 	if err != nil {
 		return nil, fmt.Errorf("the draft could not be read back: %w", err)
 	}
@@ -209,7 +260,7 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 		}
 	}
 	findings := autotune.LintDraft(s.cal(), s.current.Cal, s.refCal())
-	if key := ackKey(findings); key != "" {
+	if key := s.ackKey(findings); key != "" {
 		if !req.Ack {
 			return nil, errors.New("the checks list at least one serious warning. Read the warnings and confirm before writing")
 		}
@@ -225,8 +276,8 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".tune") {
 		name += ".tune"
 	}
-	if !usableName(name) {
-		return nil, errors.New("use a plain file name: letters, digits, spaces, dots, dashes, underscores and brackets, and not a name Windows keeps for a device (CON, NUL, COM1 and the like)")
+	if why := nameProblem(name); why != "" {
+		return nil, fmt.Errorf("%q cannot be used as the file name of a draft: %s. Nothing was written", name, why)
 	}
 	dir := filepath.Join(sv.cfg.DataDir, "drafts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -235,6 +286,14 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	path := filepath.Join(dir, name)
 	if _, err := os.Lstat(path); err == nil {
 		return nil, fmt.Errorf("%s already exists. Drafts are never overwritten; choose another name", name)
+	}
+	// The draft is written and checked under a name that no program takes
+	// for a tune, and gets its own name only when every check has passed.
+	// Whatever goes wrong on the way, no file ending in .tune is left that
+	// was not compared with what was built.
+	part := path + ".part"
+	if _, err := os.Lstat(part); err == nil {
+		return nil, fmt.Errorf("%s is in the drafts folder, left by a write of this name that did not finish. It is not a verified draft. Remove it, or choose another name", filepath.Base(part))
 	}
 	// The change report goes beside the draft under the same name. It must
 	// not replace a file either, for example the report of an earlier draft
@@ -251,26 +310,24 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 		}
 		commentsEdited = true
 	}
-	if err := out.WriteNew(path); err != nil {
-		return nil, err
+	if err := out.WriteNew(part); err != nil {
+		return nil, fmt.Errorf("the draft was not written: %w", err)
 	}
 	// A fault inside the comparison counts as a failed comparison: the file
-	// must not stay under its name unless every check has passed.
+	// must not get its name unless every check has passed.
 	verified, err := func() (v []string, err error) {
 		defer func() {
 			if p := recover(); p != nil {
 				v, err = nil, fmt.Errorf("the comparison itself failed (%v)", p)
 			}
 		}()
-		return verifyWritten(s.current.File, out, path, commentsEdited)
+		return verifyWritten(s.current.File, out, part, commentsEdited)
 	}()
 	if err != nil {
-		// Leave nothing behind that could be mistaken for a good draft.
-		bad := path + ".REJECTED"
-		if os.Rename(path, bad) != nil {
-			os.Remove(path)
-		}
-		return nil, fmt.Errorf("the written file failed verification and was set aside: %w", err)
+		return nil, fmt.Errorf("the written file failed verification and %s: %w", setAside(part, path+".REJECTED"), err)
+	}
+	if err := publish(part, path); err != nil {
+		return nil, fmt.Errorf("the draft was written and verified but could not be given its name, and %s: %w", setAside(part, ""), err)
 	}
 	data := out.Bytes()
 	wd := writtenDraft{Path: path, SHA: sha(data), Time: now, Cells: len(changes), data: data}
@@ -281,6 +338,46 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	}
 	s.written = append(s.written, wd)
 	return &writeResult{Draft: wd, Index: len(s.written) - 1, Verified: verified, Checklist: Checklist, Findings: findings}, nil
+}
+
+// setAside moves a file that must not be used out of the way: under the
+// name bad when one is given and free (or under bad with a number), and
+// otherwise by removing it. It returns what became of the file, for the
+// message. The file is never left under a name that ends in .tune.
+func setAside(part, bad string) string {
+	if bad != "" {
+		to := bad
+		for i := 2; i < 100; i++ {
+			if _, err := os.Lstat(to); err != nil {
+				break
+			}
+			to = fmt.Sprintf("%s-%d", bad, i)
+		}
+		if _, err := os.Lstat(to); err != nil && os.Rename(part, to) == nil {
+			return "was set aside as " + filepath.Base(to)
+		}
+	}
+	if err := os.Remove(part); err == nil || os.IsNotExist(err) {
+		return "was removed"
+	}
+	return "could not be set aside or removed: it is still in the drafts folder as " + filepath.Base(part) + ", which is not a verified draft and must not be used"
+}
+
+// publish gives a verified file its final name without ever replacing a
+// file. A hard link does that in one step and fails when the name is taken.
+// On a drive without hard links the name is checked once more and the file
+// is renamed.
+func publish(part, path string) error {
+	if err := os.Link(part, path); err == nil {
+		os.Remove(part) // the same file under its final name; the working name goes
+		return nil
+	} else if os.IsExist(err) {
+		return fmt.Errorf("%s already exists", filepath.Base(path))
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%s already exists", filepath.Base(path))
+	}
+	return os.Rename(part, path)
 }
 
 // writeNewFile creates a file and fails if the name is taken.

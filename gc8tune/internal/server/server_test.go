@@ -79,8 +79,66 @@ func newAppWithCar(t *testing.T) *app {
 }
 
 // call sends a request and decodes the JSON answer. It returns the status.
+// guarded are the requests that change or write the draft. The program
+// takes them only from a screen that shows the draft as it is: each has to
+// carry the revision of the draft it was made from, and a request to accept
+// suggestions the number of the result as well. The tests stand for such a
+// screen: where a body does not name them, the current ones are put in. A
+// test about a screen that is out of date names them itself.
+var guarded = map[string]bool{
+	"/api/edit": true, "/api/undo": true, "/api/redo": true, "/api/revert": true,
+	"/api/autotune/apply": true, "/api/draft/write": true,
+}
+
+// rev is the revision of the draft as the program holds it.
+func (a *app) rev() int {
+	a.t.Helper()
+	var st struct {
+		Draft *struct {
+			Rev int `json:"rev"`
+		} `json:"draft"`
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft == nil {
+		return 0
+	}
+	return st.Draft.Rev
+}
+
+// upToDate adds what a screen that shows the latest state would send.
+func (a *app) upToDate(path string, body any) any {
+	a.t.Helper()
+	b, ok := body.(map[string]any)
+	if body != nil && !ok {
+		return body
+	}
+	out := map[string]any{}
+	for k, v := range b {
+		out[k] = v
+	}
+	if _, named := out["rev"]; !named {
+		out["rev"] = a.rev()
+	}
+	if _, named := out["run"]; !named && path == "/api/autotune/apply" {
+		module, _ := out["module"].(string)
+		var pv struct {
+			View *struct {
+				Run int `json:"run"`
+			} `json:"view"`
+		}
+		a.must("GET", "/api/autotune/proposal?module="+module, nil, &pv)
+		if pv.View != nil {
+			out["run"] = pv.View.Run
+		}
+	}
+	return out
+}
+
 func (a *app) call(method, path string, body any, out any) int {
 	a.t.Helper()
+	if method == "POST" && guarded[path] {
+		body = a.upToDate(path, body)
+	}
 	var rd io.Reader
 	hdr := map[string]string{"X-GC8-Token": "test-token"}
 	switch b := body.(type) {
@@ -2432,7 +2490,7 @@ func TestPageReadsNumbersStrictly(t *testing.T) {
 		t.Skip("node is not installed")
 	}
 	script := `
-import { readNumber } from './web/js/number.js';
+import { readNumber, readBlock } from './web/js/number.js';
 const cases = [
   ['12.5', 12.5], ['-0,35', -0.35], [' 7 ', 7], ['.5', 0.5], ['3.', 3], ['+2', 2], ['\u22121.5', -1.5], ['0,780', 0.78], ['1234,5', 1234.5],
   ['', null], ['   ', null], ['7,300', null], ['-1,250', null], ['0x10', null], ['1e3', null], ['1,234.5', null], ['1.234,5', null],
@@ -2446,6 +2504,22 @@ for (const [text, want] of cases) {
 }
 if (readNumber('').why !== '') { bad++; console.log('WRONG: empty text must give an empty reason'); }
 if (!readNumber('7,300').why.includes('7300')) { bad++; console.log('WRONG: the reason for 7,300 does not name both readings'); }
+// A pasted block: rows end with a line feed, a carriage return or both, and
+// a row end is never dropped, whichever of the three a program writes.
+const blocks = [
+  ['20\t21\r\n22\t23\r\n', [[20, 21], [22, 23]]], ['20\t21\n22\t23\n', [[20, 21], [22, 23]]], ['20\t21\r22\t23\r', [[20, 21], [22, 23]]],
+  ['5\r6\r7', [[5], [6], [7]]], ['3\r4', [[3], [4]]], ['3\n4\r5\r\n6', [[3], [4], [5], [6]]], ['7', [[7]]], ['7\r', [[7]]], ['1,5\t2,5', [[1.5, 2.5]]],
+  ['', []], ['\r\n', []],
+  ['1\t2\t\r\n', null], ['1\t\t3', null], ['1\r\r2', null], ['1\n\n2', null], ['7,300', null], ['1\tx', null], ['\t', null],
+];
+for (const [text, want] of blocks) {
+  const got = readBlock(text);
+  const ok = want === null ? got.block === undefined : JSON.stringify(got.block) === JSON.stringify(want);
+  if (!ok) { bad++; console.log('WRONG block', JSON.stringify(text), '->', JSON.stringify(got), 'want', JSON.stringify(want)); }
+}
+const at = readBlock('1\t2\r3\tx');
+if (at.row !== 1 || at.col !== 1 || !at.many || !at.why) { bad++; console.log('WRONG: the cell that is not a number is not named', JSON.stringify(at)); }
+if (readBlock('1\t\t3').why !== '') { bad++; console.log('WRONG: an empty cell must give an empty reason'); }
 process.exit(bad ? 1 : 0);
 `
 	f := filepath.Join(".", "zz_number_check.mjs")
@@ -2465,7 +2539,10 @@ process.exit(bad ? 1 : 0);
 	if strings.Contains(string(src), ".replace(',', '.')") {
 		t.Error("maps.js still turns a comma into a point by itself somewhere")
 	}
-	if n := strings.Count(string(src), "readNumber("); n < 3 {
-		t.Errorf("maps.js calls readNumber %d times; the amount box, the cell editor and paste all need it", n)
+	if n := strings.Count(string(src), "readNumber("); n < 2 {
+		t.Errorf("maps.js calls readNumber %d times; the amount box and the cell editor both need it", n)
+	}
+	if n := strings.Count(string(src), "readBlock("); n != 1 || strings.Contains(string(src), "split('\t')") && strings.Contains(string(src), "clipboardData.getData('text/plain') || ''") {
+		t.Errorf("maps.js must read a pasted block with readBlock and nothing else (%d calls)", n)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -403,8 +404,23 @@ func SameVehicle(a, b *File) error {
 	return nil
 }
 
+// readFile reads a file back after it was written. Tests replace it to
+// stand for a drive or a program that gets in the way at that moment.
+var readFile = os.ReadFile
+
+// discard removes a file that was written but did not pass, and reports
+// why. If it cannot be removed either, the error says that it is still
+// there.
+func discard(path string, why error) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("%w. The file could not be removed either (%v): %s is still there and must not be used", why, err, filepath.Base(path))
+	}
+	return why
+}
+
 // WriteNew writes the tune to path, refusing to replace an existing file, and
-// re-reads it to prove that what is on disk is exactly what was intended.
+// re-reads it to prove that what is on disk is exactly what was intended. A
+// file that could not be written in full, read back or matched is removed.
 func (f *File) WriteNew(path string) error {
 	data := f.Bytes()
 	if _, err := Parse(data); err != nil {
@@ -416,25 +432,21 @@ func (f *File) WriteNew(path string) error {
 	}
 	if _, err := fh.Write(data); err != nil {
 		fh.Close()
-		os.Remove(path)
-		return err
+		return discard(path, err)
 	}
 	if err := fh.Sync(); err != nil {
 		fh.Close()
-		os.Remove(path)
-		return err
+		return discard(path, err)
 	}
 	if err := fh.Close(); err != nil {
-		os.Remove(path)
-		return err
+		return discard(path, err)
 	}
-	back, err := os.ReadFile(path)
+	back, err := readFile(path)
 	if err != nil {
-		return err
+		return discard(path, fmt.Errorf("tune: the file could not be read back after writing, so it was not kept: %w", err))
 	}
 	if !bytes.Equal(back, data) {
-		os.Remove(path)
-		return errors.New("tune: verification after write failed; the file was removed")
+		return discard(path, errors.New("tune: what was read back after writing is not what was written, so the file was not kept"))
 	}
 	return nil
 }

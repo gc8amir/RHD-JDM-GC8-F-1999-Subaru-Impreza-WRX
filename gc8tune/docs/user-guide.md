@@ -31,6 +31,8 @@ Start `gc8tune.exe`. A console window opens and stays open; the page opens in yo
 
 The draft is kept by the running program, not by the browser tab: you can close the tab and open the address again without losing anything. But a draft that has not been written to a file is gone when the program ends, so write it (Review & write) before you close the console window. A live recording that is still running is saved when you disconnect. Closing the console window is meant to save it too, in the few seconds Windows allows a program on the way out, but that path was not tested on Windows: stop a recording yourself before you close the window.
 
+The page can be open in more than one window or tab. They all show the one draft the program keeps. A window that was not touched while the draft was changed in another one is out of date, and the first step in it that would change or write the draft is refused: nothing is changed, the window is drawn again with the draft as it is, and a message says so. Look at what it shows, and repeat the step if it is still what you want.
+
 Nothing on the page is saved until you write a draft or record a log. If you close the program, open tunes, logs and the unwritten draft are gone; written drafts and recordings stay in the data folder.
 
 The bar at the top shows the six screens, **Undo** and **Redo**, a summary of the draft, and the theme switch (light, dark, or following the system).
@@ -87,7 +89,7 @@ Select cells by clicking and dragging, or with Shift and the arrow keys. Then:
 | **Revert** | Puts the current tune's values back into the selected cells, exactly as the file holds them. On an axis, the breakpoints must still be in order afterwards; select the neighbouring breakpoints as well if a single one is refused |
 | Ctrl+C, Ctrl+V | Copy and paste blocks of numbers, also to and from a spreadsheet. **Paste** chooses whether pasted numbers replace the cells, are added to them, subtracted from them, multiply or divide them |
 
-A typed or pasted value must be a plain number, with a decimal point or a decimal comma. If any cell of a pasted block is empty or is not plainly a number, nothing is pasted and the message names the cell: an empty cell is not taken as 0, and `7,300` is refused because it could mean 7.3 or 7300.
+A typed or pasted value must be a plain number, with a decimal point or a decimal comma. If any cell of a pasted block is empty or is not plainly a number, nothing is pasted and the message names the cell: an empty cell is not taken as 0, and `7,300` is refused because it could mean 7.3 or 7300. The rows of a pasted block may end with a line feed, a carriage return, or both.
 
 What the program does with a value before it enters the draft:
 
@@ -136,7 +138,7 @@ No log written by projectLAMBDA was available when this program was built, so th
 
 Four analyses. Each works from the **current** tune and the logs you tick, so running one again does not stack a correction on top of an earlier one. Each has settings with the defaults shown; **Back to the defaults** restores them. Every setting has a fixed range: a value outside it is moved to the nearest end of the range, the result carries a note that says so, and the settings then show the value that was used.
 
-After a run, the screen shows what was found, the evidence, and the suggested cells. Pick cells and choose **Accept the picked cells**, or **Accept all in this map**, or **Accept everything**. Accepting writes into the draft only. A suggestion for a cell that the draft has already changed to something else is a *conflict*; it is left alone unless you tick **Overwrite conflicting cells too**. If the tune changed underneath an analysis, accepting is refused and the analysis has to be run again. Suggestions for a map are also refused while the draft has other axis breakpoints for it than the current tune: they were worked out for the cells of the tune that was in the car, and with moved breakpoints the same cells stand for other operating points. The map's card says so and offers no accept buttons until the axis change is undone.
+After a run, the screen shows what was found, the evidence, and the suggested cells. Pick cells and choose **Accept the picked cells**, or **Accept all in this map**, or **Accept everything**. Accepting writes into the draft only. A suggestion for a cell that the draft has already changed to something else is a *conflict*; it is skipped, the other cells are written, and the message says how many were skipped. To replace such values with the suggestions, tick **Overwrite conflicting cells too, this once** before accepting. The tick counts for that one accept and is cleared after it, and the message says how many values were replaced; Undo puts them back. If another current tune is opened, the results of all analyses are dropped and the analyses have to be run again. If an analysis was run again in another window, accepting from a window that still shows the earlier result is refused, and that window is drawn again with the result the program holds. Suggestions for a map are also refused while the draft has other axis breakpoints for it than the current tune: they were worked out for the cells of the tune that was in the car, and with moved breakpoints the same cells stand for other operating points. The map's card says so and offers no accept buttons until the axis change is undone.
 
 ### MAF sensor calibration
 
@@ -227,11 +229,11 @@ Passing the checks does not make a tune safe. They catch what can be caught with
 
 **Write the draft.** Give the file a name and, if you like, a note on what the draft is for. The program
 
-1. refuses if the draft is identical to the current tune, if it is demonstration data, or if a file of that name (or a change report of that name) exists;
-2. asks you to confirm that you have read the warnings when there is a serious one. The tick counts for the serious warnings on the screen at that moment: if they change afterwards, it is cleared and has to be given again;
-3. writes a new file into the `drafts` folder of the data folder;
+1. refuses if the draft is identical to the current tune, if it is demonstration data, if a file of that name (or a change report of that name) exists, if the name cannot be used as a file name (the message gives the reason), or if the draft was changed in another window since this screen was drawn;
+2. asks you to confirm that you have read the warnings when there is a serious one. The tick counts for the draft as it is at that moment, compared with the current tune and the reference that are open: if the draft changes afterwards, or another reference is opened or the reference is closed, it is cleared and has to be given again, even when the warnings read the same;
+3. writes a new file into the `drafts` folder of the data folder, under the working name `<name>.tune.part`;
 4. reads the file back and checks that it is byte for byte what was built, that exactly the intended cells differ from the current tune, that all maps are present in the original order with their sizes and units, and that the identification and description fields are unchanged;
-5. renames the file to `.REJECTED` and reports an error if any of that fails;
+5. gives the file its name, `<name>.tune`, when all of that holds. If any of it fails, the file never gets that name: it is set aside as `<name>.tune.REJECTED` (or removed, if it cannot be read back at all) and an error is reported;
 6. saves a change report (`<name>.changes.md`) beside the file: the SHA-256 of the files involved, every changed cell, the steps that led there, what was verified, the findings of the checks and the checklist below.
 
 The file name, the note, the replaced comment text and the tick are forgotten after each write and whenever another tune is opened, so nothing typed for one tune ends up in the draft of another.
