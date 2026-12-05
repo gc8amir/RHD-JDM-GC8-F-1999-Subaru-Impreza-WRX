@@ -145,6 +145,10 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	// Logs whose row times are estimates. How long the engine ran on a cell
 	// is the evidence for restoring timing, so they rule it out as well.
 	var estimated []string
+	// Ticked logs that could not be used at all. Nothing in them says whether
+	// the engine knocked on a cell another log shows as quiet, so they rule
+	// out restoring timing too.
+	var skipped []string
 	iamUnknown := mk() // weight of knock events on a cell for which the multiplier is not known
 
 	// filled returns a channel that holds at least one reading. A column that
@@ -162,14 +166,16 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	for _, full := range logs {
 		// Rows that hold no engine channel are set aside.
 		l, _ := side.engine(p, full)
-		rpm, load := l.Get(logdata.RPM), l.Get(logdata.Load)
+		rpm, load := filled(l.Get(logdata.RPM)), filled(l.Get(logdata.Load))
 		kn, fine, iam := filled(l.Get(logdata.Knock)), filled(l.Get(logdata.FineKnock)), filled(l.Get(logdata.IAM))
 		ect, iat := filled(l.Get(logdata.ECT)), l.Get(logdata.IAT)
 		if rpm == nil || load == nil {
-			p.find(Warn, "Log skipped", "%s lacks engine speed or load (or mass airflow to derive it), so its samples cannot be placed on the spark maps.", l.Name)
+			skipped = append(skipped, l.Name)
+			p.find(Warn, "Log skipped", "%s holds no reading of engine speed or load (or of mass airflow to derive it), so its samples cannot be placed on the spark maps.", l.Name)
 			continue
 		}
 		if kn == nil && fine == nil {
+			skipped = append(skipped, l.Name)
 			if l.Get(logdata.Knock) != nil || l.Get(logdata.FineKnock) != nil {
 				emptyCol++
 				p.find(Warn, "Log skipped", "%s has a column for knock retard or fine knock learning, but it holds no reading on any row.", l.Name)
@@ -369,7 +375,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		}
 	}
 	if usedLogs == 0 {
-		if emptyCol > 0 {
+		if emptyCol > 0 && emptyCol == len(skipped) {
 			return nil, fmt.Errorf("none of the logs holds a single reading of knock retard or of fine knock learning; in %d of them the column is there but empty. Without a reading there is no telling knock from quiet running, so nothing is suggested", emptyCol)
 		}
 		return nil, fmt.Errorf("none of the logs has the channels this module needs (engine speed, load, and knock retard or fine knock learning)")
@@ -421,6 +427,8 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			p.find(Warn, "Nothing restored", "Restoring timing needs a reference tune to restore towards; none is loaded.")
 		case noIAM > 0 || minIAM < 0.999:
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log shows the ignition advance multiplier at its maximum throughout; that is not the case here.")
+		case len(skipped) > 0:
+			p.find(Warn, "Nothing restored", "Timing is not restored while a ticked log could not be used at all (%s; see \"Log skipped\"). A log without engine speed or load cannot be placed on the spark maps, and one without a knock reading does not say whether the engine knocked. Either way, that drive may have knocked on a cell the other logs show as quiet.", nameList(skipped, 4))
 		case noKnock > 0:
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log holds the knock retard channel; %d log(s) hold the fine knock learning only. Knock that the ECU answered with feedback retard cannot be seen in those.", noKnock)
 		case noFine > 0:

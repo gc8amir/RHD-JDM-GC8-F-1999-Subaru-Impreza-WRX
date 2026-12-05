@@ -362,6 +362,78 @@ func TestKnockRestoreNeedsEveryChannel(t *testing.T) {
 	}
 }
 
+// A ticked log that cannot be used at all says nothing about knock on the
+// cells it ran on, so it stands in the way of restoring timing as a log
+// without the knock retard does. It used to be skipped with a warning, and
+// timing was restored on the strength of the other log alone.
+func TestNothingIsRestoredWhileATickedLogCannotBeUsed(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	cal := model.Bind(f)
+	base := cal.Table(model.SparkBase)
+	cols := func() map[string]func(i int) float64 {
+		return map[string]func(i int) float64{
+			logdata.RPM:       konst(base.Y[9]),
+			logdata.Load:      konst(base.X[9]),
+			logdata.TPS:       konst(70),
+			logdata.ECT:       konst(90),
+			logdata.Knock:     konst(0),
+			logdata.FineKnock: konst(0),
+			logdata.IAM:       konst(1),
+		}
+	}
+	// A minute of quiet, warm running on a cell 2° below the reference.
+	complete := handLog("complete", 600, cols())
+	p, err := Knock(cal, ref, []*logdata.Log{complete}, restoring())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := timingGains(p); n == 0 {
+		t.Fatalf("the complete log alone restores nothing, so this test shows nothing: %s", p.Summary)
+	}
+	without := func(keys ...string) map[string]func(i int) float64 {
+		c := cols()
+		for _, k := range keys {
+			delete(c, k)
+		}
+		return c
+	}
+	empty := func(keys ...string) map[string]func(i int) float64 {
+		c := cols()
+		for _, k := range keys {
+			c[k] = konst(math.NaN())
+		}
+		return c
+	}
+	// The other log is a drive on the same cell from which nothing can be
+	// read about knock there.
+	for _, tc := range []struct {
+		what string
+		cols map[string]func(i int) float64
+	}{
+		{"has no knock retard and no fine learning column", without(logdata.Knock, logdata.FineKnock)},
+		{"has both knock columns empty on every row", empty(logdata.Knock, logdata.FineKnock)},
+		{"has no engine speed column", without(logdata.RPM)},
+		{"has its engine speed column empty on every row", empty(logdata.RPM)},
+	} {
+		other := handLog("other drive", 600, tc.cols)
+		p, err := Knock(cal, ref, []*logdata.Log{complete, other}, restoring())
+		if err != nil {
+			t.Fatalf("a quiet log and one that %s: %v", tc.what, err)
+		}
+		if n, most := timingGains(p); n > 0 {
+			t.Errorf("a quiet log and one that %s, both ticked: %d cell(s) gain up to %.1f°. Summary: %s. Warnings: %v", tc.what, n, most, p.Summary, findings(p, Warn))
+		}
+		if !hasFinding(p.Findings, "Log skipped") {
+			t.Errorf("a quiet log and one that %s, both ticked: no warning that the second log was skipped: %v", tc.what, findings(p, Warn))
+		}
+		if d := findingText(p, "Nothing restored"); !strings.Contains(d, "other drive") || !strings.Contains(d, "knock") {
+			t.Errorf("a quiet log and one that %s, both ticked: the reason for restoring nothing should name that log and the knock it cannot show; got %q", tc.what, d)
+		}
+	}
+}
+
 // Knock-free time counts for the cell the engine ran nearest to. A cell that
 // carried a sixteenth of each sample used to collect enough "time" in a
 // minute to have timing restored at a load the engine never reached.
