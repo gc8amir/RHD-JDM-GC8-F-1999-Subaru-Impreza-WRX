@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 20:33 UTC.
+Last updated: 2026-12-05, 21:10 UTC.
 
 ## Progress
 
-**About 83 % (estimate).** The figure is points done out of points in the
+**About 80 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -22,7 +22,8 @@ is worked out again; the change is noted under the table.
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
-| 6. Run the reviewers that never ran | 4 | the first part of the fifth run finished in full on 2026-12-05 at 05:49 UTC (the two reviewers of the code, 14 findings); the second part (the documents, and a reviewer that tries to break the fixes of 7a, 7b and 7d, followed by a second agent) was started on 2026-12-05 at about 20:00 UTC on a copy of commit `bc39b5a` and had not reported when this was written (see "Open") |
+| 6a. Run the reviewers that never ran (fifth run, first and second part) | 3 | done: the first part finished in full on 2026-12-05 at 05:49 UTC (14 findings); the second part was stopped by the usage limit at about 20:34 UTC after both reviewers had written their findings (10 in all); the second agent that was to refute them never ran |
+| 6b. Third part: a reviewer of the wideband rules (7c-1, 7c-6) and of the fixes of 7c-2 to 7c-5 and 7e, with a second agent for every finding | 1 | open |
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
 | 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done |
@@ -32,11 +33,16 @@ is worked out again; the change is noted under the table.
 | 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | open |
 | 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | open |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
-| 7e. What the second part of the fifth run reports | 3 | a guess until it has run |
+| 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | open |
+| 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | open |
+| 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | open |
+| 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | open |
+| 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | open |
+| 7f. What the third part of the review reports | 3 | a guess until it has run |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **129** | **107 done** |
+| **Total** | **137** | **110 done** |
 
 Changes to the plan:
 
@@ -68,6 +74,20 @@ Changes to the plan:
 - 2026-12-05, 20:33 UTC. The random test of the wideband rules is written,
   which was the last point of 7c-1: 107 of 129 points, 83 %. No work was
   added by it.
+- 2026-12-05, 21:10 UTC. The second part of the fifth run ended at about
+  20:34 UTC, when the account's usage limit for the model stopped both
+  reviewers; the second agent that was to try to refute their findings
+  never ran. Both had written their findings and a failing test for
+  each: five from the reviewer that tried to break the fixes of 7a, 7b
+  and 7d, six from the reviewer of the documents, one of them the same
+  (ten in all: the shared one graded high by one reviewer and medium by
+  the other, three medium, six low). The guess of 3 points for line 7e
+  is replaced by 8 points in five lines (7e-1 to 7e-5), and a new line
+  7f of 3 points stands for what the third part will report, which is a
+  guess. Step 6 is split: every reviewer that had never run has now run
+  (6a, 3 points, done); the third part, with a second agent for every
+  finding, is 6b (1 point). The total went from 129 to 137 points, and
+  110 are done: 80 %. Without the new work it would have been 85 %.
 
 ## Done
 
@@ -540,10 +560,27 @@ current tune's text exactly.
    commit `bc39b5a`: a reviewer for the documents, and one that tries to
    break the fixes of 7a, 7b and 7d, followed by a second agent that
    runs each of its tests again in a fresh copy and tries to refute the
-   finding. It had not reported when this was written; both reviewers
-   had begun to write findings. **Third part**, not started: a reviewer
-   for the wideband rules of 7c-1 and 7c-6 and for the fixes of 7c-2 to
-   7c-5, on the commit that holds them.
+   finding. The account's usage limit stopped both reviewers at about
+   20:34 UTC, after they had written their findings (listed below); the
+   second agent never ran. **Third part**, not started: a reviewer for
+   the wideband rules of 7c-1 and 7c-6 and for the fixes of 7c-2 to 7c-5
+   and 7e, on the commit that holds them, with a second agent for every
+   finding.
+
+   **Fixing, from 2026-12-05, 21:10 UTC**: a workflow (run `wf_bd7bc05f-c8d`)
+   has two agents fix findings in clones of commit `b0c081e`, each
+   followed by a second agent that checks the fixes and tries to break
+   them: the live link, recordings and log folder (A to F of the first
+   part, and the window drawn before the demonstration) in
+   `scratchpad/fix7/server/repo`, branch `fix7-server`; the knock event
+   placement, the coarse clock, the restore with a log without knock
+   data and the event list (4 and 5 of the first part, 4 and 5 of the
+   documents) in `scratchpad/fix7/knock-clock/repo`, branch
+   `fix7-knock-clock`. Each writes `REPORT.md` as it goes; the checks are
+   in `scratchpad/fix7/<area>-verify/VERDICTS.md`. Nothing of theirs is
+   in the repository until it has been read and merged here. The draft
+   checks and the other documents (7e-2, 7e-4 except the event list,
+   7e-5) are fixed here at the same time.
 
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
@@ -784,6 +821,43 @@ current tune's text exactly.
    the five had no effect as first made, since the next line of the code
    restores the judgement; made on both lines, the random test notices
    it as well).
+
+   Fifth run, second part, findings (on a copy of commit `bc39b5a`;
+   saved in `scratchpad/review5b/<reviewer>/FINDINGS.md` with a failing
+   test for each under `repro/`):
+
+   - [ ] 1. A window drawn before "Try it with demonstration data" is not
+     refused as out of date: the demonstration starts the revision
+     numbers again, so a write or an edit from that window goes through
+     against another tune's draft, and the file written holds changes
+     its screen never listed. (both reviewers; high and medium)
+   - [ ] 2. A lowered load limit, judged with a reference that lacks one
+     of the maps read at the limit, is a warning where no reference and
+     a complete one both make it serious, and the text gives a
+     comparison that was never made ("up to 0.000 lambda leaner"). (low)
+   - [ ] 3. A copy changed in step with its main map ("Keep in step" is
+     ticked by default) is named by no finding, although every map that
+     differs is said to be named by one. (low)
+   - [ ] 4. A tune that already holds a MAF limit of 0: nothing a draft
+     does to the MAF curve is judged, and no finding says so. (low)
+   - [ ] 5. A change the other way is not named in "Changes the checks do
+     not warn about" when the current tune already carries a difference
+     elsewhere in the same map. (low)
+   - [ ] 6. The documents say a written file that cannot be read back is
+     removed; it is kept as `<name>.tune.REJECTED`. (low)
+   - [ ] 7. Without the commanded mixture, the documents and a warning
+     say the fuelling check catches a reading leaner than
+     stoichiometric; it catches one more than 4 % leaner (lambda above
+     1.04). (medium)
+   - [ ] 8. A ticked log with no knock data at all is skipped, and timing
+     is restored from the other log, although the documents say nothing
+     is restored unless every log holds the knock channels. (medium)
+   - [ ] 9. The guide says the event list shows every knock event; it
+     shows the 40 deepest. (low)
+   - [ ] 10. The boundaries of the power-mode delay bands
+     (`pe_delay_index`) are an axis in the vendor's definitions but not
+     in this program's: they can be edited without expert mode, put out
+     of order, and written. (medium)
 
    Still to be looked at in a browser (step 8): the page side of the
    fixes above. A step from a second window is refused and the window is
