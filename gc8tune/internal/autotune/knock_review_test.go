@@ -948,3 +948,52 @@ func TestKnockRestoreNeedsRealTimes(t *testing.T) {
 		}
 	}
 }
+
+// A clock in whole seconds, fine enough for the first ten minutes of a drive
+// (one row a second) and too coarse for the last six seconds (ten rows a
+// second). Fewer than one row in ten of the file shares its time with the
+// row before. The ten rows of the last second, on a cell of their own, used
+// to be laid out a second apart: they passed for ten seconds of running on
+// that cell, and it got timing back. The log is now marked as having
+// estimated times, and nothing is restored from it.
+func TestKnockRestoreNeedsRealTimesInEveryPartOfALog(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	cal := model.Bind(f)
+	base := cal.Table(model.SparkBase)
+	const ra, ca, rb, cb = 5, 4, 12, 12
+	var b bytes.Buffer
+	b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+	for i := 0; i < 660; i++ {
+		stamp, rpm, load := i, base.Y[ra], base.X[ca]
+		if i >= 600 {
+			stamp = 600 + (i-600)/10
+		}
+		if i >= 650 {
+			rpm, load = base.Y[rb], base.X[cb]
+		}
+		fmt.Fprintf(&b, "%d,%.0f,%.3f,40,90,0,0,1\r\n", stamp, rpm, load)
+	}
+	l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.TimeEstimated {
+		t.Errorf("the log is not marked as having estimated times (notes %q)", l.Warnings)
+	}
+	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mc := range p.Maps {
+		for _, c := range mc.Cells {
+			if c.New > c.Old {
+				t.Errorf("%s gains %.1f° on the cell in row %d, column %d (%s)", mc.MapID, c.New-c.Old, c.Row, c.Col, c.Reason)
+			}
+		}
+	}
+	if why := nothingRestored(t, p); !strings.Contains(why, "estimates") {
+		t.Errorf("reason given: %s", why)
+	}
+}

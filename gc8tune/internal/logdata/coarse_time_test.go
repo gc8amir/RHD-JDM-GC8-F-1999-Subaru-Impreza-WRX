@@ -94,6 +94,65 @@ func TestCoarseTimeColumnWithPartStampsAtTheEnds(t *testing.T) {
 	}
 }
 
+// A clock in whole seconds that is fine enough for most of a file and too
+// coarse for a part of it: the logger writes one row a second for ten
+// minutes, then ten rows a second. Fewer than one row in ten of the file
+// shares its time with the row before, but the times in that part are
+// estimates all the same, and the log is marked. The rows of a stamp at the
+// start or the end of a recording stay inside the second the clock showed
+// for them, at the pace of the stamps next to them: the rows of the last
+// second of the file used to be laid out a second apart, the pace of the
+// file, and ten rows passed for ten seconds.
+func TestTimeColumnCoarseForPartOfTheFile(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		n     int
+		stamp func(i int) int
+	}{
+		// Six seconds at ten rows a second end the file.
+		{"at the end of the file", 660, func(i int) int {
+			if i < 600 {
+				return i
+			}
+			return 600 + (i-600)/10
+		}},
+		// Ten rows in the last second only: there is no complete stamp
+		// with that pace, and the clock's own step keeps them inside it.
+		{"in the last second only", 610, func(i int) int { return min(i, 600) }},
+		// After a pause of a minute, a recording of four seconds and a bit:
+		// two rows in its first second, ten in each of the next four, two
+		// in its last.
+		{"in a recording after a pause", 644, func(i int) int {
+			if i < 600 {
+				return i
+			}
+			return 660 + (i-600+8)/10
+		}},
+	} {
+		l := stamped(t, tc.n, func(i int) string { return fmt.Sprint(tc.stamp(i)) })
+		if !l.TimeEstimated {
+			t.Errorf("%s: the log is not marked as having estimated times (notes %q)", tc.name, l.Warnings)
+		}
+		if note := coarseNote(l); !strings.Contains(note, "0.1 s apart") {
+			t.Errorf("%s: the note does not say how far apart the rows were laid out: %q", tc.name, l.Warnings)
+		}
+		for i := 0; i < 600; i++ {
+			if l.Time[i] != float64(i) {
+				t.Fatalf("%s: row %d, one of those written once a second, is at %v s", tc.name, i, l.Time[i])
+			}
+		}
+		for i := 601; i < tc.n; i++ {
+			if d := l.Time[i] - l.Time[i-1]; math.Abs(d-0.1) > 1e-9 {
+				t.Errorf("%s: row %d is %.2f s after the row before; the logger wrote ten rows a second there", tc.name, i, d)
+				break
+			}
+		}
+		if last := tc.stamp(tc.n - 1); l.Time[tc.n-1] >= float64(last+1) {
+			t.Errorf("%s: the last row is at %.1f s; the clock shows %d s on it, so it was written before %d s", tc.name, l.Time[tc.n-1], last, last+1)
+		}
+	}
+}
+
 // Hours and minutes only (what a spreadsheet writes when a log with a date
 // and time is saved again). With two stamps, both cut short, how far apart
 // the rows are cannot be told from the column: the log says that its layout
