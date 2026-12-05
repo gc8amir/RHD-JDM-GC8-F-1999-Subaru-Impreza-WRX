@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gc8tune/internal/tune"
@@ -237,5 +238,29 @@ func TestCopiesShareTheRulesOfTheirMap(t *testing.T) {
 		if math.IsInf(lo, 0) {
 			t.Errorf("%s (%s) has no lower limit", m.ID, m.Units)
 		}
+	}
+}
+
+// "Axis breakpoints that can be changed are maps of their own: one-row maps
+// with ids ending in _index" (tune-file-format.md), and they are locked
+// unless expert mode is on and kept in order (safety-and-limits.md). Both
+// rest on the description marking every such map as an axis. The vendor's
+// own definitions read the boundaries of the power-mode delay bands
+// (pe_delay_index) as the index of the delay map; this program's did not,
+// so they could be edited freely and put out of order.
+func TestEveryIndexMapIsAnAxis(t *testing.T) {
+	s := AE481()
+	n := 0
+	for _, m := range s.Maps {
+		if !strings.HasSuffix(m.ID, "_index") {
+			continue
+		}
+		n++
+		if !m.IsAxis {
+			t.Errorf("%s (%q) ends in _index but is not described as an axis: it is not locked and its order is not kept", m.ID, m.Name)
+		}
+	}
+	if n != 19 {
+		t.Errorf("%d maps with an id ending in _index; the published files hold nineteen", n)
 	}
 }

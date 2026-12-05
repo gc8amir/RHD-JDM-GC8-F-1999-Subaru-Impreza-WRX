@@ -418,7 +418,11 @@ func TestOxygenSensorsThatDisagree(t *testing.T) {
 
 // Without the commanded mixture a wideband reading can still be compared
 // with the leanest mixture the ECU can have commanded: stoichiometric. A
-// reading leaner than that under load is lean whichever target applied.
+// reading more than 4 % leaner than that under load is lean whichever
+// target applied; a reading short of that is named as one that could not
+// be judged, and the warning has to say where the line lies, or it reads
+// as "not lean" (the documents said "leaner than stoichiometric" without
+// the margin).
 func TestLeanOfStoichiometricWithoutTheCommandedMixture(t *testing.T) {
 	_, cal := synth(t)
 	const title = "Lean under load, commanded mixture not logged"
@@ -432,6 +436,8 @@ func TestLeanOfStoichiometricWithoutTheCommandedMixture(t *testing.T) {
 		{1.10, 100, true},
 		{1.10, 50, true}, // boost at part throttle: power mode cannot be told
 		{1.02, 100, false},
+		{1.03, 100, false}, // leaner than stoichiometric, inside the margin
+		{1.03, 50, false},
 		{0.90, 100, false}, // lean of any power-mode target, but not of stoichiometric
 	} {
 		l, _ := pullAtOnePoint(cal, func(int) float64 { return tc.lam }, func(cols map[string]func(int) float64) {
@@ -460,6 +466,9 @@ func TestLeanOfStoichiometricWithoutTheCommandedMixture(t *testing.T) {
 		}
 		if !hasFinding(f.Findings, want) {
 			t.Errorf("wideband %.2f, throttle %.0f %%: no warning %q: %v", tc.lam, tc.tps, want, findings(f, Warn))
+		}
+		if text := findingText(f, want); !strings.Contains(text, "more than 4 % leaner") || !strings.Contains(text, "above lambda 1.04") {
+			t.Errorf("wideband %.2f, throttle %.0f %%: the warning %q does not say how lean a reading has to be to be reported: %s", tc.lam, tc.tps, want, text)
 		}
 	}
 }

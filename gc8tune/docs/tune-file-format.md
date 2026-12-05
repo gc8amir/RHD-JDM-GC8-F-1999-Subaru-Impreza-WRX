@@ -50,7 +50,7 @@ A tune is one JSON object with six members:
 - Values are written as plain decimals in engineering units (degrees, kPa, λ, % and so on), with a **fixed number of decimals** per map.
 - All rows of a map have the same number of values.
 - Two cells in each of the published files hold the text `inf` in place of a number.
-- Axis breakpoints that can be changed are maps of their own: nineteen one-row maps in the published files, with ids ending in `_index`. Other axes are not in the file at all: the engine-speed scale of many tables, for example, is fixed and exists only in the program's description of the ECU.
+- Axis breakpoints that can be changed are maps of their own: one-row maps, nineteen of them with ids ending in `_index` in the published files, and two more that hold the engine speed and load boundaries of the fine knock learning. This program treats all twenty-one as axes: locked unless expert mode is on, and kept in order. One of the nineteen, `pe_delay_index`, holds the boundaries of the bands of the power-mode entry delay rather than the breakpoints of a table; the stable vendor program reads it as the index of that map, and it is kept in order the same way. Other axes are not in the file at all: the engine-speed scale of many tables, for example, is fixed and exists only in the program's description of the ECU.
 - The file holds no memory addresses, no checksums and no ECU software. Turning the values into what the ECU stores is entirely projectLAMBDA's job.
 
 ## Layout
@@ -91,7 +91,7 @@ A draft is first written under a working name, `<name>.tune.part`. That file is 
 4. `.cal_id`, `.car_id`, `.rom_id` and `.version` are unchanged.
 5. The `.meta` members are the same, with the same contents apart from `Comments` if you replaced it.
 
-Only when all of these hold does the file get the name `<name>.tune`, and it never replaces a file to get it. If one of them fails, the file is set aside as `<name>.tune.REJECTED` (with `-2`, `-3` and so on when that name is taken); if it cannot be read back at all, it is removed. No file that failed a check, or that was not checked, is left under a name that ends in `.tune`.
+Only when all of these hold does the file get the name `<name>.tune`, and it never replaces a file to get it. If one of them fails, also when the file cannot be read back at all, the file is set aside as `<name>.tune.REJECTED` (with `-2`, `-3` and so on when that name is taken); it is removed only if it cannot be given that name. No file that failed a check, or that was not checked, is left under a name that ends in `.tune`.
 
 What this cannot show is how projectLAMBDA reads the file. Its message texts indicate that a map it cannot read is replaced by factory values and that an invalid cell is reported. That is why the checklist after writing asks you to read projectLAMBDA's log window, and why the **round-trip check** exists: save the draft again from projectLAMBDA and open that file here; every cell that comes back different was rounded, limited or replaced.
 

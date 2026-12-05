@@ -479,7 +479,7 @@ func TestRangeHoldsForEveryMap(t *testing.T) {
 		{"wg_freq", 2000, false},
 		{"engine_disp", -1, false},
 		{"engine_disp", 19980, false},
-		{"pe_delay_index", 99999999, false},
+		{"pe_delay_index", 99999999, true}, // an axis: locked without expert mode
 		{"gear_ratios_mt", -3, false},
 		{"gear_ratios_mt", 300, false},
 		{"dfco_delay_neutral", 1e9, false},
@@ -2544,5 +2544,53 @@ process.exit(bad ? 1 : 0);
 	}
 	if n := strings.Count(string(src), "readBlock("); n != 1 || strings.Contains(string(src), "split('\t')") && strings.Contains(string(src), "clipboardData.getData('text/plain') || ''") {
 		t.Errorf("maps.js must read a pasted block with readBlock and nothing else (%d calls)", n)
+	}
+}
+
+// Axis breakpoints are locked unless expert mode is on and must stay in
+// order (safety-and-limits.md); every map whose id ends in _index is such a
+// row (tune-file-format.md). The boundaries of the power-mode delay bands
+// were not described as one: they could be typed over without expert mode,
+// put out of order, and written.
+func TestEveryBoundaryRowIsLockedAndKeptInOrder(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	var list struct {
+		Maps []struct {
+			ID     string `json:"id"`
+			IsAxis bool   `json:"isAxis"`
+		} `json:"maps"`
+	}
+	a.must("GET", "/api/maps", nil, &list)
+	n := 0
+	for _, m := range list.Maps {
+		if !m.IsAxis && !strings.HasSuffix(m.ID, "_index") {
+			continue
+		}
+		n++
+		var mv testMap
+		a.must("GET", "/api/map?id="+m.ID, nil, &mv)
+		row := mv.Draft.Value[0]
+		if len(row) < 2 || row[0] == nil || row[1] == nil {
+			t.Errorf("%s: not a row of numbers", m.ID)
+			continue
+		}
+		// The second breakpoint made equal to the first: the row no longer
+		// rises (or falls) from one position to the next.
+		cell := map[string]any{"r": 0, "c": 1, "v": *row[0]}
+		if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": m.ID, "cells": []map[string]any{cell}}); code != 422 || !strings.Contains(msg, "expert") {
+			t.Errorf("%s: the second breakpoint set equal to the first without expert mode: status %d %q; a refusal that asks for expert mode was expected", m.ID, code, msg)
+		}
+		if code, msg := a.errorOf("POST", "/api/edit", map[string]any{"mapId": m.ID, "expert": true, "cells": []map[string]any{cell}}); code != 422 || !strings.Contains(msg, "order") {
+			t.Errorf("%s: the second breakpoint set equal to the first in expert mode: status %d %q; a refusal for the order was expected", m.ID, code, msg)
+		}
+	}
+	if n < 19 {
+		t.Errorf("%d axis maps; the nineteen maps whose id ends in _index alone are more", n)
+	}
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	if st.Draft.Changes != 0 {
+		t.Errorf("the draft holds %d change(s) after edits that were all to be refused", st.Draft.Changes)
 	}
 }
