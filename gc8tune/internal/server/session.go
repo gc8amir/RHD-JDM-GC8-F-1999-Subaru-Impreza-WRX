@@ -103,8 +103,19 @@ type session struct {
 	written []writtenDraft
 }
 
-func newSession() *session {
-	return &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{}}
+// newSession starts an empty session. The revision of the draft and the
+// numbers of the analysis results go on from the session it replaces, if
+// there is one. A screen names the draft and a result by these numbers, and
+// a window drawn before the session was replaced (by the demonstration) still
+// holds them: started again, they would come round to a number that window
+// holds, and its step would be taken for one from a screen that shows the
+// draft as it is. So no number is used twice in one run of the program.
+func newSession(before *session) *session {
+	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{}}
+	if before != nil {
+		s.rev, s.nextRun = before.rev, before.nextRun
+	}
+	return s
 }
 
 func sha(b []byte) string {

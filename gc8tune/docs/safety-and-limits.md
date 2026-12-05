@@ -33,6 +33,7 @@ Short version:
 
 - Every step that changes the draft or writes it (an edit, a paste, a step up or down, undo, redo, revert, accepting suggestions, writing the draft) names the state of the draft the screen was drawn from. If the draft has changed since, for example in a second window or tab of the program, the step is refused: nothing is changed, nothing is written, a message says so, and the screen is drawn again with the draft as it is. A request that does not name a state at all is refused in the same way.
 - Accepting suggestions also names the result of the analysis that the screen showed. Accepting sends the positions of cells, not their values, so if the analysis was run again since (in another window, or over other logs), the values that would go into those cells are not the ones on that screen. Such an accept is refused, and the screen is drawn again with the result the program holds.
+- The states of the draft and the results of the analyses are numbered for as long as the program runs. Loading the demonstration does not start the numbers again, so a window drawn before it cannot name a draft or a result made after it.
 
 **Suggestions from the analyses**
 

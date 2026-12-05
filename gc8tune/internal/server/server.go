@@ -99,7 +99,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.LinkWait <= 0 {
 		cfg.LinkWait = 5 * time.Second
 	}
-	sv := &Server{cfg: cfg, s: newSession(), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
+	sv := &Server{cfg: cfg, s: newSession(nil), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
 	sv.watch = &watcher{Dir: cfg.WatchDir, stamps: map[string]fileStamp{}, done: map[string]fileStamp{}}
 	sv.routes()
 	go sv.watchLoop()
@@ -570,7 +570,7 @@ func (sv *Server) hDemo(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	sv.s = newSession()
+	sv.s = newSession(sv.s)
 	if err := sv.s.loadTune("current", "demo-current.tune", cur); err != nil {
 		fail(w, 500, err.Error())
 		return
