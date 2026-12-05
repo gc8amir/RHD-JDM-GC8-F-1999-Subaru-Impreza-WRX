@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 21:10 UTC.
+Last updated: 2026-12-05, 21:20 UTC.
 
 ## Progress
 
-**About 80 % (estimate).** The figure is points done out of points in the
+**About 81 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -36,13 +36,13 @@ is worked out again; the change is noted under the table.
 | 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | open |
 | 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | open |
 | 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | open |
-| 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | open |
-| 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | open |
+| 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | the first two done (commit `f606812`); the event list is with the fixer of the ignition analysis |
+| 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
 | 7f. What the third part of the review reports | 3 | a guess until it has run |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **137** | **110 done** |
+| **Total** | **137** | **111 done** |
 
 Changes to the plan:
 
@@ -88,6 +88,7 @@ Changes to the plan:
   (6a, 3 points, done); the third part, with a second agent for every
   finding, is 6b (1 point). The total went from 129 to 137 points, and
   110 are done: 80 %. Without the new work it would have been 85 %.
+- 2026-12-05, 21:20 UTC. 7e-5 done: 111 of 137 points, 81 %.
 
 ## Done
 
@@ -843,21 +844,32 @@ current tune's text exactly.
    - [ ] 5. A change the other way is not named in "Changes the checks do
      not warn about" when the current tune already carries a difference
      elsewhere in the same map. (low)
-   - [ ] 6. The documents say a written file that cannot be read back is
-     removed; it is kept as `<name>.tune.REJECTED`. (low)
-   - [ ] 7. Without the commanded mixture, the documents and a warning
+   - [x] 6. The documents say a written file that cannot be read back is
+     removed; it is kept as `<name>.tune.REJECTED`. (low) Fixed in the
+     three documents (commit `f606812`).
+   - [x] 7. Without the commanded mixture, the documents and a warning
      say the fuelling check catches a reading leaner than
      stoichiometric; it catches one more than 4 % leaner (lambda above
-     1.04). (medium)
+     1.04). (medium) The margin is right as it is: in closed loop under
+     load the mixture swings either side of stoichiometric, and every
+     lean reading clears the same 4 %. The documents and both warnings
+     now give the margin; a test asks that the warnings say it.
    - [ ] 8. A ticked log with no knock data at all is skipped, and timing
      is restored from the other log, although the documents say nothing
      is restored unless every log holds the knock channels. (medium)
    - [ ] 9. The guide says the event list shows every knock event; it
      shows the 40 deepest. (low)
-   - [ ] 10. The boundaries of the power-mode delay bands
+   - [x] 10. The boundaries of the power-mode delay bands
      (`pe_delay_index`) are an axis in the vendor's definitions but not
      in this program's: they can be edited without expert mode, put out
-     of order, and written. (medium)
+     of order, and written. (medium) Fixed (commit `f606812`): described
+     as an axis map, so locked without expert mode and kept in order. A
+     probe that read only whether the row is in order (no values) found
+     it strictly ascending in all four base maps for this ECU. The format
+     notes now count 21 axis maps: the nineteen `_index` maps and the two
+     boundary rows of the fine knock learning. Two tests fail on commit
+     `b0c081e`: every `_index` map is an axis, and every boundary row
+     refuses an edit without expert mode and one that breaks the order.
 
    Still to be looked at in a browser (step 8): the page side of the
    fixes above. A step from a second window is refused and the window is
@@ -889,7 +901,8 @@ current tune's text exactly.
   tables other than the three power-mode targets change the mixture it
   commands. A wideband logged without the commanded mixture is therefore
   compared with stoichiometric or the leanest of those targets, which
-  finds a reading lean of all of them and nothing short of that.
+  finds a reading more than 4 % lean of all of them and nothing short of
+  that.
 - Whether this ECU keeps applying its long-term fuel trim in power mode.
   Wideband samples are worked out both ways.
 - What a wideband controller puts out while its sensor heats up. The
