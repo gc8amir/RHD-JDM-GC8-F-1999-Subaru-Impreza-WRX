@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"gc8tune/internal/grid"
 	"gc8tune/internal/logdata"
 	"gc8tune/internal/model"
 )
@@ -313,5 +314,164 @@ func TestKnockEventBetweenFreshReadings(t *testing.T) {
 		if strings.Contains(findingText(p, "Knock events"), "already in place") {
 			t.Errorf("%s: finding: %s", tc.name, findingText(p, "Knock events"))
 		}
+	}
+}
+
+// tipIn is one drive logged every so many seconds: 20 s of cruising at
+// 3600 rpm and 0.66 g/rev, then the throttle floored. Half a second later
+// the load is at 1.94 g/rev, and after that at 2.26 g/rev, while engine speed
+// rises by 200 rpm a second. The feedback retard reads -4.2° from the first
+// row at 1.94 g/rev on and comes back by 0.7° every half second.
+func tipIn(every float64) *logdata.Log {
+	since := func(i int) float64 { return float64(i)*every - 20 }
+	l := handLog(fmt.Sprintf("tip-in every %.2f s", every), int(26/every+1e-9)+1, map[string]func(i int) float64{
+		logdata.RPM: func(i int) float64 { return 3600 + 200*math.Max(0, since(i)) },
+		logdata.Load: func(i int) float64 {
+			switch d := since(i); {
+			case d <= 1e-9:
+				return 0.66
+			case d < 0.5-1e-9:
+				return 0.66 + (1.94-0.66)*d/0.5
+			case d < 0.5+1e-9:
+				return 1.94
+			}
+			return 2.26
+		},
+		logdata.TPS: func(i int) float64 {
+			if since(i) > 1e-9 {
+				return 100
+			}
+			return 14
+		},
+		logdata.ECT: konst(90),
+		logdata.Knock: func(i int) float64 {
+			d := since(i)
+			if d < 0.5-1e-9 {
+				return 0
+			}
+			return math.Min(0, -4.2+0.7*math.Floor((d-0.5)/0.5+1e-9))
+		},
+		logdata.FineKnock: konst(0),
+		logdata.IAM:       konst(1),
+	})
+	for i := range l.Time {
+		l.Time[i] = float64(i) * every
+	}
+	return l
+}
+
+// A knock step seen between two readings that lie more than a cell of the
+// spark map apart is placed where the retard was read, not half way. On a
+// tip-in logged a few times a second the reading before the step is the last
+// one at cruise and the next is on boost: half way between them is a load
+// the engine passed in an instant, and timing taken out there would leave
+// the cells on which the retard was read as they were. "Ignore below load"
+// is judged by the load at which the retard was read.
+func TestKnockStepBetweenReadingsFarApartOnTheMapIsPlacedWhereTheRetardWasRead(t *testing.T) {
+	_, cal := synth(t)
+	base := cal.Table(model.SparkBase)
+	for _, every := range []float64{0.1, 0.25, 0.5, 1} {
+		l := tipIn(every)
+		knock, rpm, load := l.Get(logdata.Knock), l.Get(logdata.RPM), l.Get(logdata.Load)
+		first := -1
+		for i, k := range knock {
+			if k < 0 {
+				first = i
+				break
+			}
+		}
+		at := fmt.Sprintf("logged every %.2f s, %.1f° of retard first read at %.0f rpm and %.2f g/rev, the row before at %.0f rpm and %.2f g/rev", every, -knock[first], rpm[first], load[first], rpm[first-1], load[first-1])
+		for _, minLoad := range []float64{0, 1.5} {
+			opt := DefaultKnockOptions()
+			opt.MinLoad = minLoad
+			p, err := Knock(cal, nil, []*logdata.Log{l}, opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev := knockEvents(p)
+			if len(ev) != 1 {
+				t.Fatalf("%s: %d event(s), want one: %+v", at, len(ev), ev)
+			}
+			if e := ev[0]; e.RPM != rpm[first] || e.Load != load[first] || e.InPlace {
+				t.Errorf("%s: the event is placed at %.0f rpm and %.2f g/rev (retard already in place: %v), want where the retard was read and a step that was seen", at, e.RPM, e.Load, e.InPlace)
+			}
+			if text := findingText(p, "Knock events"); !strings.Contains(text, "more than one cell of the spark map away") {
+				t.Errorf("%s: the finding on the knock events does not say that the reading before the step lay further away: %s", at, text)
+			}
+			if text := findingText(p, "Light-load events ignored"); text != "" {
+				t.Errorf("%s, ignore below %.1f g/rev: the event counts as light load: %s", at, minLoad, text)
+			}
+			ec := p.Maps[0].Evidence
+			cut := map[[2]int]bool{}
+			for _, mc := range p.Maps {
+				if mc.MapID != model.SparkBase && mc.MapID != model.SparkLearned {
+					continue
+				}
+				for _, c := range mc.Cells {
+					if c.New >= c.Old {
+						continue
+					}
+					cut[[2]int{c.Row, c.Col}] = true
+					if ec[c.Row][c.Col].Seconds == 0 {
+						t.Errorf("%s, ignore below %.1f g/rev: %s loses timing at %.0f rpm and %.2f g/rev, where the log holds not one row", at, minLoad, mc.MapID, base.Y[c.Row], base.X[c.Col])
+					}
+				}
+			}
+			cells, _, _, err := grid.Weights2(base.Y, base.X, rpm[first], load[first])
+			if err != nil {
+				t.Fatal(err)
+			}
+			near := cells[0]
+			for _, c := range cells {
+				if c.Weight > near.Weight {
+					near = c
+				}
+			}
+			if !cut[[2]int{near.Row, near.Col}] {
+				t.Errorf("%s, ignore below %.1f g/rev: the cell at %.0f rpm and %.2f g/rev, nearest to where the retard was read, keeps its timing; cells that lose timing: %v. Summary: %s", at, minLoad, base.Y[near.Row], base.X[near.Col], cut, p.Summary)
+			}
+		}
+	}
+}
+
+// An event placed midway between two readings on the same cell is still
+// judged light load or not by the load at which the retard was read.
+func TestLightLoadIsJudgedByTheLoadAtWhichTheRetardWasRead(t *testing.T) {
+	_, cal := synth(t)
+	// Once a second, the load rising by 0.10 g/rev a second from 1.32 g/rev:
+	// 1.42 g/rev on the last row without retard, 1.52 g/rev on the first
+	// with it. Both lie nearest to the column at 1.46 g/rev.
+	l := handLog("slow climb", 20, map[string]func(i int) float64{
+		logdata.RPM:  konst(3600),
+		logdata.Load: func(i int) float64 { return 1.32 + 0.1*float64(i) },
+		logdata.TPS:  konst(60),
+		logdata.ECT:  konst(90),
+		logdata.Knock: func(i int) float64 {
+			if i >= 2 {
+				return -4.2
+			}
+			return 0
+		},
+		logdata.FineKnock: konst(0),
+		logdata.IAM:       konst(1),
+	})
+	for i := range l.Time {
+		l.Time[i] = float64(i)
+	}
+	opt := DefaultKnockOptions()
+	opt.MinLoad = 1.5
+	p, err := Knock(cal, nil, []*logdata.Log{l}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := knockEvents(p)
+	if len(ev) != 1 || math.Abs(ev[0].Load-1.47) > 1e-9 || ev[0].InPlace {
+		t.Fatalf("4.2° of retard first read at 1.52 g/rev, the reading a second before at 1.42 g/rev: want one event placed midway at 1.47 g/rev, got %+v", ev)
+	}
+	if text := findingText(p, "Light-load events ignored"); text != "" {
+		t.Errorf("ignore below 1.5 g/rev, retard read at 1.52 g/rev and the event placed midway at 1.47 g/rev: the event counts as light load: %s", text)
+	}
+	if n, _ := timingCuts(p); n == 0 {
+		t.Errorf("ignore below 1.5 g/rev: 4.2° of retard read at 1.52 g/rev and no timing is removed: %s", p.Summary)
 	}
 }
