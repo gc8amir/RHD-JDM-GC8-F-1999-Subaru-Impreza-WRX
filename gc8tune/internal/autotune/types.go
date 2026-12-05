@@ -238,6 +238,89 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 	return p
 }
 
+// spellMin is how long, in seconds, a run of lean wideband readings has to
+// last for its samples to count as a lean condition when they were taken
+// while throttle or airflow was changing. A reading or two that far out as
+// the throttle opens can come from the wideband's delay as much as from the
+// mixture; half a second of them cannot.
+const spellMin = 0.5
+
+// spell follows a run of consecutive samples that share a condition, such
+// as the wideband reading lean in power mode. When the run ends, each of
+// its samples is told whether the run lasted at least spellMin seconds.
+// What a sample makes of that is its own business: one taken in steady
+// running usually counts whatever the answer.
+type spell struct {
+	last int // the last sample of the run
+	dur  float64
+	rows []func(long bool)
+}
+
+// add puts sample i, which stands for dt seconds, into the run. A sample
+// that does not follow the last one starts a new run. A sample is added
+// once.
+func (s *spell) add(i int, dt float64, settle func(long bool)) {
+	if len(s.rows) > 0 && s.last != i-1 {
+		s.end()
+	}
+	s.last = i
+	s.dur += dt
+	s.rows = append(s.rows, settle)
+}
+
+// end closes the run, if there is one, and settles its samples.
+func (s *spell) end() {
+	long := s.dur >= spellMin
+	for _, settle := range s.rows {
+		settle(long)
+	}
+	s.rows, s.dur = s.rows[:0], 0
+}
+
+// leanMin is how far lean of the commanded mixture, in percent, a wideband
+// reading in power mode has to be to count as lean.
+const leanMin = 4.0
+
+// peEdge is how long, in seconds, after power mode starts and before it
+// ends a wideband reading is not taken at its word on its own. As the ECU
+// goes into power mode the richer mixture has not reached the sensor yet,
+// and as the throttle closes, the fuel cut that follows shows on the last
+// samples of power mode, because the wideband reads late. A lean reading
+// there counts only as part of a run of spellMin seconds or more.
+const peEdge = 0.3
+
+// peEdges marks the samples of power mode that lie within peEdge seconds of
+// the start or the end of their run of power mode. A run that starts with
+// the recording has no start in this sense, and one that ends with it no
+// end: nothing changed there.
+func peEdges(l *logdata.Log, pe []bool) []bool {
+	n := len(pe)
+	out := make([]bool, n)
+	for i := 0; i < n; {
+		if !pe[i] {
+			i++
+			continue
+		}
+		j := i
+		for j+1 < n && pe[j+1] && !l.Gap[j+1] {
+			j++
+		}
+		// The run is samples i..j.
+		startsInside := i > 0 && !l.Gap[i]
+		endsInside := j+1 < n && !l.Gap[j+1]
+		for k := i; k <= j; k++ {
+			if startsInside && l.Time[k]-l.Time[i] < peEdge {
+				out[k] = true
+			}
+			if endsInside && l.Time[j]-l.Time[k] < peEdge {
+				out[k] = true
+			}
+		}
+		i = j + 1
+	}
+	return out
+}
+
 // active reports, for each sample, whether a channel is moving: its range
 // over a window of ±half seconds exceeds minRange. Short-term fuel trim that
 // sits perfectly still means the ECU is not correcting, i.e. open loop.

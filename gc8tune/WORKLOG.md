@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 05:25 UTC.
+Last updated: 2026-12-05, 19:56 UTC.
 
 ## Progress
 
-**About 89 % (estimate).** The figure is points done out of points in the
+**About 82 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -22,15 +22,20 @@ is worked out again; the change is noted under the table.
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
-| 6. Run the reviewers that never ran | 4 | the fourth run was ended by the usage limit with two of five reviewers on paper; the fifth run is under way since 2026-12-05, 04:47 UTC (see "Open") |
+| 6. Run the reviewers that never ran | 4 | the first part of the fifth run finished in full on 2026-12-05 at 05:49 UTC (the two reviewers of the code, 14 findings); the second part (the documents, and a reviewer that tries to break the fixes) has not been started (see "Open") |
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
-| 7c. What the reviewers of the fifth run report | 4 | a guess until they have reported |
+| 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done, except a random test of the new rules (1 point) |
+| 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | open |
+| 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | open |
+| 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | open |
+| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | open |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
+| 7e. What the second part of the fifth run reports | 3 | a guess until it has run |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **111** | **99 done** |
+| **Total** | **127** | **104 done** |
 
 Changes to the plan:
 
@@ -39,11 +44,21 @@ Changes to the plan:
   six low), which is more work than that. Step 7 is now 12 points in three
   parts (7a to 7c). The total went from 100 to 109 points, and the figure
   from 89 % to 84 % with 7a done. 7c is still a guess.
-- 2026-12-05, 05:10 UTC. The first reviewer of the fourth run wrote two
+- 2026-12-05, about 05:07 UTC. The first reviewer of the fourth run wrote two
   more findings in the draft checks after the last update (a MAF limit of
   0; changes in a direction no check looks at). They are a new part 7d of
   2 points, so the total went from 109 to 111. With 7b done, 97 of 111
   points are done: 87 %. Without the new part it would have been 89 %.
+  (With 7d done that same morning it was 99 of 111, 89 %.)
+- 2026-12-05, 19:56 UTC. The first part of the fifth run finished with
+  both reviewers reporting: eight findings in the analyses and the log
+  import (two high, four medium, two low) and six in the live link, the
+  recordings and the log folder (two medium, four low). Part 7c was a
+  guess of 4 points; it is now 17 points in five lines (7c-1 to 7c-5).
+  A new part 7e of 3 points stands for what the second part of the fifth
+  run will report, which is a guess. The total went from 111 to 127
+  points. With the wideband fixes of 7c-1 done, 104 of 127 points are
+  done: 82 %. Without the new work it would have been 93 %.
 
 ## Done
 
@@ -509,9 +524,12 @@ current tune's text exactly.
    in the analyses and the log import; live link, recordings, log folder,
    upload). Each writes its findings, what it covered, and a failing test
    for every finding to a folder of its own as it goes. There are no
-   second agents in this run. **Second part**, not started: a reviewer for
-   the documents and one that tries to break the fixes of 7a, 7b and 7d,
-   on the commit that holds all three.
+   second agents in this run. It finished on 2026-12-05 at 05:49 UTC
+   with both reviewers reporting: eight findings in the analyses and the
+   log import, six in the live link, the recordings and the log folder.
+   **Second part**, not started: a reviewer for the documents, one that
+   tries to break the fixes of 7a, 7b and 7d, and one for the new
+   wideband rules of 7c-1, on the commit that holds them.
 
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
@@ -607,6 +625,105 @@ current tune's text exactly.
      the base spark map or the MAF curve alone. Findings worked out from
      several maps now say which of them differ.
 
+   Fifth run, first part, findings. Each one that is ticked was
+   reproduced with the reviewer's own test before anything was changed,
+   and its new tests fail on commit `5483c0d`:
+
+   Analyses and log import:
+
+   - [x] 1. A wideband column with empty fields between its readings
+     (a wideband polled more slowly than the ECU, or two logs merged by
+     time) was lost whole: airflow came out where it read 30 % lean, and
+     the fuelling check reported nothing. (high) Fixed: empty fields are
+     read across up to half a second; further apart, each reading stands
+     for the samples within half a second of it. Whether the wideband
+     read lean is judged by the leaner of the two readings around a
+     sample's moment, and every reading is seen by at least one sample.
+     Power-mode samples with no reading that near are counted in a
+     warning.
+   - [x] 2. A pull log without the fuel-trim columns was skipped whole,
+     and with it the wideband that read 30 % lean. (medium) Fixed: such
+     a log is looked at for its wideband, and a warning names it. A
+     missing long-term trim column is treated like an empty field: the
+     reading cannot be worked out both ways, so it holds its points.
+   - [x] 3. A pull through first or second gear is a transient from its
+     first row to its last, and a wideband 30 % lean throughout neither
+     held a cell nor was reported, by either analysis. (high) Fixed:
+     what sizes a correction and what counts as a lean reading are two
+     rules now. A lean wideband counts on any power-mode sample: beyond
+     the outlier limit it holds its points and is reported (a serious
+     warning when it lasts half a second or the engine ran steadily; a
+     plain one for a moment while the airflow changes); more than 4 %
+     lean for half a second or more at a stretch holds its points
+     whatever their other samples average. A lean moment under half a
+     second in the first or last 0.3 s of power mode is left out: there
+     the wideband shows the mixture of the state next to it. The same
+     order of tests dropped a pull on an engine a few degrees short of
+     warm; such samples still size nothing, but a lean wideband on them
+     counts by the same rules, with a note.
+   - [ ] 4. A whole-second clock that is too coarse only for the last
+     seconds of a file: the log is not marked, ten rows written in one
+     second count as ten seconds, and timing is restored on them. (low)
+   - [ ] 5. In a log of four rows a second or fewer, a knock step on
+     tip-in is placed half way between the last cruise row and the boost
+     row: timing comes out of a cell the log holds no row of, the cells
+     the retard was read on keep theirs, and "Ignore below load"
+     dismisses the event as light load. (medium)
+   - [x] 6. A wideband logged without the commanded mixture was dropped
+     without a word on boost at part throttle, where the program cannot
+     tell closed loop from power mode, and the point lost airflow.
+     (medium) Fixed: such a sample holds its points, and a warning of
+     its own names the column to add.
+   - [x] 7. A narrow band that read lean for six seconds at full
+     throttle was a serious finding until the log also held a wideband
+     without the commanded mixture; then the result was "No serious
+     fuelling problems". (medium) Fixed: the narrow band is checked
+     whenever its voltage is logged and the tune does not read that
+     input as a wideband. A wideband without the commanded mixture is
+     compared with the leanest mixture the ECU can have commanded
+     (stoichiometric, or the leanest power-mode target of the tune), so
+     a reading lean of that is a serious finding too. Where the two
+     sensors disagree, a warning says so.
+   - [x] 8. One wideband reading 30 % lean in power mode was halved by
+     the default wideband delay, pooled with the rich readings and not
+     reported. (low) Fixed with the rule under 1.
+
+   Live link, recordings, log folder (none fixed yet):
+
+   - [ ] A. A folder that stopped answering blocks reads of the next
+     folder that is chosen. (low)
+   - [ ] B. The ROM id of the ECU is compared with the open tune once,
+     at Connect; a tune opened afterwards is not compared. (medium)
+   - [ ] C. The Live screen keeps saying "Recording" after the recording
+     has ended in another way than by its own Stop button. (medium)
+   - [ ] D. What the folder watcher does is not shown: a log it opens
+     does not appear on the page, and its word about a new file it did
+     not open lasts one look at the folder. (low)
+   - [ ] E. Choosing another folder while "Open new logs as they appear"
+     is on opens the logs already lying in it. (low)
+   - [ ] F. A reader that Disconnect gave up on while it was stuck
+     inside a request keeps its port and the lock of the wire: the next
+     link says "Connected" and reads nothing. (low)
+
+   The reviewers also noted, without making findings of them: a clock
+   that steps back (a 12-hour clock without AM/PM passing one o'clock,
+   or a clock set back while logging) is read as a second recording and
+   makes a second knock event; a 38 MB file of 200 lines with 100,001
+   fields each takes 13.5 s to be refused. And the two random tests
+   could not see findings 1 to 3 and 5 to 7: their drives are steady,
+   complete and logged at one rate, and the fuelling check was not
+   given the record of what the engine did.
+
+   Found while fixing 7c-1, beyond the findings: the two analyses judged
+   a lean reading by a value read between two readings, so a lean
+   reading next to a rich one could come out as on target; the fuelling
+   check counted lean time only on samples taken in steady running; and
+   a lean wideband kept fuel in a cell only beyond 30 %. All three are
+   changed as described above, and the fuelling check now keeps fuel in
+   a cell where a reading could not be judged, where the wideband read
+   lean under load for half a second or more, and where the long-term
+   trim of a sample is not in the log.
+
    Still to be looked at in a browser (step 8): the page side of the
    fixes above. A step from a second window is refused and the window is
    drawn again; the overwrite tick is cleared after an accept; a block
@@ -633,6 +750,15 @@ current tune's text exactly.
 - How the ECU reads between two breakpoints. Comparisons at matching operating
   points assume straight lines.
 - Whether closing the console window on Windows saves a running recording.
+- How long this ECU waits before it goes into power mode, and whether
+  tables other than the three power-mode targets change the mixture it
+  commands. A wideband logged without the commanded mixture is therefore
+  compared with stoichiometric or the leanest of those targets, which
+  finds a reading lean of all of them and nothing short of that.
+- Whether this ECU keeps applying its long-term fuel trim in power mode.
+  Wideband samples are worked out both ways.
+- What a wideband controller puts out while its sensor heats up. The
+  program reads it as a reading.
 - The scan found no sign of malware in the vendor programs. That is not proof
   that they are safe: the publisher's certificate is self-signed, the programs
   are packed, they were not run, and one antivirus engine was used.

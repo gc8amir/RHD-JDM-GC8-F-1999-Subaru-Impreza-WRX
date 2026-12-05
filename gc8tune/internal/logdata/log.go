@@ -190,22 +190,54 @@ func (l *Log) Rate(key string) []float64 {
 	return out
 }
 
+// Bridge is the longest time, in seconds, between two readings of a channel
+// across which Shifted reads a value, and the furthest a reading may lie
+// from a moment and still be counted as taken near it by ShiftedRange. A
+// wideband controller that is polled more slowly than the ECU, or a wideband
+// log merged into an ECU log by time, leaves empty fields between its
+// readings.
+const Bridge = 0.5
+
 // Shifted returns a channel as it would read if it had been recorded delay
 // seconds earlier: out[i] is the value the channel shows at Time[i]+delay.
 // It compensates for sensors that report late, such as a wideband mounted
-// downstream of the turbine. Values are linearly interpolated and are NaN
-// where the shifted time falls outside the segment.
+// downstream of the turbine.
+//
+// The value is read off the straight line between the nearest reading at or
+// before that time and the nearest at or after it. Empty fields between two
+// readings are read across when the readings are no more than Bridge
+// seconds apart. The result is NaN where the time falls outside the
+// recording the row belongs to, where there is no reading on one side, and
+// where the readings on the two sides are further apart than that.
 func (l *Log) Shifted(key string, delay float64) []float64 {
+	val, _, _ := l.shifted(key, delay)
+	return val
+}
+
+// ShiftedRange returns, for each row, the smallest and the largest of the
+// readings the channel holds around Time[i]+delay: the nearest reading at or
+// before that time and the nearest at or after it, within the recording the
+// row belongs to. A reading counts when it lies in the row at or next before
+// that time, in the row next after it, or no more than Bridge seconds from
+// it. Both are NaN where no reading counts.
+//
+// Shifted reads a value off the line between two readings, which halves a
+// reading that stands alone between two others. Whoever has to know whether
+// the channel read beyond a limit near a moment asks here: every reading of
+// a recording is one of the two for at least one row, unless it was taken
+// in the first delay seconds of the recording.
+func (l *Log) ShiftedRange(key string, delay float64) (lo, hi []float64) {
+	_, lo, hi = l.shifted(key, delay)
+	return lo, hi
+}
+
+func (l *Log) shifted(key string, delay float64) (val, lo, hi []float64) {
 	v := l.Get(key)
 	if v == nil {
-		return nil
+		return nil, nil, nil
 	}
 	n := len(v)
-	out := make([]float64, n)
-	if delay == 0 {
-		copy(out, v)
-		return out
-	}
+	val, lo, hi = make([]float64, n), make([]float64, n), make([]float64, n)
 	// Segment boundaries: a shifted lookup never crosses a gap.
 	segEnd := make([]int, n) // last index of the segment containing i
 	segStart := make([]int, n)
@@ -222,47 +254,104 @@ func (l *Log) Shifted(key string, delay float64) []float64 {
 	for j := start; j < n; j++ {
 		segEnd[j] = n - 1
 	}
+	// The nearest row with a reading at or before each row, and at or after
+	// it, within the row's own segment; -1 where there is none.
+	prev, next := make([]int, n), make([]int, n)
+	for i := 0; i < n; i++ {
+		switch {
+		case !math.IsNaN(v[i]):
+			prev[i] = i
+		case i > segStart[i]:
+			prev[i] = prev[i-1]
+		default:
+			prev[i] = -1
+		}
+	}
+	for i := n - 1; i >= 0; i-- {
+		switch {
+		case !math.IsNaN(v[i]):
+			next[i] = i
+		case i < segEnd[i]:
+			next[i] = next[i+1]
+		default:
+			next[i] = -1
+		}
+	}
+	nan := math.NaN()
 	j := 0
 	for i := 0; i < n; i++ {
+		val[i], lo[i], hi[i] = nan, nan, nan
+		if delay == 0 && !math.IsNaN(v[i]) {
+			// The row's own reading, whatever the clock says.
+			val[i], lo[i], hi[i] = v[i], v[i], v[i]
+			continue
+		}
 		t := l.Time[i] + delay
-		lo, hi := segStart[i], segEnd[i]
-		if t < l.Time[lo] || t > l.Time[hi] {
-			out[i] = math.NaN()
+		first, last := segStart[i], segEnd[i]
+		// a is the row of the nearest reading at or before t, b the one at
+		// or after it. nearA and nearB say whether that row is the one at
+		// or next before t, or the one next after it: one step of the log's
+		// clock, however long that step is.
+		a, b := -1, -1
+		nearA, nearB := false, false
+		switch {
+		case t < l.Time[first]:
+			b = next[first]
+		case t > l.Time[last]:
+			a = prev[last]
+		default:
+			// j is the last row of the segment whose time is not after t.
+			if j < first {
+				j = first
+			}
+			if j > last {
+				j = last
+			}
+			for j > first && l.Time[j] > t {
+				j--
+			}
+			for j < last && l.Time[j+1] <= t {
+				j++
+			}
+			a = prev[j]
+			nearA = a == j
+			if l.Time[j] >= t {
+				b = next[j]
+				nearB = b == j
+			} else if j < last {
+				b = next[j+1]
+				nearB = b == j+1
+			}
+		}
+		if a >= 0 && l.Time[a] >= t {
+			// A reading at exactly that time.
+			val[i], lo[i], hi[i] = v[a], v[a], v[a]
 			continue
 		}
-		if j < lo {
-			j = lo
+		if a >= 0 && (nearA || t-l.Time[a] <= Bridge) {
+			lo[i], hi[i] = v[a], v[a]
 		}
-		if j > hi-1 {
-			j = hi - 1
+		if b >= 0 && (nearB || l.Time[b]-t <= Bridge) {
+			if math.IsNaN(lo[i]) {
+				lo[i], hi[i] = v[b], v[b]
+			} else {
+				lo[i], hi[i] = math.Min(lo[i], v[b]), math.Max(hi[i], v[b])
+			}
 		}
-		if j < lo {
-			j = lo
+		switch {
+		case a < 0 || b < 0:
+		case l.Time[b] <= l.Time[a]:
+			val[i] = v[a]
+		case l.Time[b]-l.Time[a] > Bridge && b != a+1:
+			// Empty fields over more than Bridge seconds: nothing is known
+			// about the time in between. Two neighbouring rows are always
+			// read across: that is one step of the log's clock.
+		default:
+			f := (t - l.Time[a]) / (l.Time[b] - l.Time[a])
+			val[i] = v[a] + f*(v[b]-v[a])
 		}
-		for j > lo && l.Time[j] > t {
-			j--
-		}
-		for j < hi-1 && l.Time[j+1] < t {
-			j++
-		}
-		if lo == hi {
-			out[i] = v[lo]
-			continue
-		}
-		t0, t1 := l.Time[j], l.Time[j+1]
-		if t1 <= t0 {
-			out[i] = v[j]
-			continue
-		}
-		f := (t - t0) / (t1 - t0)
-		if f < 0 {
-			f = 0
-		} else if f > 1 {
-			f = 1
-		}
-		out[i] = v[j] + f*(v[j+1]-v[j])
 	}
-	return out
+	return val, lo, hi
 }
 
 // derive fills in channels that can be computed from the ones present. Each

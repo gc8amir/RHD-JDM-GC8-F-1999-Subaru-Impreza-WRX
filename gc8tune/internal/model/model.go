@@ -262,6 +262,34 @@ func (c *Cal) FuelComp(rpm, load float64) float64 {
 // entry to power mode.
 func (c *Cal) PETarget(rpm, load float64) float64 { return c.lookup(PEInitial, rpm, load) }
 
+// LeanestCommanded returns the leanest (largest) lambda the ECU can have
+// commanded at an engine speed and load when the log does not hold the
+// commanded mixture: stoichiometric, which is what closed loop aims at (and
+// the ECU may still be in closed loop for a moment after the conditions for
+// power mode are met), or the leanest target the tune's power mode maps
+// hold for that point, whichever is leaner. A reading leaner than this is
+// lean whichever of them applied. ok is false where the maps cannot be
+// looked up.
+func (c *Cal) LeanestCommanded(rpm, load float64) (lambda float64, ok bool) {
+	out := 1.0
+	for _, id := range []string{PEInitial, PEFinal, PESafe} {
+		v := c.lookup(id, rpm, load)
+		if math.IsNaN(v) {
+			if c.tables[id] != nil {
+				return 0, false
+			}
+			continue
+		}
+		if v > out {
+			out = v
+		}
+	}
+	if c.tables[PEInitial] == nil {
+		return 0, false
+	}
+	return out, true
+}
+
 // PEState says how the power mode entry thresholds compare with an operating
 // point. The map descriptions give a minimum throttle and a minimum load but
 // not whether both are needed, so the result separates the cases instead of

@@ -667,11 +667,12 @@ func TestMAFVeryLeanPowerModeSamplesHoldTheCell(t *testing.T) {
 		}
 	}
 
-	// A very lean moment among power-mode samples that read rich: the cell
-	// still keeps its airflow. (Two rows, because the wideband reading is
-	// shifted by its delay and a single row is spread over two.)
+	// One very lean reading among power-mode samples that read rich: the
+	// cell still keeps its airflow. (A sample is judged by the leaner of
+	// the two readings around its moment, so the reading is not halved by
+	// the rich one next to it.)
 	one := func(k int) float64 {
-		if k == nOpen/2 || k == nOpen/2+1 {
+		if k == nOpen/2 {
 			return 0.80 * 1.30
 		}
 		return 0.80 * 0.97
