@@ -133,6 +133,11 @@ type live struct {
 	lastRec *lastRecording
 	last    []float64
 	lastAt  time.Time
+	// tuneROM is the ROM id of the tune that is open as the current tune,
+	// and tuneOpen whether one is open. The firmware id the ECU reported is
+	// compared with it whenever the status is read.
+	tuneROM  string
+	tuneOpen bool
 }
 
 func newLive() *live {
@@ -143,6 +148,15 @@ func (l *live) status() liveStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	st := l.st
+	// The comparison is with the tune that is open now, not with the one
+	// that was open when the link came up: a tune can be opened or
+	// exchanged while the link is up.
+	if st.State == "on" || st.State == "silent" {
+		st.ROMCheck, st.ROMNote = romCheck(st.ROMID, l.tuneROM, l.tuneOpen)
+		if st.Sim {
+			st.ROMNote = "Simulated car: the values are made up."
+		}
+	}
 	if l.rec != nil {
 		st.Recording = true
 		st.RecSamples = len(l.rec.t)
@@ -188,17 +202,44 @@ type connectRequest struct {
 	Unverified bool     `json:"unverified"`
 }
 
-// romCheck compares the firmware id the ECU reports with the open tune.
-func romCheck(info *ssm.ECUInfo, cur *tune.File) (string, string) {
-	if cur == nil {
+// romCheck compares the firmware id the ECU reported with the ROM id of the
+// tune that is open as the current tune (open is false when none is).
+func romCheck(ecu, tuneROM string, open bool) (string, string) {
+	if !open {
 		return "none", "No tune is open to compare with."
 	}
-	want := strings.ToUpper(cur.RomID())
-	got := strings.ToUpper(info.ROMID)
+	want := strings.ToUpper(tuneROM)
+	got := strings.ToUpper(ecu)
 	if want == got {
 		return "match", "The ECU reports the same firmware id as the open tune."
 	}
 	return "mismatch", fmt.Sprintf("The ECU reports firmware id %s; the open tune is for %s. Do not assume this tune belongs to this ECU.", got, want)
+}
+
+// setTune tells the link which tune is open as the current tune (nil for
+// none). While a link is up, a status event goes out with the comparison
+// against that tune, so that every window shows it.
+func (l *live) setTune(f *tune.File) {
+	l.mu.Lock()
+	l.tuneROM, l.tuneOpen = "", f != nil
+	if f != nil {
+		l.tuneROM = f.RomID()
+	}
+	up := l.st.State == "on" || l.st.State == "silent"
+	l.mu.Unlock()
+	if up {
+		l.publish("status", l.status())
+	}
+}
+
+// showTune passes the current tune to the live link. It is called with the
+// session lock held by every request that opens or replaces the current tune.
+func (sv *Server) showTune() {
+	var f *tune.File
+	if sv.s.current != nil {
+		f = sv.s.current.File
+	}
+	sv.live.setTune(f)
 }
 
 // connect opens the port and starts reading in the background.
@@ -219,10 +260,9 @@ func (sv *Server) connect(req connectRequest) error {
 	defer sv.linkMu.Unlock()
 	sv.disconnectLocked()
 	sv.mu.Lock()
-	var cur *tune.File
 	var cal *model.Cal
 	if sv.s.current != nil {
-		cur, cal = sv.s.current.File, sv.s.current.Cal
+		cal = sv.s.current.Cal
 	}
 	sv.mu.Unlock()
 
@@ -354,11 +394,9 @@ func (sv *Server) connect(req connectRequest) error {
 			fail(err.Error())
 			return
 		}
+		// The comparison of ROM ids is made by status(), against the tune
+		// that is open whenever the status is read.
 		st := liveStatus{State: "on", Port: req.Port, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes()}
-		st.ROMCheck, st.ROMNote = romCheck(info, cur)
-		if st.Sim {
-			st.ROMNote = "Simulated car: the values are made up."
-		}
 		for _, p := range chosen {
 			st.Params = append(st.Params, paramView(p))
 		}

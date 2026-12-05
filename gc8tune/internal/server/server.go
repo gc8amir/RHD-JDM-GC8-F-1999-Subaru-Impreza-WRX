@@ -488,6 +488,7 @@ func (sv *Server) hTune(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, err.Error())
 		return
 	}
+	sv.showTune()
 	writeJSON(w, 200, sv.state())
 }
 
@@ -571,7 +572,9 @@ func (sv *Server) hDemo(w http.ResponseWriter, r *http.Request) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	sv.s = newSession(sv.s)
-	if err := sv.s.loadTune("current", "demo-current.tune", cur); err != nil {
+	err = sv.s.loadTune("current", "demo-current.tune", cur)
+	sv.showTune()
+	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}

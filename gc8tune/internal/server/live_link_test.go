@@ -1,7 +1,12 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -302,5 +307,162 @@ func TestPortThatCannotBeOpened(t *testing.T) {
 	}
 	a.must("POST", "/api/live/connect", map[string]any{"port": "COM4"}, nil)
 	waitLink(t, a, "COM4", func(s linkStatus) bool { return s.State == "on" && s.Port == "COM4" && s.Polls >= 2 })
+	a.must("POST", "/api/live/disconnect", nil, nil)
+}
+
+// streamEvent is one event of the live stream, as a page receives it.
+type streamEvent struct {
+	Name string
+	Data string
+}
+
+// followStream follows the live stream the way a page does and hands its
+// events over until the test ends.
+func followStream(t *testing.T, a *app) <-chan streamEvent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "GET", a.ts.URL+"/api/live/stream?t=test-token", nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(cancel)
+	out := make(chan streamEvent, 4096)
+	go func() {
+		defer resp.Body.Close()
+		defer close(out)
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		var ev streamEvent
+		for sc.Scan() {
+			line := sc.Text()
+			switch {
+			case strings.HasPrefix(line, "event: "):
+				ev.Name = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				ev.Data += strings.TrimPrefix(line, "data: ")
+			case line == "" && ev.Name != "":
+				select {
+				case out <- ev:
+				default:
+				}
+				ev = streamEvent{}
+			}
+		}
+	}()
+	return out
+}
+
+// streamStatus is what a status event of the stream says.
+type streamStatus struct {
+	State         string `json:"state"`
+	ROMCheck      string `json:"romCheck"`
+	ROMNote       string `json:"romNote"`
+	Recording     bool   `json:"recording"`
+	LastRecording *struct {
+		Samples int    `json:"samples"`
+		Saved   string `json:"saved"`
+		Note    string `json:"note"`
+	} `json:"lastRecording"`
+}
+
+// drain throws away the events that have arrived so far.
+func drain(events <-chan streamEvent) {
+	for {
+		select {
+		case _, ok := <-events:
+			if !ok {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+// statusEvent waits for a status event that satisfies ok.
+func statusEvent(events <-chan streamEvent, within time.Duration, ok func(streamStatus) bool) (streamStatus, bool) {
+	deadline := time.After(within)
+	for {
+		select {
+		case ev, open := <-events:
+			if !open {
+				return streamStatus{}, false
+			}
+			var st streamStatus
+			if ev.Name == "status" && json.Unmarshal([]byte(ev.Data), &st) == nil && ok(st) {
+				return st, true
+			}
+		case <-deadline:
+			return streamStatus{}, false
+		}
+	}
+}
+
+// The firmware id the ECU reports is compared with the tune that is open as
+// the current tune whenever the status of the link is read, not once when
+// the link comes up: a tune can be opened, or another one opened in its
+// place, while the link is up. A window that shows the Live screen is told
+// by a status event.
+func TestROMIdIsComparedWithTheTuneThatIsOpenNow(t *testing.T) {
+	own := plainTune()
+	rom := `".rom_id": "` + defSet.Rom + `"`
+	if !bytes.Contains(own, []byte(rom)) {
+		t.Fatalf("the test tune does not carry %s", rom)
+	}
+	// The same tune saved for another firmware build.
+	other := bytes.Replace(own, []byte(rom), []byte(`".rom_id": "1604680499"`), 1)
+
+	a := newAppWithCar(t)
+	events := followStream(t, a)
+	connectAndWait(t, a, testCarPort)
+	type romView struct {
+		ROMID    string `json:"romId"`
+		ROMCheck string `json:"romCheck"`
+		ROMNote  string `json:"romNote"`
+	}
+	check := func(after, want string) {
+		t.Helper()
+		var st romView
+		a.must("GET", "/api/live/status", nil, &st)
+		var full struct {
+			Live romView `json:"live"`
+		}
+		a.must("GET", "/api/state", nil, &full)
+		for _, got := range []struct {
+			where string
+			v     romView
+		}{{"the status of the link", st}, {"the state the page draws from", full.Live}} {
+			if got.v.ROMCheck != want {
+				t.Errorf("after %s, %s compares the ECU's firmware id %s with the open tune as %q (%q); want %q", after, got.where, got.v.ROMID, got.v.ROMCheck, got.v.ROMNote, want)
+			}
+			if want == "mismatch" && !strings.Contains(got.v.ROMNote, "1604680499") {
+				t.Errorf("after %s, %s does not name the firmware id of the open tune: %q", after, got.where, got.v.ROMNote)
+			}
+		}
+	}
+	check("connecting with no tune open", "none")
+	for _, step := range []struct {
+		what string
+		do   func()
+		want string
+	}{
+		{"opening a tune for another firmware build", func() { a.must("POST", "/api/tune?slot=current", other, nil) }, "mismatch"},
+		{"opening the tune for this firmware build in its place", func() { a.must("POST", "/api/tune?slot=current", own, nil) }, "match"},
+		{"opening the tune for another firmware build again", func() { a.must("POST", "/api/tune?slot=current", other, nil) }, "mismatch"},
+		{"loading the demonstration", func() { a.must("POST", "/api/demo", nil, nil) }, "match"},
+	} {
+		drain(events)
+		step.do()
+		check(step.what, step.want)
+		if _, ok := statusEvent(events, 3*time.Second, func(s streamStatus) bool { return s.ROMCheck == step.want }); !ok {
+			t.Errorf("after %s no status event on the stream says %q: a second window on the Live screen goes on showing the comparison with the tune that was open before", step.what, step.want)
+		}
+	}
 	a.must("POST", "/api/live/disconnect", nil, nil)
 }

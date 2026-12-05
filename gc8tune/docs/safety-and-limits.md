@@ -69,7 +69,7 @@ Short version:
 **The live link**
 
 - The program sends two kinds of request: identify, and read addresses. The code has no request that writes memory, clears codes or starts a flash.
-- The ROM id the ECU reports is compared with the open tune, and a mismatch is shown.
+- The ROM id the ECU reports is compared with the tune that is open as the current tune, and a mismatch is shown. The comparison follows the open tune: a tune opened while the link is up, in place of another one or where none was open, is compared as soon as it is open.
 
 **The local web page**
 

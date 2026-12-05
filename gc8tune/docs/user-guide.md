@@ -269,7 +269,7 @@ The Live screen reads values from the ECU through a serial port. With the projec
 2. Close projectLAMBDA. Only one program can hold the port at a time.
 3. Switch the ignition on, choose the port here and choose **Connect**.
 
-The program asks the ECU to identify itself, compares the ROM id with the open tune and warns if they do not match, then reads the values you tick. **Simulated car** in the port list is a built-in stand-in for trying the screen without a car. Every value it gives is made up; a label next to the link status says so while it is connected.
+The program asks the ECU to identify itself, compares the ROM id with the open tune and warns if they do not match, then reads the values you tick. A tune opened while the link is up is compared in the same way, and the Live screen shows the comparison with the tune that is open now. **Simulated car** in the port list is a built-in stand-in for trying the screen without a car. Every value it gives is made up; a label next to the link status says so while it is connected.
 
 **What it reads.** Engine speed, airflow, MAF voltage, throttle, temperatures, fuel trims, manifold pressure, ignition timing, knock correction, oxygen sensor, injector pulse width, wastegate duty, battery voltage, vehicle speed and a few switches, as far as the ECU reports them as supported. Every extra value slows the readings down; at this link speed about four or five complete readings arrive per second.
 
