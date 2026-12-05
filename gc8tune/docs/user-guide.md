@@ -184,7 +184,7 @@ Every time the ECU steps its knock correction, the operating point is noted. Whe
   - **Ignore below load** is judged by the load at which the retard was read, wherever the event is placed.
 - The timing is taken from the learned advance map first and from the base map after that, unless you choose otherwise. Where the advance multiplier was below 0.95 at the knock events, or was not read, it is taken from the base map: that timing is in effect whatever the multiplier is. With the learned map chosen as the only target, a cell gives up no more than that map holds there. The summary and the reason on each cell state what the cell gives up, and a warning counts the cells that needed more.
 - Each change is repeated in the map copies where they held the same value. Restored timing is repeated in a copy no further than the reference holds in that copy.
-- The event list under the result shows every knock event with engine speed, load, whether a step back was seen or the retard was already in place, advance multiplier and intake temperature, and **Show in the log** jumps to it.
+- The event list under the result shows the knock events, deepest first, up to 40 of them; the line above it gives the number of all events. Events past the first 40 still count towards the result. Each listed event has engine speed, load, whether a step back was seen or the retard was already in place, advance multiplier and intake temperature, and **Show in the log** jumps to it.
 
 ### Boost control
 
