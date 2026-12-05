@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 20:12 UTC.
+Last updated: 2026-12-05, 20:33 UTC.
 
 ## Progress
 
-**About 82 % (estimate).** The figure is points done out of points in the
+**About 83 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -22,10 +22,10 @@ is worked out again; the change is noted under the table.
 | 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
-| 6. Run the reviewers that never ran | 4 | the first part of the fifth run finished in full on 2026-12-05 at 05:49 UTC (the two reviewers of the code, 14 findings); the second part (the documents, and a reviewer that tries to break the fixes) has not been started (see "Open") |
+| 6. Run the reviewers that never ran | 4 | the first part of the fifth run finished in full on 2026-12-05 at 05:49 UTC (the two reviewers of the code, 14 findings); the second part (the documents, and a reviewer that tries to break the fixes of 7a, 7b and 7d, followed by a second agent) was started on 2026-12-05 at about 20:00 UTC on a copy of commit `bc39b5a` and had not reported when this was written (see "Open") |
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
-| 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done, except a random test of the new rules (1 point) |
+| 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done |
 | 7c-6. Found while fixing 7c-1: a log merged from two sources by time (rows that hold only the wideband between the rows of the ECU) lost every wideband protection and changed what the ignition and boost analyses suggest | 2 | done |
 | 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | open |
 | 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | open |
@@ -36,7 +36,7 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **129** | **106 done** |
+| **Total** | **129** | **107 done** |
 
 Changes to the plan:
 
@@ -65,6 +65,9 @@ Changes to the plan:
   ignition and boost analyses came out differently on it as well. That
   is a new line 7c-6 of 2 points, done in the same step: 106 of 129
   points, still 82 %.
+- 2026-12-05, 20:33 UTC. The random test of the wideband rules is written,
+  which was the last point of 7c-1: 107 of 129 points, 83 %. No work was
+  added by it.
 
 ## Done
 
@@ -533,9 +536,14 @@ current tune's text exactly.
    second agents in this run. It finished on 2026-12-05 at 05:49 UTC
    with both reviewers reporting: eight findings in the analyses and the
    log import, six in the live link, the recordings and the log folder.
-   **Second part**, not started: a reviewer for the documents, one that
-   tries to break the fixes of 7a, 7b and 7d, and one for the new
-   wideband rules of 7c-1, on the commit that holds them.
+   **Second part**, started 2026-12-05 at about 20:00 UTC on a copy of
+   commit `bc39b5a`: a reviewer for the documents, and one that tries to
+   break the fixes of 7a, 7b and 7d, followed by a second agent that
+   runs each of its tests again in a fresh copy and tries to refute the
+   finding. It had not reported when this was written; both reviewers
+   had begun to write findings. **Third part**, not started: a reviewer
+   for the wideband rules of 7c-1 and 7c-6 and for the fixes of 7c-2 to
+   7c-5, on the commit that holds them.
 
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
@@ -753,6 +761,29 @@ current tune's text exactly.
    from samples whose mode is known. Not handled, and said so in the
    documents: a file in which the engine channels themselves are written
    at different rates.
+
+   The random test of the wideband rules
+   (`internal/autotune/wideband_random_test.go`) draws 500 drives: a
+   cruise in closed loop with trims of -6 % and a pull with a lean spell
+   of 1.2 s or more in it. What varies: how often the log was written,
+   a pull at one point or a sweep, a wideband reading on every row or on
+   every second to tenth, the commanded mixture and the trims logged or
+   not, full or part throttle, a warm engine or 66 °C, the delay setting
+   off by up to 0.05 s, and the file as logged, merged from two sources,
+   or with rows that lost their airflow and engine speed. The test works
+   out from the file which samples the wideband read lean on and asks
+   that no point of the curve and no fuel cell such a sample falls on
+   loses airflow or fuel, and that the finding of the rule in question
+   is there. Every drive is run again without the lean spell; the test
+   fails when the lean spell stops being what keeps the cells (459
+   points of the curve and 96 fuel cells in the 500 drives). It fails on
+   commit `5483c0d` in every promise it makes and on commit `bc39b5a`
+   for merged files and files with empty fields. Checked by changing the
+   rules one at a time, 27 changes: the test notices 22 on its own; the
+   other five are noticed by the tests written for single rules (one of
+   the five had no effect as first made, since the next line of the code
+   restores the judgement; made on both lines, the random test notices
+   it as well).
 
    Still to be looked at in a browser (step 8): the page side of the
    fixes above. A step from a second window is refused and the window is
