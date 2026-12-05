@@ -40,6 +40,9 @@ type Finding struct {
 	Inherited bool `json:"inherited,omitempty"`
 	// deps lists maps besides MapID that the finding was worked out from.
 	deps []string
+	// named lists the maps among deps that the text of the finding names as
+	// differing from the side they were compared with.
+	named []string
 	// stoodIn is set on a finding of the draft checks whose comparison was
 	// made with the tune the draft came from, because the reference does
 	// not hold the map in a size that can be compared.

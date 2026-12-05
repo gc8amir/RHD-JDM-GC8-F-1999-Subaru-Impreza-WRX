@@ -544,6 +544,33 @@ func TestProject(t *testing.T) {
 	if airStat.Max < 5 || airStat.Min < -1e-9 {
 		t.Errorf("airflow statistics %+v", *airStat)
 	}
+	// A tune with a MAF limit of 0 is projected with the limit as it
+	// stands, and a note says so and that the other reading is possible.
+	fz := fd.Clone()
+	setCell(t, fz, model.MAFLimit, 0, 0, 0)
+	pz, err := Project(l, map[string]*model.Cal{TuneCurrent: cur, TuneDraft: model.Bind(fz), TuneReference: ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeroNote := ""
+	for _, n := range pz.Notes {
+		if strings.Contains(n, "MAF limit of 0") {
+			zeroNote = n
+		}
+	}
+	if !strings.Contains(zeroNote, "held in the draft tune.") || !strings.Contains(zeroNote, "This program does not know which.") {
+		t.Errorf("a draft with a MAF limit of 0: the note about it is %q; all notes: %q", zeroNote, pz.Notes)
+	}
+	for i, v := range pz.Series["airflow"][TuneDraft] {
+		if !math.IsNaN(v) && v != 0 {
+			t.Fatalf("sample %d: a MAF limit of 0 applied as it stands leaves %v g/s", i, v)
+		}
+	}
+	for _, n := range p.Notes {
+		if strings.Contains(n, "MAF limit of 0") {
+			t.Errorf("a note about a MAF limit of 0 where no tune holds one: %s", n)
+		}
+	}
 	// Without MAF voltage the projection falls back to the logged airflow.
 	l2 := &logdata.Log{Name: "no volts", Time: l.Time, Gap: l.Gap}
 	for _, k := range []string{logdata.RPM, logdata.TPS, logdata.MAF, logdata.Load, logdata.IAM} {

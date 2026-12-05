@@ -108,6 +108,18 @@ func Project(l *logdata.Log, tunes map[string]*model.Cal) (*Projection, error) {
 	default:
 		p.Notes = append(p.Notes, "The log has no airflow or load channel; only quantities that depend on engine speed and throttle are projected.")
 	}
+	// A MAF limit of 0 is applied as it stands, as in the draft checks. A
+	// tune that holds one is then shown with no air at all, and the note
+	// says why.
+	var zeroLimit []string
+	for _, name := range p.Tunes {
+		if lim, ok := tunes[name].Scalar(model.MAFLimit); ok && lim <= 0 {
+			zeroLimit = append(zeroLimit, "the "+name+" tune")
+		}
+	}
+	if len(zeroLimit) > 0 && (volts != nil || air != nil) {
+		p.Notes = append(p.Notes, fmt.Sprintf("A MAF limit of 0 is held in %s. It is applied as it stands, as the largest airflow the sensor is taken to read, so such a tune is shown working with no air at all, with its load and its maps read at that. If the ECU reads 0 as \"no limit\" instead, its airflow is that of the MAF curve alone. This program does not know which.", andList(zeroLimit)))
+	}
 	if iam == nil {
 		p.Notes = append(p.Notes, "The ignition advance multiplier was not logged; spark is shown at full multiplier (1.0).")
 	}

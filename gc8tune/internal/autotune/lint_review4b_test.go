@@ -2,7 +2,6 @@ package autotune
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"testing"
 
@@ -275,56 +274,17 @@ func TestLintSwitchTurnedEitherWayIsNamed(t *testing.T) {
 // end does.
 func TestLintNoMapChangesWithoutAFinding(t *testing.T) {
 	fc, cur := synth(t)
-	lists := []string{"Other maps differ from", "Changes the checks do not warn about"}
-	named := func(fs []Finding, id, name string) (string, bool) {
-		for _, f := range fs {
-			if f.Inherited {
-				continue
-			}
-			if f.MapID == id {
-				return f.Severity + ": " + f.Title, true
-			}
-			// A finding that is worked out from several maps and carries
-			// the name of another one has to say that this map differs.
-			for _, dep := range f.deps {
-				if dep == id && strings.Contains(f.Detail, "these differ from") && strings.Contains(f.Detail, name) {
-					return f.Severity + ": " + f.Title + " (named in the text)", true
-				}
-			}
-			for _, l := range lists {
-				if strings.HasPrefix(f.Title, l) && strings.Contains(f.Detail, name+" (") {
-					return f.Severity + ": " + f.Title, true
-				}
-			}
-		}
-		return "", false
-	}
 	tried, untested := 0, []string{}
 	how := map[string]int{}
 	for _, m := range fc.Maps {
 		d := cur.Defs.Describe(m)
-		// The first cell that holds a number.
-		r0, c0, ok := 0, 0, false
-		for r := 0; r < m.Rows() && !ok; r++ {
-			for c := 0; c < m.Cols() && !ok; c++ {
-				if v := m.Value(r, c); !math.IsNaN(v) && !math.IsInf(v, 0) {
-					r0, c0, ok = r, c, true
-				}
-			}
-		}
+		r0, c0, _, _, ok := numberCells(m)
 		if !ok {
 			untested = append(untested, m.ID+" (no number)")
 			continue
 		}
-		v := m.Value(r0, c0)
-		step := math.Pow(10, -float64(d.Dec))
-		big := math.Max(5*step, math.Abs(v)*0.2)
-		targets := []float64{v + step, v - step, v + big, v - big, 0}
-		if d.Flag {
-			targets = []float64{1 - v}
-		}
 		done := 0
-		for _, to := range targets {
+		for _, to := range changesFor(d, m.Value(r0, c0)) {
 			for _, ref := range []*model.Cal{cur, nil} {
 				fd := fc.Clone()
 				dm := fd.Map(m.ID)
@@ -334,7 +294,7 @@ func TestLintNoMapChangesWithoutAFinding(t *testing.T) {
 				}
 				done++
 				tried++
-				by, ok := named(LintDraft(model.Bind(fd), cur, ref), m.ID, d.Name)
+				by, ok := namedFor(LintDraft(model.Bind(fd), cur, ref), m.ID, d.Name)
 				if !ok {
 					side := "the reference"
 					if ref == nil {

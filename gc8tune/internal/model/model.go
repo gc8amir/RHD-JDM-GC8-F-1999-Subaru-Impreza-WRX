@@ -182,7 +182,9 @@ func (c *Cal) MAFBiasValue() float64 {
 // the calibration curve minus the bias, never negative, capped at the MAF
 // limit. A limit of 0 is applied like any other: by its description the
 // limit is the largest airflow the sensor is taken to read, and nothing
-// this program knows says that the ECU takes 0 to mean "no limit".
+// this program knows says whether the ECU takes 0 to mean "no limit". The
+// projections that use this say so in a note; the draft checks read a
+// limit of 0 both ways.
 func (c *Cal) Airflow(mafVolts float64) float64 {
 	v := c.lookup(MAFScale, 0, mafVolts)
 	if math.IsNaN(v) {

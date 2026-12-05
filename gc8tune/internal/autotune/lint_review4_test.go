@@ -299,6 +299,19 @@ func TestLintNamesTheSideItComparedWith(t *testing.T) {
 	if !strings.Contains(f.Detail, "The engine load limit is lower than the reference at") || strings.Contains(f.Detail, "took its place") || !f.Inherited {
 		t.Errorf("load limit, compared with the reference: inherited=%v: %s", f.Inherited, f.Detail)
 	}
+	// What the maps read at the limit give is worked out map by map: the
+	// power-mode map the reference holds in another size is compared with
+	// the current tune, and named; the other two are compared with the
+	// reference.
+	safe := cur.Defs.Map(model.PESafe).Name
+	if !strings.Contains(f.Detail, "those were compared with the current tune instead: "+safe+".") {
+		t.Errorf("load limit: the power-mode map the reference holds in another size (%s) is not named as compared with the current tune: %s", safe, f.Detail)
+	}
+	for _, id := range []string{model.PEInitial, model.PEFinal} {
+		if n := cur.Defs.Map(id).Name; strings.Contains(f.Detail, n+";") || strings.Contains(f.Detail, ": "+n) {
+			t.Errorf("load limit: %s, which the reference holds in the same size, is named as compared with the current tune: %s", n, f.Detail)
+		}
+	}
 
 	// The reference lacks the learned spark map A. In the reference base
 	// spark B is a copy of base spark A; in the current tune it holds two
