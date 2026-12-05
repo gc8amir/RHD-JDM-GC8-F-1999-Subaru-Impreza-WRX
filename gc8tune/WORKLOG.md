@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 21:20 UTC.
+Last updated: 2026-12-05, 21:44 UTC.
 
 ## Progress
 
-**About 81 % (estimate).** The figure is points done out of points in the
+**About 84 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -34,7 +34,7 @@ is worked out again; the change is noted under the table.
 | 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | open |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
 | 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | open |
-| 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | open |
+| 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | done (commit `a728966`) |
 | 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | open |
 | 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | the first two done (commit `f606812`); the event list is with the fixer of the ignition analysis |
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
@@ -42,7 +42,7 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **137** | **111 done** |
+| **Total** | **137** | **115 done** |
 
 Changes to the plan:
 
@@ -89,6 +89,11 @@ Changes to the plan:
   finding, is 6b (1 point). The total went from 129 to 137 points, and
   110 are done: 80 %. Without the new work it would have been 85 %.
 - 2026-12-05, 21:20 UTC. 7e-5 done: 111 of 137 points, 81 %.
+- 2026-12-05, 21:44 UTC. 7e-2 done (the four draft-check findings): 115 of 137
+  points, 84 %. No work was added by it. While fixing the MAF limit of 0
+  it showed that the projection, too, shows a tune with a limit of 0 as
+  working with no air at all; it now says so in a note. That was small
+  enough to go with 7e-2.
 
 ## Done
 
@@ -832,18 +837,40 @@ current tune's text exactly.
      numbers again, so a write or an edit from that window goes through
      against another tune's draft, and the file written holds changes
      its screen never listed. (both reviewers; high and medium)
-   - [ ] 2. A lowered load limit, judged with a reference that lacks one
+   - [x] 2. A lowered load limit, judged with a reference that lacks one
      of the maps read at the limit, is a warning where no reference and
      a complete one both make it serious, and the text gives a
      comparison that was never made ("up to 0.000 lambda leaner"). (low)
-   - [ ] 3. A copy changed in step with its main map ("Keep in step" is
+     Fixed (commit `a728966`): each map read at the limit (each set of
+     spark maps, each power-mode target, the fuel map) is compared with
+     the reference where it holds it, otherwise with the current tune,
+     and the finding names the maps compared with the current tune; a
+     map no side holds is named as not compared and gets no figure.
+   - [x] 3. A copy changed in step with its main map ("Keep in step" is
      ticked by default) is named by no finding, although every map that
-     differs is said to be named by one. (low)
-   - [ ] 4. A tune that already holds a MAF limit of 0: nothing a draft
+     differs is said to be named by one. (low) Fixed (`a728966`): the
+     findings about the main map name its copies when they differ in the
+     same cells. A test changes each of the three groups kept in step.
+   - [x] 4. A tune that already holds a MAF limit of 0: nothing a draft
      does to the MAF curve is judged, and no finding says so. (low)
-   - [ ] 5. A change the other way is not named in "Changes the checks do
+     Fixed (`a728966`): a warning by value for a MAF limit of 0, and the
+     curve comparison reads 0 both ways (as 0 g/s and as "no limit", with
+     every tune read the same way) and reports the reading in which the
+     tunes differ more, saying which. The projection notes it as well.
+   - [x] 5. A change the other way is not named in "Changes the checks do
      not warn about" when the current tune already carries a difference
-     elsewhere in the same map. (low)
+     elsewhere in the same map. (low) Fixed (`a728966`): a map whose only
+     findings are carried over and that the draft changed is listed with
+     the cells the draft changed. The every-map test now also runs from a
+     current tune that carries a difference in another cell of each map,
+     one way and the other (1472 changes; 49 cases are not named on the
+     code before the fix).
+
+   The four new tests fail on the code of commit `b0c081e` and pass now;
+   the reviewers' own tests for 2 to 5 pass as well. The draft checks
+   were also run on every pair of the four published AE481 files kept in
+   quarantine (no values read out): no error, and no MAF limit of 0 in
+   any of them.
    - [x] 6. The documents say a written file that cannot be read back is
      removed; it is kept as `<name>.tune.REJECTED`. (low) Fixed in the
      three documents (commit `f606812`).
