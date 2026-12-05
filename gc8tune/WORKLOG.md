@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 19:56 UTC.
+Last updated: 2026-12-05, 20:12 UTC.
 
 ## Progress
 
@@ -26,6 +26,7 @@ is worked out again; the change is noted under the table.
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
 | 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done, except a random test of the new rules (1 point) |
+| 7c-6. Found while fixing 7c-1: a log merged from two sources by time (rows that hold only the wideband between the rows of the ECU) lost every wideband protection and changed what the ignition and boost analyses suggest | 2 | done |
 | 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | open |
 | 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | open |
 | 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | open |
@@ -35,7 +36,7 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **127** | **104 done** |
+| **Total** | **129** | **106 done** |
 
 Changes to the plan:
 
@@ -59,6 +60,11 @@ Changes to the plan:
   run will report, which is a guess. The total went from 111 to 127
   points. With the wideband fixes of 7c-1 done, 104 of 127 points are
   done: 82 %. Without the new work it would have been 93 %.
+- 2026-12-05, 20:12 UTC. Testing the new wideband rules on a log merged
+  from two sources showed that such a log lost all of them, and that the
+  ignition and boost analyses came out differently on it as well. That
+  is a new line 7c-6 of 2 points, done in the same step: 106 of 129
+  points, still 82 %.
 
 ## Done
 
@@ -723,6 +729,30 @@ current tune's text exactly.
    a cell where a reading could not be judged, where the wideband read
    lean under load for half a second or more, and where the long-term
    trim of a sample is not in the log.
+
+   Found after that, by trying the new rules on a log merged from two
+   sources by time (the ECU's rows alternate with rows that hold the
+   wideband reading and nothing else; the user guide names such logs as
+   a reason for empty wideband fields): every wideband protection was
+   lost on it, since power mode seemed to start and end on every row and
+   no lean run lasted longer than one row; no transient was seen,
+   because no rate of change can be worked out next to an empty field;
+   and the ignition and boost analyses, which count time from row to
+   row, restored timing on other cells and reported other durations than
+   on the same drive logged in one piece. Fixed in commit `608578e`: all
+   four analyses set aside the rows that hold no reading of engine
+   speed, load, airflow, MAF voltage or throttle and go through the
+   rest; the wideband is read from the whole file by time; each result
+   counts the rows in a note. A test runs all four analyses on 60 random
+   drives and on hand-made pulls, as logged and merged, and asks for the
+   same result; it fails on commit `bc39b5a` in all four. Two rules were
+   made to hold for single rows that say nothing as well: a run of lean
+   samples ends at a sample that shows otherwise, at a break in the
+   recording or after half a second without a lean sample, not at an
+   empty field; and the first and last 0.3 s of power mode are counted
+   from samples whose mode is known. Not handled, and said so in the
+   documents: a file in which the engine channels themselves are written
+   at different rates.
 
    Still to be looked at in a browser (step 8): the page side of the
    fixes above. A step from a second window is refused and the window is
