@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"gc8tune/internal/autotune"
@@ -65,9 +64,11 @@ type Server struct {
 	// a time. It is taken before mu and before the link's own lock, never
 	// after them.
 	linkMu sync.Mutex
-	// readsPending counts reads of the watched folder that have not come
-	// back from the disk yet.
-	readsPending atomic.Int32
+	// readsPending counts, for each folder, the reads of its files that have
+	// not come back from the disk yet. A folder that stopped answering holds
+	// up the reads of that folder only.
+	pendingMu    sync.Mutex
+	readsPending map[string]int
 	done         chan struct{}
 	mux          *http.ServeMux
 }
