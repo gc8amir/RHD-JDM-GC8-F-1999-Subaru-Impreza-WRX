@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 05:10 UTC.
+Last updated: 2026-12-05, 05:25 UTC.
 
 ## Progress
 
-**About 87 % (estimate).** The figure is points done out of points in the
+**About 89 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -26,11 +26,11 @@ is worked out again; the change is noted under the table.
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
 | 7c. What the reviewers of the fifth run report | 4 | a guess until they have reported |
-| 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | open |
+| 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **111** | **97 done** |
+| **Total** | **111** | **99 done** |
 
 Changes to the plan:
 
@@ -584,12 +584,28 @@ current tune's text exactly.
      the last number of one row to the first of the next. (low) Fixed:
      one function reads a pasted block, and a row ends with a line feed,
      a carriage return or both.
-   - [ ] A MAF limit of 0 is read as "no limit", so lowering the limit
+   - [x] A MAF limit of 0 is read as "no limit", so lowering the limit
      to 0 gets a note while lowering it to 0.01 g/s is serious. (low)
-   - [ ] A change in the direction a check does not look at gets no
+     Fixed: a limit of 0 is applied like any other, in the checks and in
+     the model behind the projections, and the finding says that the
+     program does not know whether the ECU reads 0 as "no limit".
+   - [x] A change in the direction a check does not look at gets no
      finding: the boost limit set to 0 in every cell, wastegate control
      switched on, the MAF sensor switched back on, the wideband input
-     switched off. (medium)
+     switched off. (medium) Fixed: a boost limit of 0 is a serious
+     finding of its own and a lowered one a note; a switch that stands
+     the other way than in the reference is named whichever way it was
+     turned; and every map whose own check found nothing to warn about
+     but that differs all the same is listed in a note ("Changes the
+     checks do not warn about").
+
+     Found while fixing this, with a new test that changes a cell of
+     every one of the 183 maps of the made-up tune, up and down, and
+     asks for a finding that names the map: on the commit before, 142 of
+     1,514 such changes on 23 maps got none. Among them, a change to the
+     learned spark map or to the MAF bias was reported under the name of
+     the base spark map or the MAF curve alone. Findings worked out from
+     several maps now say which of them differ.
 
    Still to be looked at in a browser (step 8): the page side of the
    fixes above. A step from a second window is refused and the window is

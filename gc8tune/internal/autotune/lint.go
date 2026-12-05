@@ -110,13 +110,26 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		}
 		return t
 	}
-	// looked holds the maps that a check of their own has judged. Whatever
-	// else differs from the reference is named at the end, so that a change
-	// these checks have no opinion on does not pass in silence.
+	// looked holds the maps that a finding of a check of their own speaks
+	// about. Whatever else differs from the reference is named at the end,
+	// so that a change these checks have no opinion on does not pass in
+	// silence.
 	looked := map[string]bool{}
 	look := func(ids ...string) {
 		for _, id := range ids {
 			looked[id] = true
+		}
+	}
+	// seen holds the maps that a check of their own has compared, whether
+	// or not it found something to say. Most of those checks look one way
+	// only: for more advance, a leaner target, more boost. A map that was
+	// seen, differs, and is spoken about by no finding has changed in a way
+	// its check does not warn about. It is named at the end as well, apart
+	// from the maps that no check looks at.
+	seen := map[string]bool{}
+	see := func(ids ...string) {
+		for _, id := range ids {
+			seen[id] = true
 		}
 	}
 	if cal == nil || cal.Tune == nil {
@@ -171,8 +184,9 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 
 	// Switches. Each of these is judged by the value it has, whatever the
-	// reference holds.
-	look("learning_enable", "stft_enable", model.WidebandOn, model.MAFDelete, model.SDBlend, model.BoostDoubler, "launch_enable", "wastegate_enable")
+	// reference holds. That speaks for one of the two positions only; a
+	// switch that stands the other way than in the reference is compared
+	// further down.
 	if cal.Table("learning_enable") != nil && !cal.Flag("learning_enable") {
 		add(Danger, "learning_enable", "Learning switched off", "Fuel and spark learning is disabled. The vendor's description of this switch says knock protection is disabled with it.")
 	}
@@ -250,6 +264,22 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		}
 		if n > 0 {
 			add(Info, model.WGBase, "Base duty above maximum duty", "%d cell(s) of the base wastegate duty are higher than the maximum duty table at the same point. The maximum wins, so those base values have no effect.", n)
+		}
+	}
+	// A boost limit of 0. The check of the target against the limit below
+	// cannot use it, and what the ECU does with it is not known here.
+	if bl := cal.Table(model.BoostLimit); bl != nil {
+		zero, cells := 0, 0
+		for _, row := range bl.Z {
+			for _, v := range row {
+				cells++
+				if v <= 0 {
+					zero++
+				}
+			}
+		}
+		if zero > 0 {
+			add(Danger, model.BoostLimit, "Boost limit of 0", "The boost limit is 0 kPa at %d of its %d point(s). This program does not know what the ECU does with a limit of 0. Taken as it stands, fuel is cut at any manifold pressure and the engine does not run. Taken as \"no limit\", the fuel cut that is the last line of defence against an overboost is gone. Find out which before a file with this value is used.", zero, cells)
 		}
 	}
 	// Boost target against the fuel-cut limit, at sea level pressure.
@@ -367,6 +397,28 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		return ref
 	}
 
+	// differing names the maps among ids that differ from the side they
+	// were compared with. It is for a finding that is worked out from
+	// several maps and carries the name of one: a change to the learned
+	// spark map or to the MAF bias must not be reported under the name of
+	// another map alone. It is asked after rtAll, within the same check.
+	differing := func(ids ...string) string {
+		var names []string
+		for _, id := range ids {
+			a, c := cal.Table(id), side(id)
+			if a == nil || c == nil {
+				continue
+			}
+			if r := c.Table(id); r != nil && sameShape(a.Z, r.Z) && diffCells(a.Z, r.Z, 0) > 0 {
+				names = append(names, name(cal, id))
+			}
+		}
+		if len(names) == 0 {
+			return ""
+		}
+		return " Of the maps this is worked out from, these differ from the reference: " + strings.Join(names, "; ") + "."
+	}
+
 	// A comparison needs the same map in the same size on both sides. Where
 	// the reference lacks one, the checks below skip it; say so instead of
 	// letting silence look like agreement.
@@ -405,7 +457,60 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 
 	// Comparisons with the reference.
-	// Axis breakpoints first. A map keeps its numbers when its axis is moved,
+	// Switches first. Each was judged above by the value it has, and that
+	// check speaks for one of its two positions only. A switch that the
+	// reference holds the other way, and that now stands in the position
+	// the check above is silent about, is named here: no switch is turned
+	// without a finding.
+	for _, sw := range []struct {
+		id            string
+		quiet         bool // the position the check above says nothing about
+		sev           string
+		title, detail string
+	}{
+		{"learning_enable", true, Info, "Learning switched on", "Fuel and spark learning is enabled; the reference has it disabled. The vendor's description of this switch says knock protection is disabled while it is off."},
+		{"stft_enable", true, Info, "Short-term fuel trim switched on", "Closed-loop fuel correction is enabled; the reference has it disabled."},
+		{model.WidebandOn, false, Warn, "Wideband input switched off", "The front oxygen sensor input is treated as the stock narrowband signal; the reference treats it as a wideband signal. With a wideband sensor wired to that input this must be on, or closed-loop fuelling will be wrong."},
+		{model.MAFDelete, false, Warn, "MAF sensor switched back on", "Airflow comes from the MAF sensor and its calibration; the reference has the MAF sensor disabled and takes airflow from the speed-density calculation. On a car without a working MAF sensor, or with an intake the MAF calibration in this file was not made for, fuelling and the load the ECU works with will be wrong."},
+		{model.BoostDoubler, false, Warn, "Boost scale no longer doubled", "Boost targets and the boost limit count as they are stored; the reference doubles them, which is meant for a different pressure sensor. With that sensor fitted this must be on. The comparisons of the boost maps take the scale of each tune into account."},
+		{"launch_enable", false, Info, "Launch mode switched off", "Launch mode is disabled; the reference has it enabled."},
+		{"wastegate_enable", true, Warn, "Wastegate control switched on", "The ECU drives the boost solenoid; the reference has that switched off, so that boost is whatever the wastegate spring gives. With it on, boost is driven towards the boost target map through the wastegate duty maps: expect more boost than with it off. Look at the boost target, the boost limit and the wastegate duty maps of this file before it is used. The comparisons of those maps say what differs from the reference, not whether the values suit the car."},
+	} {
+		a, r := cal.Table(sw.id), rt(sw.id)
+		if a == nil || r == nil {
+			continue
+		}
+		see(sw.id)
+		switch on := cal.Flag(sw.id); {
+		case on == side(sw.id).Flag(sw.id):
+		case on != sw.quiet:
+			look(sw.id) // the finding about the position it is in speaks about it
+		default:
+			add(sw.sev, sw.id, sw.title, "%s", sw.detail)
+			look(sw.id)
+		}
+	}
+	// The speed-density blend is a table, not a switch, but it is judged
+	// like one: by whether any of it is blended in. A blend of another size
+	// is a change no check judges, and is named at the end.
+	if a, r := cal.Table(model.SDBlend), rt(model.SDBlend); a != nil && r != nil && !cal.Flag(model.MAFDelete) {
+		blended := func(t *model.Table) bool {
+			for _, v := range t.Z[0] {
+				if v > 0 {
+					return true
+				}
+			}
+			return false
+		}
+		switch now, before := blended(a), blended(r); {
+		case now && !before:
+			look(model.SDBlend) // "Speed density blended in" above is about this change
+		case !now && before:
+			add(Warn, model.SDBlend, "Speed density no longer blended in", "All of the airflow figure comes from the MAF sensor and its calibration; in the reference part of it comes from the speed-density calculation. Fuelling and the load the ECU works with then rest on the MAF calibration of this file alone.")
+			look(model.SDBlend)
+		}
+	}
+	// Axis breakpoints next. A map keeps its numbers when its axis is moved,
 	// but every one of them then applies at another engine speed, load or
 	// throttle opening, so the map changes without one of its cells changing.
 	for _, dm := range cal.Defs.Maps {
@@ -493,7 +598,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		ub, ul := was(baseID, cb), was(learnedID, cl)
 		al, moved := onCommonAxes(cb, cl, rb, rl, ub, ul)
 		cb, cl, rb, rl, ub, ul = al[0], al[1], al[2], al[3], al[4], al[5]
-		look(baseID, learnedID)
+		see(baseID, learnedID)
 		what, how := counted(moved)
 		known := ub != nil && ul != nil
 		n, nHigh := 0, 0
@@ -569,6 +674,8 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			add(sev, baseID, "More ignition advance than the reference"+set, "%d %s carry more ignition advance than the reference, %d of them in the part of the map that is read at 1.0 g/rev or more. The advance is base + learned × the ignition advance multiplier; it was compared with the multiplier at 1 and at 0, and the larger increase counts. The largest increase is %.1f°%s.%s%s Added timing is only as safe as the fuel and the knock logs behind it.", n, what, nHigh, worst, where, part, how)
 			alsoFrom(learnedID)
 			out[len(out)-1].Inherited = known && raised == 0
+			out[len(out)-1].Detail += differing(baseID, learnedID)
+			look(baseID, learnedID)
 		}
 		if baseUp > 0 {
 			part := ""
@@ -579,6 +686,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(Info, baseID, "Base spark raised"+set, "%d %s of the base spark map are higher than the reference.%s%s The base map is what remains when the ECU has withdrawn the learned advance after knock, so raising it reduces that safety margin.", baseUp, what, part, how)
 			out[len(out)-1].Inherited = ub != nil && baseUpMine == 0
+			look(baseID)
 		}
 	}
 	// twins reports whether map b is a copy of map a in every tune involved:
@@ -597,20 +705,31 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	// Map set B is judged the same way, unless that would be the same
 	// statement a second time.
 	if twins(model.SparkBase, model.SparkBaseB) && twins(model.SparkLearned, model.SparkLearnedB) {
-		look(model.SparkBaseB, model.SparkLearnedB)
+		// What was said about the main maps holds for their copies. Where
+		// nothing was said about a main map, nothing is said about its copy.
+		see(model.SparkBaseB, model.SparkLearnedB)
+		if looked[model.SparkBase] {
+			look(model.SparkBaseB)
+		}
+		if looked[model.SparkLearned] {
+			look(model.SparkLearnedB)
+		}
 	} else {
 		sparkSet(model.SparkBaseB, model.SparkLearnedB, ", map set B")
 	}
 	// The spark map used during traction control has no learned map of its
 	// own in the descriptions, so its cells are compared as they are.
 	if id := "base_spark_aet"; twins(model.SparkBase, id) {
-		look(id)
+		see(id)
+		if looked[model.SparkBase] {
+			look(id)
+		}
 	} else if a, r := cal.Table(id), rt(id); a != nil && r != nil {
 		u := was(id, a)
 		al, moved := onCommonAxes(a, r, u)
 		a, r, u = al[0], al[1], al[2]
 		what, how := counted(moved)
-		look(id)
+		see(id)
 		n, nHigh, raised := 0, 0, 0
 		worst, worstHigh := 0.0, 0.0
 		for i := range a.Z {
@@ -650,6 +769,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(sev, id, "More ignition advance than the reference, traction-control map", "%d %s of %s are higher than the reference, %d of them in the part of the map that is read at 1.0 g/rev or more, by up to %.1f°.%s%s By its description the ECU uses this map while traction control is active.", n, what, name(cal, id), nHigh, worst, part, how)
 			out[len(out)-1].Inherited = u != nil && raised == 0
+			look(id)
 		}
 	}
 	// Map set B and other variants left behind.
@@ -695,7 +815,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		al, moved := onCommonAxes(a, r, u)
 		a, r, u = al[0], al[1], al[2]
 		what, how := counted(moved)
-		look(id)
+		see(id)
 		n, leaned := 0, 0
 		worst, wr, wc := 0.0, 0, 0
 		// The serious level looks only at cells the draft itself made
@@ -745,6 +865,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(sev, id, "Leaner power-mode target than the reference", "%d %s of %s are leaner than the reference, by up to %.3f lambda%s.%s%s A leaner mixture under boost runs hotter and knocks sooner.", n, what, name(cal, id), worst, where, part, how)
 			out[len(out)-1].Inherited = u != nil && leaned == 0
+			look(id)
 		}
 	}
 	// Power mode entered later.
@@ -753,7 +874,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		if a == nil || r == nil {
 			continue
 		}
-		look(id)
+		see(id)
 		n := 0
 		for j := range a.Z[0] {
 			if a.Z[0][j] > r.Z[0][j]+1e-9 {
@@ -762,6 +883,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		}
 		if n > 0 {
 			add(Warn, id, "Power mode starts later than the reference", "%s is higher than the reference at %d engine speed(s), so the engine stays at a stoichiometric mixture up to a higher load or throttle before enrichment starts.", name(cal, id), n)
+			look(id)
 		}
 	}
 	// Fuel compensation reduced. The whole map is judged: under load, where
@@ -776,7 +898,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		al, moved := onCommonAxes(a, r, u)
 		a, r, u = al[0], al[1], al[2]
 		what, how := counted(moved)
-		look(id)
+		see(id)
 		type tally struct {
 			n, mine          int
 			worst, mineWorst float64
@@ -816,6 +938,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(sev, id, "Less fuel under load than the reference"+set, "%d %s of %s in the part of the map that is read at 1.0 g/rev or more are lower than the reference, by up to %.1f %%.%s%s In power mode nothing corrects the mixture, so less fuel here is a leaner mixture under boost.", hi.n, what, name(cal, id), hi.worst, part(hi), how)
 			out[len(out)-1].Inherited = u != nil && hi.mine == 0
+			look(id)
 		}
 		if lo.n > 0 {
 			sev := Info
@@ -824,11 +947,15 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(sev, id, "Less fuel at light load than the reference"+set, "%d %s of %s below 1.0 g/rev are lower than the reference, by up to %.1f %%.%s%s In closed loop the fuel trims make up for a small difference; a large one takes them towards their limits.", lo.n, what, name(cal, id), lo.worst, part(lo), how)
 			out[len(out)-1].Inherited = u != nil && lo.mine == 0
+			look(id)
 		}
 	}
 	fuelSet(model.FuelBase, "")
 	if id := "fuel_base_traction"; twins(model.FuelBase, id) {
-		look(id)
+		see(id)
+		if looked[model.FuelBase] {
+			look(id)
+		}
 	} else {
 		fuelSet(id, ", traction-control map")
 	}
@@ -849,11 +976,15 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	}
 	if a, rs := cal.Table(model.MAFScale), rtAll(mafIDs...); a != nil && rs != nil {
 		r := rs[0]
-		look(model.MAFScale, model.MAFBias, model.MAFLimit)
+		see(model.MAFScale, model.MAFBias, model.MAFLimit)
 		rc := side(model.MAFScale)
+		// A limit of 0 is applied like any other: by its description the
+		// limit is the largest airflow the sensor is taken to read. Whether
+		// the ECU takes 0 to mean "no limit" is not known here, and the case
+		// with less air is the one to assume.
 		eff := func(c *model.Cal, stored float64) float64 {
 			v := math.Max(0, stored-c.MAFBiasValue())
-			if lim, ok := c.Scalar(model.MAFLimit); ok && lim > 0 && v > lim {
+			if lim, ok := c.Scalar(model.MAFLimit); ok && v > lim {
 				v = lim
 			}
 			return v
@@ -898,11 +1029,16 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		if lowN > 0 {
 			add(Info, model.MAFScale, "MAF calibration changed at the bottom of the curve", "%d point(s) where the reference reads less than 3 g/s differ from it, by up to %+.2f g/s. That part of the curve is used at idle and on the overrun.", lowN, lowBy)
 			alsoFrom(model.MAFBias, model.MAFLimit)
+			out[len(out)-1].Detail += differing(mafIDs...)
+			look(model.MAFScale, model.MAFBias, model.MAFLimit)
 		}
 		capped := ""
 		if la, okA := cal.Scalar(model.MAFLimit); okA && capFrom >= 0 {
 			if lr, okR := rc.Scalar(model.MAFLimit); !okR || la < lr-0.5 {
 				capped = fmt.Sprintf(" The MAF limit of %.0f g/s is lower than in the reference and caps the reading from %.2f V up: above that voltage the ECU works with %.0f g/s however much air the engine takes in.", la, a.X[capFrom], la)
+				if la <= 0 {
+					capped += " A limit of 0 is taken here as it stands, as the largest airflow the sensor is taken to read. If the ECU reads 0 as \"no limit\" instead, the reading is not capped at all; this program does not know which."
+				}
 			}
 		}
 		if lo <= -15+1e-9 || hi >= 15-1e-9 {
@@ -923,14 +1059,20 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(sev, model.MAFScale, "MAF calibration far from the reference", "Airflow differs from the reference by %+.0f %% to %+.0f %%.%s%s %s", lo, hi, capped, part, why)
 			alsoFrom(model.MAFBias, model.MAFLimit)
+			out[len(out)-1].Detail += differing(mafIDs...)
+			look(model.MAFScale, model.MAFBias, model.MAFLimit)
 			out[len(out)-1].Inherited = u != nil && touched == 0
 		} else if lo <= -1 || hi >= 1 {
 			add(Info, model.MAFScale, "MAF calibration changed", "Airflow differs from the reference by %+.1f %% to %+.1f %%.%s", lo, hi, capped)
 			alsoFrom(model.MAFBias, model.MAFLimit)
+			out[len(out)-1].Detail += differing(mafIDs...)
+			look(model.MAFScale, model.MAFBias, model.MAFLimit)
 		}
 		if lo <= -5 {
 			add(Info, model.MAFScale, "Lower airflow reading shifts load", "Where the MAF curve reads less air than the reference, fuel is reduced and the ECU also looks up spark at a lower load, which usually means more advance. Check the projection before accepting.")
 			alsoFrom(model.MAFBias, model.MAFLimit)
+			out[len(out)-1].Detail += differing(mafIDs...)
+			look(model.MAFScale, model.MAFBias, model.MAFLimit)
 		}
 	}
 	// Boost. The targets and the limit are compared as the ECU uses them:
@@ -959,7 +1101,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		al, moved := onCommonAxes(a, r, u)
 		a, r, u = doubled(cal, al[0]), doubled(side(model.BoostTarget), al[1]), doubled(cur, al[2])
 		what, how := counted(moved)
-		look(model.BoostTarget)
+		see(model.BoostTarget)
 		n, worst := 0, 0.0
 		// As above: only cells the draft itself raised can make this serious.
 		lifted, worstMine, liftedBy := 0, 0.0, 0.0
@@ -999,27 +1141,36 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			add(sev, model.BoostTarget, "Higher boost target than the reference", "%d %s of the boost target are higher than the reference, by up to %.0f kPa.%s%s%s More boost needs matching fuel and less timing.", n, what, worst, scaleNote(model.BoostTarget), part, how)
 			alsoFrom(model.BoostDoubler)
 			out[len(out)-1].Inherited = u != nil && lifted == 0
+			look(model.BoostTarget)
 		}
 	}
 	if a, r := cal.Table(model.BoostLimit), rt(model.BoostLimit); a != nil && r != nil {
-		look(model.BoostLimit)
+		see(model.BoostLimit)
 		a, r = doubled(cal, a), doubled(side(model.BoostLimit), r)
-		worst := 0.0
+		worst, least := 0.0, 0.0
 		for j := range a.Z[0] {
 			worst = math.Max(worst, a.Z[0][j]-r.Z[0][j])
+			least = math.Min(least, a.Z[0][j]-r.Z[0][j])
+		}
+		if least < -0.6 {
+			add(Info, model.BoostLimit, "Boost limit lowered", "The fuel-cut boost limit is up to %.0f kPa lower than the reference.%s Fuel is cut at less boost than in the reference. The check of the boost target against the boost limit says whether the target still fits under it.", -least, scaleNote(model.BoostLimit))
+			alsoFrom(model.BoostDoubler)
+			look(model.BoostLimit)
 		}
 		if worst > 0.6 {
 			add(Warn, model.BoostLimit, "Boost limit raised", "The fuel-cut boost limit is up to %.0f kPa higher than the reference.%s It is the last line of defence against an overboost.", worst, scaleNote(model.BoostLimit))
 			alsoFrom(model.BoostDoubler)
+			look(model.BoostLimit)
 		}
 	}
 	if a, r := cal.Table(model.WGMax), rt(model.WGMax); a != nil && r != nil {
 		al, moved := onCommonAxes(a, r)
 		a, r = al[0], al[1]
 		what, how := counted(moved)
-		look(model.WGMax)
+		see(model.WGMax)
 		if n := diffCellsUp(a.Z, r.Z, 0.5); n > 0 {
 			add(Info, model.WGMax, "Maximum wastegate duty raised", "%d %s of the maximum wastegate duty are higher than the reference.%s The table caps how hard the ECU may drive boost up.", n, what, how)
+			look(model.WGMax)
 		}
 	}
 	if a, r := cal.Table(model.WGBase), rt(model.WGBase); a != nil && r != nil {
@@ -1027,7 +1178,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		al, moved := onCommonAxes(a, r, u)
 		a, r, u = al[0], al[1], al[2]
 		what, how := counted(moved)
-		look(model.WGBase)
+		see(model.WGBase)
 		n, mine, worst := 0, 0, 0.0
 		for i := range a.Z {
 			for j := range a.Z[i] {
@@ -1051,6 +1202,7 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			}
 			add(Info, model.WGBase, "Base wastegate duty raised", "%d %s of the base wastegate duty are higher than the reference, by up to %.1f %% duty.%s%s More duty holds the wastegate shut harder, so boost builds faster and can overshoot before the ECU's own correction takes it back. Look at the boost trace of the next log.", n, what, worst, part, how)
 			out[len(out)-1].Inherited = u != nil && mine == 0
+			look(model.WGBase)
 		}
 	}
 	// Limiters and knock control.
@@ -1069,10 +1221,11 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			r, okR = side(id).Scalar(id)
 		}
 		if okA && okR {
-			look(id)
+			see(id)
 		}
 		if okA && okR && worse(a, r) {
 			add(sev, id, title, detail, a, r)
+			look(id)
 		}
 	}
 	scalarCmp(model.KnockAttack, "Smaller knock retard step", "The knock retard step is %.1f° per event; the reference uses %.1f°.", func(a, r float64) bool { return a > r+0.05 }, Warn)
@@ -1102,9 +1255,10 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 	// right than before. Lowered, the ECU works with less load than the
 	// engine has.
 	if a, r := cal.Table(model.LoadMax), rt(model.LoadMax); a != nil && r != nil {
-		look(model.LoadMax)
+		see(model.LoadMax)
 		if n := diffCellsUp(a.Z, r.Z, 0.005); n > 0 {
 			add(Info, model.LoadMax, "Load limit raised", "The engine load limit is higher than the reference at %d engine speed(s). Above the old limit the fuel and spark maps are now read at loads they were never read at before; check the cells at the right-hand edge of those maps.", n)
+			look(model.LoadMax)
 		}
 		u := was(model.LoadMax, a)
 		rc := side(model.LoadMax)
@@ -1155,29 +1309,36 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			add(sev, model.LoadMax, "Load limit lowered", "The engine load limit is lower than the reference at %d engine speed(s), by up to %.2f g/rev (%.0f %%).%s By its description the calculated load is capped at this value: once the engine takes in more air than that, the ECU still works with the limit. The maps are then read at the limit, and whatever the ECU meters from load, fuel included, stops rising there.%s Whether the engine reaches these loads is something the logs show, not the tune.", n, by, pc, part, effect)
 			alsoFrom(model.SparkBase, model.SparkLearned, model.SparkBaseB, model.SparkLearnedB, model.PEInitial, model.PEFinal, model.PESafe, model.FuelBase)
 			out[len(out)-1].Inherited = u != nil && mineN == 0 && !grew
+			look(model.LoadMax)
 		}
 	}
 
-	// Everything else. A map that differs from the reference and that none
-	// of the checks above has judged is named here. The checks have no
-	// opinion on it, and saying so is better than a silence that reads as
-	// "nothing found".
+	// Everything else. A map that differs from the reference and that no
+	// finding above speaks about is named here. The checks have no opinion
+	// on it, and saying so is better than a silence that reads as "nothing
+	// found". There are two kinds: maps that no check looks at, and maps
+	// whose own check looked and found nothing to warn about (less advance
+	// where it looks for more, a limit lowered where it looks for a raise).
+	// They are listed apart, because the first kind is unjudged altogether.
 	//
 	// A map that the reference lacks or holds in another size is compared
 	// with the tune the draft was made from, as in the checks. Those maps
-	// get a list of their own, so that each list says which side it was
+	// get lists of their own, so that each list says which side it was
 	// compared with.
 	type others struct {
 		names, mineNames     []string
 		weighty, mineWeighty bool
 	}
-	var withRef, withCur others
+	var withRef, withCur, quietRef, quietCur others
 	for _, m := range cal.Tune.Maps {
 		if looked[m.ID] {
 			continue
 		}
 		rm := ref.Tune.Map(m.ID)
 		g := &withRef
+		if seen[m.ID] {
+			g = &quietRef
+		}
 		if rm == nil || rm.Rows() != m.Rows() || rm.Cols() != m.Cols() {
 			if noRef || cur == nil || cur.Tune == nil {
 				continue // named above: the reference cannot be compared here
@@ -1187,6 +1348,9 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 				continue
 			}
 			g = &withCur
+			if seen[m.ID] {
+				g = &quietCur
+			}
 		}
 		n, most, odd := valueDiff(m.Values(), rm.Values())
 		if n == 0 {
@@ -1241,6 +1405,28 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 		}
 		add(sev, "", "Other maps differ from "+side, "%d map(s) differ from %s without a check of their own: %s.%s Nothing here says whether these changes are sound. Open each one in the map view with %s shown and make sure the change is one you intend.", len(g.names), side, nameList(g.names, 12), part, side)
 		out[len(out)-1].Inherited = known && len(g.mineNames) == 0
+	}
+	// Maps whose own check found nothing to warn about. Always a note: the
+	// check of each of them looks for the change that is known to be risky
+	// in it, and did not find it.
+	const quietWhy = " Each of these maps has a check of its own that looks for the kind of change known to be risky in it (more ignition advance, a leaner target, less fuel, more boost or wastegate duty, a raised limit, a weaker answer to knock), or that judges a switch by its position. It found nothing of that kind here, or less than it counts. That is not a statement that these changes are sound: the checks have no opinion on them."
+	if g := quietRef; len(g.names) > 0 {
+		known := cur != nil && cur.Tune != nil
+		part := ""
+		if known && len(g.mineNames) == 0 {
+			part = " The current tune already holds all of these differences; the draft changes none of these maps."
+		} else if known {
+			part = fmt.Sprintf(" The draft itself changes %d of them: %s.", len(g.mineNames), nameList(g.mineNames, 12))
+		}
+		side := "the reference"
+		if noRef {
+			side = "the current tune"
+		}
+		add(Info, "", "Changes the checks do not warn about", "%d map(s) differ from %s in a way their own checks do not warn about: %s.%s%s Open each one in the map view with %s shown and make sure the change is one you intend.", len(g.names), side, nameList(g.names, 12), part, quietWhy, side)
+		out[len(out)-1].Inherited = known && len(g.mineNames) == 0
+	}
+	if g := quietCur; len(g.names) > 0 {
+		add(Info, "", "Changes the checks do not warn about, against the current tune", "%d map(s) that the reference lacks or holds in another size differ from the current tune, which took the place of the reference for them, in a way their own checks do not warn about: %s.%s Open each one in the map view and make sure the change is one you intend.", len(g.names), nameList(g.names, 12), quietWhy)
 	}
 	if g := withCur; len(g.names) > 0 {
 		// Every one of these is a change of the draft: they differ from

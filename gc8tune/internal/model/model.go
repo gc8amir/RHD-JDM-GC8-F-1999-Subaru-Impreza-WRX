@@ -180,7 +180,9 @@ func (c *Cal) MAFBiasValue() float64 {
 
 // Airflow converts a MAF sensor voltage to the airflow the ECU uses, g/s:
 // the calibration curve minus the bias, never negative, capped at the MAF
-// limit.
+// limit. A limit of 0 is applied like any other: by its description the
+// limit is the largest airflow the sensor is taken to read, and nothing
+// this program knows says that the ECU takes 0 to mean "no limit".
 func (c *Cal) Airflow(mafVolts float64) float64 {
 	v := c.lookup(MAFScale, 0, mafVolts)
 	if math.IsNaN(v) {
@@ -190,7 +192,7 @@ func (c *Cal) Airflow(mafVolts float64) float64 {
 	if v < 0 {
 		v = 0
 	}
-	if lim, ok := c.Scalar(MAFLimit); ok && lim > 0 && v > lim {
+	if lim, ok := c.Scalar(MAFLimit); ok && v > lim {
 		v = lim
 	}
 	return v
