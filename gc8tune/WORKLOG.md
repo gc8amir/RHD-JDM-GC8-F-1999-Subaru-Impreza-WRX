@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 04:26 UTC.
+Last updated: 2026-12-06, 12:34 UTC.
 
 ## Progress
 
-**About 93 % (estimate).** The figure is points done out of points in the
+**About 87 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -23,7 +23,7 @@ is worked out again; the change is noted under the table.
 | 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
 | 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
 | 6a. Run the reviewers that never ran (fifth run, first and second part) | 3 | done: the first part finished in full on 2026-12-05 at 05:49 UTC (14 findings); the second part was stopped by the usage limit at about 20:34 UTC after both reviewers had written their findings (10 in all); the second agent that was to refute them never ran |
-| 6b. Third part: a reviewer of the wideband rules (7c-1, 7c-6) and of the fixes of 7c-2 to 7c-5 and 7e, with a second agent for every finding | 1 | open |
+| 6b. Third part: a reviewer of the wideband rules (7c-1, 7c-6) and of the fixes of 7c-2 to 7c-5 and 7e, with a second agent for every finding | 1 | open: of the four checkers of run `wf_7c6b262e-572` one reported (knock and clock) before the usage limit ended the run; the other three and every second agent still have to run |
 | 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
 | 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done |
@@ -31,21 +31,23 @@ is worked out again; the change is noted under the table.
 | 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | done (merged in `a862b60`) |
 | 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | done (merged in `a862b60`) |
 | 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | done (merged in `7bb5d0d`) |
-| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | A and F done (merged in `7bb5d0d`), 2 of the 4 points; D and E are being fixed |
+| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | A and F done (merged in `7bb5d0d`), 2 of the 4 points; D and E are fixed in a clone and not merged yet (see "Open", item 1) |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
 | 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | done (merged in `7bb5d0d`) |
 | 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | done (commit `a728966`) |
 | 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | done (merged in `a862b60`) |
 | 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | done (commit `f606812`; the event list merged in `a862b60`) |
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
-| 7f. What the third part of the review reports | 3 | a guess until it has run |
+| 7f-1. The check of the knock and clock fixes: six defects that show on the current code (two medium, four low), four gaps in the tests, statements in the documents that say more than the code does | 9 | open: each defect reproduced here with the checker's own test; none fixed yet |
+| 7f-2. What the checks that have not run will report (server fixes, draft-check fixes, wideband rules, and the fixes of 7f-1 and 7g to 7j) | 3 | a guess until they have run |
 | 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
 | 7h. Found in the browser check of step 8: the reading quoted as "the leanest" in the lean-under-load findings was the one taken as power mode ended | 1 | done (commit `159a1cd`) |
 | 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
+| 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); the log-folder status and a last pass on the final commit are left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **141** | **131 done** |
+| **Total** | **151** | **132 done** |
 
 Changes to the plan:
 
@@ -128,6 +130,20 @@ Changes to the plan:
   the same step (commit `b3c9588`). The total went from 139 to 141
   and 131 points are done: 93 %. Without the new line it would have
   been 129 of 139, 93 % as well.
+- 2026-12-06, 12:34 UTC. Two things. First, a new line 7j of 1 point, done
+  (commit `e648200`): reading the source of the serial library for 7i
+  showed that a write to a port has no time limit there, so a request
+  that never comes back would have left the link standing still. The
+  link now ends by itself. Second, the one checker of run
+  `wf_7c6b262e-572` that reported before the usage limit ended the run
+  (the knock and clock fixes) found seven defects and four gaps in the
+  tests. One of the seven was already fixed by 7g; the other six were
+  run here on the current code and all six show (two medium, four
+  low). Line 7f was a guess of 3 points for all four checks. It is now
+  7f-1 (9 points: the six defects, the gaps in the tests and the
+  documents) and 7f-2 (3 points, a guess for the checks that have not
+  run). The total went from 141 to 151, and 132 points are done: 87 %.
+  Without the new work it would have been 132 of 142, 93 %.
 
 ## Done
 
@@ -640,6 +656,25 @@ current tune's text exactly.
    fixers' own tests (each fails on commit `b0c081e`) and on being read
    here.
 
+   **Outcome of that run**: the account's five-hour usage limit ended it
+   at about 04:30 UTC. One agent had reported: the checker of the knock
+   and clock fixes (its findings are listed further down, under "Check
+   of the knock and clock fixes"). The agent finishing D and E had
+   committed both fixes in its clone (`b4a1dc0` for E, `698326c` for D,
+   nothing left uncommitted) and was cut off before it reported. The
+   server side of those two commits has been read here, the page side
+   has not, and nothing of them is merged yet. Its notes name two
+   things it saw and did not fix: the Review screen loses the keyboard
+   position when it is drawn again; a log file that grows after it was
+   opened is read again under the same id and counted again, while
+   screens keep what they had under that id. The checkers of the server
+   fixes, of the draft-check fixes and of the wideband rules never ran,
+   and neither did the agent that was to try to refute the checker of
+   the knock and clock fixes. **Still to do**: fix what that checker
+   found (7f-1), merge D and E, then run the three checks that did not
+   run and a check of the newer fixes (7f-1, 7g to 7j) on the commit
+   that holds them, each with a second agent (6b, 7f-2).
+
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
    failing test before anything is changed, and every fix gets a test in
@@ -1057,6 +1092,88 @@ current tune's text exactly.
      Bluetooth port reports when its connection drops is not known
      (see "Not verified").
 
+   Found while fixing 7i, by reading the source of the serial library
+   (line 7j), fixed in commit `e648200`:
+
+   - [x] On Windows the library gives a read a time limit and a write
+     none. A write that blocks (a Bluetooth port whose connection was
+     lost may do that; not checked on hardware) would have kept the
+     reading loop inside one request for good: the status stayed
+     "on", the values stood still, and a running recording stayed
+     unsaved. Fixed: a watch beside the loop counts the readings
+     begun. When none begins for longer than the slowest reading can
+     take (every request tried as often as the link retries, each for
+     its full time limit) plus 15 s, the link ends: the recording is
+     saved, the status says that the port is not responding, and the
+     port is closed from outside, which is what ends a blocked write.
+     Time the computer spent asleep is not counted. Tests: one with a
+     port whose write never returns (fails on the commit before), one
+     for the longest a reading can take.
+
+   **Check of the knock and clock fixes** (the one checker of run
+   `wf_7c6b262e-572` that reported; it worked on a clone of commit
+   `d369ad7`). Its verdict on the four fixes: the knock step placed
+   where the retard was read (`e038624`) holds in part; nothing
+   restored while a ticked log cannot be used (`0d81299`) holds; the
+   clock too coarse for part of a file (`4960bf2`) holds in part; the
+   event list in the documents (`883abfd`) holds. It saved a failing
+   test for each defect. Those tests are in the scratch folder
+   (`scratchpad/fix7/knock-clock-verify2/repro/`), which does not
+   survive the session, so each defect is described here in full. All
+   were run here on commit `e648200`. No second agent tried to refute
+   them. A tick means fixed, with a test in the repository that fails
+   on the commit before, and the documents brought in line.
+
+   - [ ] 1. Rows that share the last time of a recording are squeezed
+     into one usual row interval of the file. In a log written ten
+     times a second whose time column stands still at the end (or
+     turns to whole seconds there), a lean pull of twenty rows on
+     that last time then lasts 0.1 s. That is too short to count, so
+     the points lose airflow (6.0 % on 15 points in the checker's
+     test) and neither the airflow analysis nor the fuelling check
+     reports it. A side effect of the fix for finding 4
+     (`internal/logdata/csv.go`: the rows of a first or last time are
+     kept "inside one step of the clock", and that step is taken to
+     be the usual row interval). (medium)
+   - [ ] 2. With restoring on, a knock step whose two readings lie far
+     apart on the map is placed where the retard was read, and the
+     cell between the two readings, and the cell the engine came
+     from, are then given 1.0 degree back as running without knock.
+     Before `e038624` the event sat half way and kept those cells
+     from being restored. (medium)
+   - [ ] 3. A reading beyond the last row or column of the map counts
+     as lying next to a reading near that edge, so the event is
+     placed half way between them and not where the retard was read.
+     (low)
+   - [ ] 4. Two readings on cells that touch at a corner count as
+     next to each other; half way between them is the middle of four
+     cells, and two cells that hold no row of the log lose 3.0
+     degrees. (low)
+   - [ ] 5. Ten rows on one time just before a hole in the clock of
+     under ten seconds are spread over the whole hole; the log is
+     not marked as having estimated times, and timing is restored on
+     them. (low)
+   - [x] 6. The last row of a log counts for the usual row interval
+     of the whole file. Already fixed by 7g (commit `3059f17`); the
+     checker's test passes on the current code.
+   - [ ] 7. A ticked log in which engine speed or load was read on
+     the first row only counts as a log that could be used, and
+     timing is restored from the other log. (low)
+
+   Changes to the code that no test notices (the checker changed one
+   rule at a time): rows two cells apart counted as touching (no test
+   has a step far apart by engine speed alone); "three rows or more
+   on a first or last time mark the log" changed to four and to ten;
+   the wording of the refusal when both kinds of unusable log are
+   ticked. Statements in the documents that say more than the code
+   does: nothing is said about cells that touch at a corner; "placed
+   where the retard was read" is not what happens at the edge of the
+   map; what the user guide and the safety notes say about rows that
+   share a first or last time and about rows before a hole in the
+   clock. The checker also noted that lift-off in a slow log with
+   "Ignore below load" at 1.0 is now dismissed as light load (this is
+   documented, and the setting is 0 unless changed).
+
    **Browser check (step 8), so far.** Run on 2026-12-06 between about
    03:47 and 03:57 UTC in a real browser, on a build of commit
    `3059f17`, with scripts kept outside the repository (they need
@@ -1124,6 +1241,17 @@ current tune's text exactly.
    pseudo-terminal, not Windows and not Bluetooth: it says nothing
    about the real tuner.
 
+   On 2026-12-06 at about 12:24 and 12:34 UTC, on a build of commit
+   `e648200`, through the same kind of terminal device. Line 7j: when
+   the terminal device stops taking what the program sends, so that
+   the program's write blocks, the link ends by itself 25 s later,
+   the recording (29 readings) is saved and the Live screen says that
+   the port is not responding; 9 checks, all passed. And a
+   termination signal sent to the program while a recording runs:
+   the recording (16 readings) is saved as a file and the program
+   ends with exit code 0 within 0.2 s. That is Linux; what closing
+   the console window does on Windows was not tried.
+
    Still to be looked at in a browser: the status of the log folder on
    the Start screen (findings D and E, once merged), and one more pass
    of the scripts on the final commit.
@@ -1142,9 +1270,13 @@ current tune's text exactly.
 - The live-data link on real hardware. It was tested against a simulated ECU
   only, in the program and through a Linux pseudo-terminal. What a
   Bluetooth serial port on Windows reports when its connection drops is
-  not known: an error on every read and write ends the link and saves a
-  running recording; if the port just goes quiet, the link stays up and
-  says that it is still trying until it is disconnected. The knock value read at address 0x22 comes from an open-source
+  not known. The program handles three cases: an error on every read
+  and write ends the link after three readings and saves a running
+  recording; a request that does not come back at all ends the link
+  after the longest a reading can take plus 15 s and saves the
+  recording; if the port just goes quiet, the link stays up and says
+  that it is still trying until it is disconnected.
+- The knock value read at address 0x22. It comes from an open-source
   definition and is unconfirmed for this ECU.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
@@ -1153,6 +1285,7 @@ current tune's text exactly.
 - How the ECU reads between two breakpoints. Comparisons at matching operating
   points assume straight lines.
 - Whether closing the console window on Windows saves a running recording.
+  A termination signal does on Linux.
 - How long this ECU waits before it goes into power mode, and whether
   tables other than the three power-mode targets change the mixture it
   commands. A wideband logged without the commanded mixture is therefore
