@@ -68,7 +68,10 @@ export default {
       const st = app.state;
       if (!st.current || !st.logs.length) { proj = null; return; }
       if (!st.logs.some((l) => l.id === mem.log)) mem.log = st.logs.reduce((a, b) => (b.duration > a.duration ? b : a)).id;
-      const key = mem.log + '|' + st.draft.rev + '|' + st.current.sha256 + '|' + (st.reference ? st.reference.sha256 : '');
+      // A log that was read again (its file grew) is the same entry with a
+      // new time of reading.
+      const read = st.logs.find((l) => l.id === mem.log);
+      const key = mem.log + '@' + (read ? read.added : '') + '|' + st.draft.rev + '|' + st.current.sha256 + '|' + (st.reference ? st.reference.sha256 : '');
       if (key === projFor) return;
       projFor = key;
       try {
@@ -258,10 +261,10 @@ export default {
       } else if (!d.changes) {
         card.append(h('p', { class: 'muted', text: 'There is nothing to write: the draft is identical to the current tune.' }));
       } else {
-        const name = h('input', { type: 'text', value: mem.name || d.suggestedName, style: { width: '100%' }, on: { input: (e) => { mem.name = e.target.value; } } });
-        const note = h('textarea', { rows: 2, placeholder: 'What this draft is for (kept in the change report next to the file)', on: { input: (e) => { mem.note = e.target.value; } } });
+        const name = h('input', { type: 'text', value: mem.name || d.suggestedName, style: { width: '100%' }, data: { keep: 'name' }, on: { input: (e) => { mem.name = e.target.value; } } });
+        const note = h('textarea', { rows: 2, placeholder: 'What this draft is for (kept in the change report next to the file)', data: { keep: 'note' }, on: { input: (e) => { mem.note = e.target.value; } } });
         note.value = mem.note;
-        const comments = h('textarea', { rows: 3, disabled: !mem.editComments, on: { input: (e) => { mem.comments = e.target.value; } } });
+        const comments = h('textarea', { rows: 3, disabled: !mem.editComments, data: { keep: 'comments' }, on: { input: (e) => { mem.comments = e.target.value; } } });
         comments.value = mem.comments !== null ? mem.comments : d.comments;
         // add(), not append(): the browser's own append() prints a missing
         // part as the word "null".
@@ -306,6 +309,12 @@ export default {
 
     function draw() {
       const keep = host.scrollTop;
+      // The screen is drawn again whenever the program says something new
+      // (a log was opened by the folder watcher, a recording ended), which
+      // can be while the file name or a note is being typed. The text is
+      // kept as it is typed; the field keeps the keyboard and the caret too.
+      const at = document.activeElement;
+      const typing = at && page.contains(at) && at.dataset && at.dataset.keep ? { field: at.dataset.keep, from: at.selectionStart, to: at.selectionEnd } : null;
       clear(page);
       if (!app.state.current) {
         page.append(h('div', { class: 'empty' }, h('h2', { text: 'No tune is open' }), h('p', { text: 'Open the tune that is in the car on the Start page first.' }), h('button', { class: 'primary', text: 'Go to Start', on: { click: () => app.go('start') } })));
@@ -313,6 +322,13 @@ export default {
       }
       add(page, [summaryCard(), lintCard(), changesCard(), referenceCard(), projectionCard(), historyCard(), writeCard()]);
       host.scrollTop = keep;
+      if (typing) {
+        const field = page.querySelector(`[data-keep="${typing.field}"]`);
+        if (field && !field.disabled) {
+          field.focus({ preventScroll: true });
+          try { field.setSelectionRange(typing.from, typing.to); } catch (e) { /* the caret goes to the end */ }
+        }
+      }
     }
 
     load();

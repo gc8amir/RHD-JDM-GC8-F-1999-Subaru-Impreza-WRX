@@ -101,7 +101,9 @@ export default {
       // The driving is placed on the axes the table shows, so a moved
       // breakpoint (or its undo) must fetch the placement again.
       const axes = mv ? [mv.x, mv.y].map((a) => (a && a.values ? a.values.join(',') : '')).join('/') : '';
-      const key = mapId + '|' + ids.join(',') + '|' + tunesKey() + '|' + axes;
+      // A log that was read again (its file grew) is the same entry with a
+      // new time of reading, and is placed again.
+      const key = mapId + '|' + app.state.logs.map((l) => l.id + '@' + l.added).join(',') + '|' + tunesKey() + '|' + axes;
       if (!ids.length) { trace = null; traceKey = ''; return; }
       if (key === traceKey) return;
       traceKey = key;
@@ -864,7 +866,7 @@ export default {
           const sameTunes = loadedFor.startsWith(tunesKey() + '|');
           loadedFor = key;
           reloadAll(sameTunes);
-        } else if ((prev.logs || []).map((l) => l.id).join() !== st.logs.map((l) => l.id).join()) {
+        } else if ((prev.logs || []).map((l) => l.id + '@' + l.added).join() !== st.logs.map((l) => l.id + '@' + l.added).join()) {
           loadTrace();
         }
       },

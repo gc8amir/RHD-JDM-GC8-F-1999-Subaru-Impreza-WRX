@@ -70,7 +70,12 @@ export default {
       projKey = '';
       if (!mem.id) { draw(); return; }
       try {
-        if (!cache.has(mem.id)) {
+        // A log file that grew is read again by the program and stays the
+        // same entry, with a new time of reading: what was fetched of it
+        // before is then out of date.
+        const entry = app.state.logs.find((l) => l.id === mem.id);
+        const have = cache.get(mem.id);
+        if (!have || (entry && have.added !== entry.added)) {
           cache.set(mem.id, await api.get('/api/log?id=' + mem.id));
           for (const k of [...cache.keys()]) if (!app.state.logs.some((l) => l.id === k)) cache.delete(k);
         }
@@ -93,7 +98,7 @@ export default {
 
     async function loadProjection() {
       if (!mem.id || !app.state.current) { proj = null; drawPanels(true); drawStats(); return; }
-      const key = mem.id + '|' + tunesKey();
+      const key = mem.id + '@' + (data ? data.added : '') + '|' + tunesKey();
       if (key === projKey) return;
       projKey = key;
       try {
@@ -216,8 +221,13 @@ export default {
       update(st, prev) {
         const ids = st.logs.map((l) => l.id).join();
         if (!prev || (prev.logs || []).map((l) => l.id).join() !== ids) {
-          if (!st.logs.some((l) => l.id === mem.id)) { arg = ''; pickLog(); load(); } else drawSide();
+          if (!st.logs.some((l) => l.id === mem.id)) { arg = ''; pickLog(); load(); return; }
+          drawSide();
         }
+        // The log on the screen was read again: it is fetched and drawn
+        // again, with what was added to it.
+        const open = st.logs.find((l) => l.id === mem.id);
+        if (data && open && open.added !== data.added) { load(); return; }
         if (data) loadProjection();
       },
       retheme() { if (tp) tp.draw(); },

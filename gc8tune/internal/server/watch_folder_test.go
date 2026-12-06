@@ -449,6 +449,22 @@ line:
 	return n
 }
 
+// appear puts a file into a folder in one step, the way a file appears
+// that was written somewhere else and moved in. The watcher, which looks at
+// the folder every few milliseconds here, never sees it half written: a
+// file caught between its creation and its first byte is an empty file,
+// and the watcher has a word to say about those.
+func appear(t *testing.T, folder, name, text string) {
+	t.Helper()
+	part := filepath.Join(folder, name+".part") // not a .csv file: not looked at
+	if err := os.WriteFile(part, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(part, filepath.Join(folder, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A new file in the watched folder that is not opened by itself (it is not a
 // log, it is empty, it is too large) is named in the status with the reason,
 // and stays named for as long as it stays as it is: the watcher does not
@@ -473,9 +489,7 @@ func TestNewFileThatIsNotOpenedStaysNamedWithTheReason(t *testing.T) {
 	dir := filepath.Join(a.dir, "vendor-logs")
 	put := func(folder, name, text string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		appear(t, folder, name, text)
 	}
 	// A file that is not a log lay in the folder before it was watched. It
 	// is not new: it is not opened, and nothing is said about it.
@@ -492,8 +506,11 @@ func TestNewFileThatIsNotOpenedStaysNamedWithTheReason(t *testing.T) {
 	put(dir, "drive.csv", smallLog)
 	put(dir, "broken.csv", "just words\nand more words\n")
 	put(dir, "empty.csv", "")
-	put(dir, "huge.csv", "Time,Engine Speed\n")
-	if err := os.Truncate(filepath.Join(dir, "huge.csv"), maxLogBytes+1); err != nil { // sparse: takes no room
+	put(dir, "huge.part", "Time,Engine Speed\n")
+	if err := os.Truncate(filepath.Join(dir, "huge.part"), maxLogBytes+1); err != nil { // sparse: takes no room
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "huge.part"), filepath.Join(dir, "huge.csv")); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
@@ -647,16 +664,12 @@ func TestEveryWindowIsToldWhatTheWatcherDid(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 
 	drain(events)
-	if err := os.WriteFile(filepath.Join(dir, "drive.csv"), []byte(smallLog), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	appear(t, dir, "drive.csv", smallLog)
 	if _, _, ok := watchEvent(events, 5*time.Second, func(w watchSaid) bool { return w.Imported == 1 }); !ok {
 		t.Errorf("the watcher opened a log by itself (open now: %v), and no event on the stream says so: a page goes on showing the logs and the count it had", openLogs(a))
 	}
 	drain(events)
-	if err := os.WriteFile(filepath.Join(dir, "broken.csv"), []byte("just words\nand more words\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	appear(t, dir, "broken.csv", "just words\nand more words\n")
 	_, last, ok := watchEvent(events, 5*time.Second, func(w watchSaid) bool { return w.reason("broken.csv") != "" })
 	if !ok {
 		t.Errorf("a new file was not opened (the status says: %+v), and no event on the stream says so", watchSays(a).NotOpened)
