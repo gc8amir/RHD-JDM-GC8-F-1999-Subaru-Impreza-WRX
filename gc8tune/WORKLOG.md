@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 14:39 UTC.
+Last updated: 2026-12-06, 14:47 UTC.
 
 ## Progress
 
@@ -46,10 +46,11 @@ is worked out again; the change is noted under the table.
 | 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
 | 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
 | 7l. Found while fixing 7c-5 (D): the suggestions of a result were still accepted after a log it was worked out from had been read again (its file in the log folder had grown) | 1 | done (commit `7e97743`; a follow-up on the page in commit `f16d24b`) |
+| 7m. Found while fixing 7l: a result did not say which logs it was worked out from (the ticks beside the logs can change after a run) | 1 | done (commit `bbb220d`) |
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **154** | **146 done** |
+| **Total** | **155** | **147 done** |
 
 Changes to the plan:
 
@@ -168,6 +169,10 @@ Changes to the plan:
   be accepted after a log it was worked out from had been read again.
   The total went from 153 to 154, and 146 points are done: 95 %.
   Without the new line it would have been 145 of 153, 95 % as well.
+- 2026-12-06, 14:47 UTC. While the independent checks ran, one more thing
+  was added as a new line 7m of 1 point, done: a result names the
+  logs it was worked out from. The total went from 154 to 155, and
+  147 points are done: 95 %. Without the new line: 146 of 154, 95 %.
 
 ## Done
 
@@ -973,6 +978,26 @@ current tune's text exactly.
      "Run the analysis" beside a result). News now waits while a
      result is on its way. Nothing wrong could be accepted before
      that either. The 31 checks were run again on that tree.
+
+   Found while fixing 7l (line 7m), fixed in commit `bbb220d`:
+
+   - [x] The Result card did not say which logs an analysis had
+     read. The ticks beside "Logs to analyse" say what the next run
+     would use and can be changed after a run; a log can be closed,
+     or closed and opened again longer (a new entry, which marks
+     nothing), without the result changing. Fixed: the view of a
+     result lists the logs it was worked out from, in the order they
+     were analysed, each with the samples it held when the analysis
+     read it and what became of it since (open, closed, read again),
+     and the Result card shows that under the summary. The two tests
+     of 7l pin it (four logs of four lengths, read again in another
+     order than they were analysed in). Thirteen changes to these
+     rules were tried one at a time: twelve are noticed, and the one
+     that is not (an entry that is read again marks every result)
+     changes nothing that is said or refused. In a browser: the 31
+     checks of 7l and 4 for this line, all passed, at about 14:45
+     UTC on a build of the tree of that commit. The whole server
+     suite passes on it.
    - [x] F. A reader that Disconnect gave up on while it was stuck
      inside a request keeps its port and the lock of the wire: the next
      link says "Connected" and reads nothing. (low) Fixed: every link
