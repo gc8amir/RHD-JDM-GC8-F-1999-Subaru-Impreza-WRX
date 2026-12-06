@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 12:34 UTC.
+Last updated: 2026-12-06, 12:57 UTC.
 
 ## Progress
 
-**About 87 % (estimate).** The figure is points done out of points in the
+**About 89 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -38,7 +38,7 @@ is worked out again; the change is noted under the table.
 | 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | done (merged in `a862b60`) |
 | 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | done (commit `f606812`; the event list merged in `a862b60`) |
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
-| 7f-1. The check of the knock and clock fixes: six defects that show on the current code (two medium, four low), four gaps in the tests, statements in the documents that say more than the code does | 9 | open: each defect reproduced here with the checker's own test; none fixed yet |
+| 7f-1. The check of the knock and clock fixes: six defects that show on the current code (two medium, four low), four gaps in the tests, statements in the documents that say more than the code does | 9 | 3 of the 9 points done: the two defects of the log import (1 and 5); the four of the ignition analysis (2, 3, 4, 7), their test gaps and documents are open |
 | 7f-2. What the checks that have not run will report (server fixes, draft-check fixes, wideband rules, and the fixes of 7f-1 and 7g to 7j) | 3 | a guess until they have run |
 | 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
 | 7h. Found in the browser check of step 8: the reading quoted as "the leanest" in the lean-under-load findings was the one taken as power mode ended | 1 | done (commit `159a1cd`) |
@@ -47,7 +47,7 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); the log-folder status and a last pass on the final commit are left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **151** | **132 done** |
+| **Total** | **151** | **135 done** |
 
 Changes to the plan:
 
@@ -144,6 +144,8 @@ Changes to the plan:
   documents) and 7f-2 (3 points, a guess for the checks that have not
   run). The total went from 141 to 151, and 132 points are done: 87 %.
   Without the new work it would have been 132 of 142, 93 %.
+- 2026-12-06, 12:57 UTC. Defects 1 and 5 of that check are fixed (the two in
+  the log import): 135 of 151 points, 89 %. No work was added by them.
 
 ## Done
 
@@ -1124,7 +1126,7 @@ current tune's text exactly.
    them. A tick means fixed, with a test in the repository that fails
    on the commit before, and the documents brought in line.
 
-   - [ ] 1. Rows that share the last time of a recording are squeezed
+   - [x] 1. Rows that share the last time of a recording are squeezed
      into one usual row interval of the file. In a log written ten
      times a second whose time column stands still at the end (or
      turns to whole seconds there), a lean pull of twenty rows on
@@ -1134,7 +1136,22 @@ current tune's text exactly.
      reports it. A side effect of the fix for finding 4
      (`internal/logdata/csv.go`: the rows of a first or last time are
      kept "inside one step of the clock", and that step is taken to
-     be the usual row interval). (medium)
+     be the usual row interval). (medium) Fixed: the rows that share
+     the first or the last time of a recording are laid out at the
+     pace of the rows near them, the longest they can have taken;
+     those of a first time end where the next time begins and reach
+     back into the pause before them. Three or more of them mark the
+     log, as before, so nothing is restored from it. This also covers
+     the case the checker named as related (nothing written during
+     the pull, then its rows with one time). The file of the fix for
+     finding 4 (six seconds at ten rows a second on a clock in whole
+     seconds) is laid out as before. Its other case, ten rows on the
+     last time of a file written once a second, is now laid out a
+     second apart: whether those rows took one second or ten is not
+     in the file, and the log is marked. Not handled, and said so in
+     both documents: a clock that stands still in the middle of a
+     recording and goes on from where it stopped looks like rows
+     written in a burst; such rows stay inside the one step.
    - [ ] 2. With restoring on, a knock step whose two readings lie far
      apart on the map is placed where the retard was read, and the
      cell between the two readings, and the cell the engine came
@@ -1149,10 +1166,25 @@ current tune's text exactly.
      next to each other; half way between them is the middle of four
      cells, and two cells that hold no row of the log lose 3.0
      degrees. (low)
-   - [ ] 5. Ten rows on one time just before a hole in the clock of
+   - [x] 5. Ten rows on one time just before a hole in the clock of
      under ten seconds are spread over the whole hole; the log is
      not marked as having estimated times, and timing is restored on
-     them. (low)
+     them. (low) Fixed: three rows or more that share a time in the
+     middle of a recording and had to be laid out over more than one
+     and a half usual steps of the column mark the log, and its note
+     says why. Rows before a hole more than twice as long as they
+     need at the pace of the rows near them are laid out at that pace
+     and not over the hole (two rows before a hole of nine seconds
+     used to pass for nine seconds). A few coarse steps in the middle
+     of a recording that keep their length still do not mark a log.
+
+     Tests for 1 and 5 (they fail on commit `e648200`): in the import,
+     the layout of rows on a last, a first and a middle time, and
+     "three rows mark, two do not" for each; in the analyses, the
+     checker's lean pull in its three forms and a fourth, and its
+     drive with ten rows before a hole. Checked by breaking the new
+     rules one at a time, 15 changes: the tests notice all of them
+     (two only after a test case was added for each).
    - [x] 6. The last row of a log counts for the usual row interval
      of the whole file. Already fixed by 7g (commit `3059f17`); the
      checker's test passes on the current code.
@@ -1163,7 +1195,8 @@ current tune's text exactly.
    Changes to the code that no test notices (the checker changed one
    rule at a time): rows two cells apart counted as touching (no test
    has a step far apart by engine speed alone); "three rows or more
-   on a first or last time mark the log" changed to four and to ten;
+   on a first or last time mark the log" changed to four and to ten
+   (now pinned by a test);
    the wording of the refusal when both kinds of unusable log are
    ticked. Statements in the documents that say more than the code
    does: nothing is said about cells that touch at a corner; "placed

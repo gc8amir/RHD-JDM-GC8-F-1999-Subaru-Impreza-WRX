@@ -565,11 +565,18 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	if len(steps) > 0 {
 		step = typical
 	}
-	if shared, guessed, pace, coarse := spreadStamps(t, gap, step); coarse {
+	if s := spreadStamps(t, gap, step); s.coarse {
 		l.TimeEstimated = true
-		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread over that step (about %s apart), so times within a step are estimates. Rates of change are approximate, and timing is not restored from this log", shared, rows, seconds(typical), seconds(pace))
-		if guessed > 0 {
-			note += fmt.Sprintf(". %d rows lie where the column changes too rarely to tell how far apart they are; they were laid out at that pace as a guess", guessed)
+		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread over that step (about %s apart), so times within a step are estimates", s.shared, rows, seconds(typical), seconds(s.pace))
+		if s.ends > 0 {
+			note += fmt.Sprintf(". %d rows share the first or the last time of a recording. The column does not say how long they took, so they were laid out at the pace of the rows near them", s.ends)
+		}
+		if s.holes > 0 {
+			note += fmt.Sprintf(". %d rows share a time after which the column moves on by more than its usual step. Whether they took one step or all of that time is not known; they were laid out over it at about the pace of the rows near them", s.holes)
+		}
+		note += ". Rates of change are approximate, and timing is not restored from this log"
+		if s.guessed > 0 {
+			note += fmt.Sprintf(". %d rows lie where the column changes too rarely to tell how far apart they are; they were laid out at that pace as a guess", s.guessed)
 		}
 		l.Warnings = append(l.Warnings, note)
 	}
@@ -588,24 +595,51 @@ func seconds(v float64) string {
 	}
 }
 
+// spread is what spreadStamps found and did.
+type spread struct {
+	shared  int     // rows that carry the same time as the row before
+	guessed int     // rows in a stretch without a complete stamp: their pace is a guess
+	pace    float64 // the time between two rows that shared a time, as they were laid out
+	coarse  bool    // the times of the rows are estimates
+	ends    int     // rows on a first or last time of a stretch that three rows or more share
+	holes   int     // rows on a time in the middle of a stretch that three rows or more share, laid out over more than a usual step of the column
+}
+
 // spreadStamps deals with rows that carry the same time as the row before.
-// Left alone, each of them would count for a whole step of the clock. The
-// rows of one stamp are spread evenly up to the next stamp instead. A stamp
-// cut short by the start of a stretch is laid out so that it ends where the
-// next one begins, and one cut short by the end runs on from its stamp, both
-// at the pace of the nearest complete stamps of the stretch (the stamps of
-// the whole file where the stretch has none). The rows of a stamp at the end
-// are kept inside one step of the clock, step (0 where it is not known): the
-// clock did not move while they were written. It returns the number of rows
-// that shared their time with the row before, how many rows lie in a stretch
-// without a complete stamp (their pace is a guess), the time between two of
-// the rows that shared a time as they were laid out, and whether the times
-// are estimates. They are when more than one row in ten of a stretch shares
-// its time, or when three rows or more at the start or the end of a stretch
-// share one: their times had to be laid out from the pace of other rows. Two
-// rows that share a time now and then, a fine clock with some jitter, do not
-// count as such by themselves.
-func spreadStamps(t []float64, gap []bool, step float64) (shared, guessed int, pace float64, coarse bool) {
+// Left alone, each of them would count for a whole step of the clock. A
+// stretch is the part of the file between two pauses, and a stamp one time
+// of the column with the rows that carry it. step is the usual step of the
+// column from one row to the next (0 where it is not known).
+//
+// The rows of a stamp in the middle of a stretch are spread evenly up to the
+// next stamp: the clock shows where they begin and where they end. Where the
+// column then moves on by more than twice what those rows need at the pace
+// of the rows near them, there is a hole in the clock after them; they are
+// laid out at that pace, and the hole stays a hole.
+//
+// The rows of the first and of the last stamp of a stretch have no such
+// frame. Those of a first stamp are laid out so that they end where the next
+// stamp begins, those of a last stamp run on from it, both at the pace of
+// the nearest complete stamps of the stretch (the stamps of the whole file
+// where the stretch has none). How long such rows took is not in the column:
+// the clock may have stood still while they were written, it may count in
+// coarser steps there, or they may have been written in a burst. They are
+// given the longest of these readings. A run of lean readings on them is
+// then not cut short, and where three rows or more share such a time the
+// times count as estimates, so nothing that needs time as evidence is drawn
+// from the log.
+//
+// The times are estimates (coarse) when more than one row in ten of a
+// stretch shares its time, when three rows or more share the first or the
+// last time of a stretch, or when three rows or more share a time in the
+// middle and had to be laid out over more than one and a half usual steps of
+// the column (a hole in the clock after them: whether they took one step or
+// all of it is not known). Two rows that share a time now and then, a fine
+// clock with some jitter, do not count as such by themselves, and neither do
+// the rows of a few steps in the middle of a stretch that each keep the
+// length of a usual step.
+func spreadStamps(t []float64, gap []bool, step float64) spread {
+	var s spread
 	n := len(t)
 	type run struct{ at, count int }
 	var stretches [][]run
@@ -628,14 +662,14 @@ func spreadStamps(t []float64, gap []bool, step float64) (shared, guessed int, p
 		// A clock coarser than the logging rate in this stretch, whatever
 		// the rest of the file does.
 		if repeated > (b-a)/10 {
-			coarse = true
+			s.coarse = true
 		}
-		shared += repeated
+		s.shared += repeated
 		stretches = append(stretches, runs)
 		a = b
 	}
-	if shared == 0 {
-		return 0, 0, 0, false
+	if s.shared == 0 {
+		return spread{}
 	}
 	// complete is the time per row of stamp k of a stretch, which has a stamp
 	// before and after it.
@@ -668,24 +702,6 @@ func spreadStamps(t []float64, gap []bool, step float64) (shared, guessed int, p
 	// used holds the time between two rows of each stamp of more than one
 	// row, as it was laid out.
 	var used []float64
-	// near is the pace at stamp k of a stretch: that of the (up to three)
-	// complete stamps nearest to it. A file whose logging rate changes keeps
-	// the rate of the part the stamp is in.
-	near := func(runs []run, k int) float64 {
-		var ps []float64
-		for d := 1; d < len(runs) && len(ps) < 3; d++ {
-			for _, j := range [2]int{k - d, k + d} {
-				if j >= 1 && j+1 < len(runs) && len(ps) < 3 {
-					ps = append(ps, complete(runs, j))
-				}
-			}
-		}
-		if len(ps) == 0 {
-			return filePace
-		}
-		sort.Float64s(ps)
-		return ps[len(ps)/2]
-	}
 	for _, runs := range stretches {
 		rows, repeats := 0, false
 		stamps := make([]float64, len(runs))
@@ -698,27 +714,66 @@ func spreadStamps(t []float64, gap []bool, step float64) (shared, guessed int, p
 			continue
 		}
 		if !known || len(runs) < 3 {
-			guessed += rows
+			s.guessed += rows
+		}
+		// near is the pace at stamp k of the stretch: that of the (up to
+		// three) complete stamps nearest to it. A file whose logging rate
+		// changes keeps the rate of the part the stamp is in. It reads the
+		// stamps as the file gave them, not the rows as laid out so far.
+		near := func(k int) float64 {
+			var ps []float64
+			for d := 1; d < len(runs) && len(ps) < 3; d++ {
+				for _, j := range [2]int{k - d, k + d} {
+					if j >= 1 && j+1 < len(runs) && len(ps) < 3 {
+						ps = append(ps, (stamps[j+1]-stamps[j])/float64(runs[j].count))
+					}
+				}
+			}
+			if len(ps) == 0 {
+				return filePace
+			}
+			sort.Float64s(ps)
+			return ps[len(ps)/2]
 		}
 		for k, r := range runs {
 			var each float64
 			switch {
 			case k > 0 && k+1 < len(runs):
+				// A stamp in the middle of the stretch.
 				each = (stamps[k+1] - stamps[k]) / float64(r.count)
+				if r.count > 1 {
+					if p := near(k); each > 2*p*(1+1e-9) {
+						// A hole in the clock after these rows.
+						each = p
+					}
+					if r.count > 2 && step > 0 && float64(r.count)*each > 1.5*step {
+						s.coarse = true
+						s.holes += r.count
+					}
+				}
 				for j := 0; j < r.count; j++ {
 					t[r.at+j] = stamps[k] + float64(j)*each
 				}
-			default:
-				// A stamp at the start or the end of the stretch.
-				if r.count > 2 {
-					coarse = true
-				}
-				each = near(runs, k)
-				if step > 0 {
-					each = math.Min(each, step/float64(r.count))
-				}
+			case r.count == 1:
+				// One row on the first or the last time of the stretch. A
+				// first row that the next stamp follows later than the rows
+				// near it follow each other is moved up to it: with a coarse
+				// clock it is the last row of its step.
 				if k+1 < len(runs) {
-					each = math.Min(each, (stamps[k+1]-stamps[k])/float64(r.count))
+					each = math.Min(near(k), stamps[k+1]-stamps[k])
+					if step > 0 {
+						each = math.Min(each, step)
+					}
+					t[r.at] = stamps[k+1] - each
+				}
+			default:
+				// Several rows on the first or the last time of the stretch.
+				if r.count > 2 {
+					s.coarse = true
+					s.ends += r.count
+				}
+				each = near(k)
+				if k+1 < len(runs) {
 					for j := 0; j < r.count; j++ {
 						t[r.at+j] = stamps[k+1] - float64(r.count-j)*each
 					}
@@ -733,12 +788,16 @@ func spreadStamps(t []float64, gap []bool, step float64) (shared, guessed int, p
 			}
 		}
 	}
-	pace = filePace
+	s.pace = filePace
 	if len(used) > 0 {
 		sort.Float64s(used)
-		pace = used[len(used)/2]
+		s.pace = used[len(used)/2]
 	}
 	// Time starts at zero and never runs backwards, across stretches too.
+	// The rows of a first stamp can reach back past the end of the stretch
+	// before, and those of a last stamp past the start of the next: how long
+	// the pause between the two was is then not known, and a usual step of
+	// the column is left between them, as it is where the time starts again.
 	if n > 0 && t[0] != 0 {
 		first := t[0]
 		for i := range t {
@@ -749,11 +808,15 @@ func spreadStamps(t []float64, gap []bool, step float64) (shared, guessed int, p
 	for i := 1; i < n; i++ {
 		t[i] += shift
 		if t[i] < t[i-1] {
-			shift += t[i-1] - t[i]
-			t[i] = t[i-1]
+			least := t[i-1]
+			if gap[i] {
+				least += step
+			}
+			shift += least - t[i]
+			t[i] = least
 		}
 	}
-	return shared, guessed, pace, coarse
+	return s
 }
 
 // fillTimes gives the rows of raw that hold no time (NaN) one, where the
