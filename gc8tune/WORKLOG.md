@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 14:11 UTC.
+Last updated: 2026-12-06, 14:29 UTC.
 
 ## Progress
 
@@ -45,10 +45,11 @@ is worked out again; the change is noted under the table.
 | 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
 | 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
 | 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
+| 7l. Found while fixing 7c-5 (D): the suggestions of a result were still accepted after a log it was worked out from had been read again (its file in the log folder had grown) | 1 | done (commit `7e97743`) |
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **153** | **145 done** |
+| **Total** | **154** | **146 done** |
 
 Changes to the plan:
 
@@ -162,6 +163,11 @@ Changes to the plan:
   The two things the fixer of D saw and left (a log file that grew was
   not drawn again; the Review screen lost the keyboard when it was
   drawn again) were fixed within the line, in commit `f486464`.
+- 2026-12-06, 14:29 UTC. One more thing showed while D was finished and is
+  a new line 7l of 1 point, done: a result of an analysis could still
+  be accepted after a log it was worked out from had been read again.
+  The total went from 153 to 154, and 146 points are done: 95 %.
+  Without the new line it would have been 145 of 153, 95 % as well.
 
 ## Done
 
@@ -914,6 +920,36 @@ current tune's text exactly.
      folder are listed and can be opened by hand. Judged by the time
      stamp of the file against the clock of this computer. The test
      fails on commit `b0c081e`.
+
+   Found while finishing D (line 7l), fixed in commit `7e97743`:
+
+   - [x] A log file in the watched folder that changes is read again
+     under the same entry, and since `f486464` every screen draws the
+     longer log. A result of an analysis that was worked out before
+     stayed on the Auto-tune screen with its accept buttons, and the
+     program accepted its suggestions, although nothing of what was
+     added to the log is in them. On the commit before: the airflow
+     analysis run on the first half of a drive, the file grown to the
+     whole drive, and "Accept everything" wrote 29 cells. Fixed: the
+     program remembers the entries of the logs each result was worked
+     out from, and marks the result when one of them is read again
+     (by the watcher, or opened again from the list of the folder).
+     A marked result says which log was read again and nothing of it
+     is accepted, from any window; it stays marked when the log is
+     closed; running the analysis again gives a new result. A result
+     is not marked when a log is closed without having been read
+     again, and a result made from other logs is left alone. On the
+     page the Result card shows the notice and "Run again" in place
+     of the accept buttons, and only the result is drawn again, so a
+     setting that is being typed is left alone. Two tests
+     (`result_logs_test.go`), both fail on commit `cb0c29f`. Sixteen
+     changes to the new rules were tried one at a time: fifteen are
+     noticed, and the one that is not only changes which of two
+     refusals a screen with an earlier result is given. Known and
+     left as it is: a file that is read again and holds the same as
+     before marks the result as well (it costs one "Run again"); a
+     window is not told when another window runs an analysis (its
+     accept is refused and it is then drawn again, as before).
    - [x] F. A reader that Disconnect gave up on while it was stuck
      inside a request keeps its port and the lock of the wire: the next
      link says "Connected" and reads nothing. (low) Fixed: every link
@@ -1418,6 +1454,25 @@ current tune's text exactly.
    that can be written, and the demonstration tune is never
    written). The server and serial tests pass with the race detector
    on the same tree (239 s and 5 s).
+
+   On 2026-12-06 at about 14:26 UTC, on a build of the tree of commit
+   `7e97743`, with three browser windows on one program (line
+   7l); 31 checks, all passed, no error in the browser console. The
+   airflow analysis is run in window 1 on a log the watcher opened
+   (the first half of a simulated drive), and windows 2 and 3 are
+   opened on its result; window 3 is cut off from the program's
+   news. The file grows to the whole drive and is read again. In
+   windows 1 and 2, without a click: the Result card says that the
+   log was read again, no accept button is left, the card offers
+   "Run again", the card of the analysis on the left says so, and
+   the Auto-tune tab stops counting the suggestions. In window 1 a
+   setting that was being typed keeps the keyboard and its text. In
+   window 3, which still shows the accept buttons, "Accept
+   everything" is refused with the reason, the draft stays as it was
+   and the window then shows the notice. Run again from the Result
+   card, the new result has no notice and its 27 suggestions are
+   written to the draft. Window 2 is not told about that run and goes
+   on showing the earlier result, marked, until it is loaded again.
 
    Still to be done in a browser: one more pass of the scripts on the
    final commit.
