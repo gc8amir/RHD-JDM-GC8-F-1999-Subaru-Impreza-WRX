@@ -27,6 +27,13 @@ import (
 // SimPort is the name of the built-in simulated car in the port list.
 const SimPort = "sim"
 
+// portFaultLimit is the number of readings in a row that have to fail on
+// the serial port itself (a read or a write that returns an error, not an
+// answer that does not come) before the port is taken to be gone and the
+// link is ended. A reading is tried three times, so one failed read or
+// write does not count as a failed reading.
+const portFaultLimit = 3
+
 type portInfo struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail"`
@@ -314,6 +321,26 @@ func (sv *Server) connect(req connectRequest) error {
 			l.mu.Unlock()
 			l.publish("status", l.status())
 		}
+		// endWith ends the link from inside this loop: the status goes to
+		// off with the reason, and a recording that was running is saved,
+		// because with the link off the page offers no way to stop it.
+		endWith := func(msg string) {
+			fail(msg)
+			l.mu.Lock()
+			recording := current() && l.rec != nil
+			l.mu.Unlock()
+			if recording {
+				func() {
+					defer func() {
+						if v := recover(); v != nil {
+							log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
+						}
+					}()
+					sv.stopRecording()
+				}()
+				l.publish("status", l.status())
+			}
+		}
 		var port ssm.Port
 		var err error
 		// closeNow closes the port once, whoever comes first: this loop, or
@@ -333,23 +360,7 @@ func (sv *Server) connect(req connectRequest) error {
 			} else if port != nil {
 				port.Close()
 			}
-			fail(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
-			// With the link off the page offers no way to stop a recording,
-			// so one that was running is saved now.
-			l.mu.Lock()
-			recording := current() && l.rec != nil
-			l.mu.Unlock()
-			if recording {
-				func() {
-					defer func() {
-						if v := recover(); v != nil {
-							log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
-						}
-					}()
-					sv.stopRecording()
-				}()
-				l.publish("status", l.status())
-			}
+			endWith(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
 		}()
 		if req.Port == SimPort {
 			if cal == nil {
@@ -453,6 +464,9 @@ func (sv *Server) connect(req connectRequest) error {
 		start := time.Now()
 		lastPoll := start
 		misses := 0
+		// Readings in a row that failed on the port itself (see
+		// portFaultLimit).
+		portFaults := 0
 		// closePort closes the port once no request is on the wire.
 		closePort := func() {
 			wire.lock()
@@ -478,6 +492,7 @@ func (sv *Server) connect(req connectRequest) error {
 			// lock held, and the lock is released on the way out whatever
 			// happens inside.
 			var sample map[string]any
+			var gone *ssm.PortError // set when the port is given up
 			mine, changed := func() (bool, bool) {
 				l.mu.Lock()
 				defer l.mu.Unlock()
@@ -487,15 +502,24 @@ func (sv *Server) connect(req connectRequest) error {
 				if err != nil {
 					l.st.Errors++
 					misses++
+					var pe *ssm.PortError
+					if errors.As(err, &pe) {
+						if portFaults++; portFaults >= portFaultLimit {
+							gone = pe
+							return true, false
+						}
+					} else {
+						portFaults = 0
+					}
 					if misses >= 3 && l.st.State == "on" {
 						l.st.State = "silent"
-						l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying."
+						l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying. If the readings do not come back with the ignition on, disconnect and connect again."
 						return true, true
 					}
 					return true, false
 				}
 				recovered := l.st.State == "silent"
-				misses = 0
+				misses, portFaults = 0, 0
 				l.st.State, l.st.Error = "on", ""
 				l.st.Polls++
 				if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
@@ -522,6 +546,21 @@ func (sv *Server) connect(req connectRequest) error {
 				return true, recovered
 			}()
 			if !mine {
+				closePort()
+				return
+			}
+			if gone != nil {
+				// An ECU that does not answer is waited for. A port that
+				// fails is not: nothing sent to it comes back, and a link
+				// shown as "still trying" would keep a recording open that
+				// no reading is added to. The recording is saved and the
+				// windows are told before the port is closed, so that
+				// neither waits for a port that takes long to close.
+				how := "reading from it"
+				if gone.Op == "write" {
+					how = "writing to it"
+				}
+				endWith(fmt.Sprintf("The serial port %s stopped working: %s failed on %d readings in a row (%v). The connection to the tuner was most likely lost. The link has ended. Connect again once the tuner is back.", req.Port, how, portFaultLimit, gone.Err))
 				closePort()
 				return
 			}

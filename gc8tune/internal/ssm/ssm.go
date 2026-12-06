@@ -77,6 +77,21 @@ func checksum(b []byte) byte {
 // ErrNoAnswer means nothing valid came back in time.
 var ErrNoAnswer = errors.New("ssm: no answer from the ECU")
 
+// PortError is a failure of the serial port itself: it could not be written
+// to or read from. That is another matter than an ECU that does not answer
+// (ErrNoAnswer) or answers something else. A port that fails again and
+// again is gone, an adapter unplugged or a Bluetooth connection lost, and
+// nothing sent to it will come back.
+type PortError struct {
+	Op  string // "write" or "read"
+	Err error
+}
+
+func (e *PortError) Error() string { return "ssm: " + e.Op + ": " + e.Err.Error() }
+
+// Unwrap returns what the port reported.
+func (e *PortError) Unwrap() error { return e.Err }
+
 // exchange sends a request and returns the payload of the ECU's answer.
 // A K-line is a single wire, so most interfaces echo what was sent; the
 // reader therefore scans the incoming bytes for a frame addressed from the
@@ -89,7 +104,7 @@ func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
 			c.Trace("tx", req)
 		}
 		if _, err := c.port.Write(req); err != nil {
-			return nil, fmt.Errorf("ssm: write: %w", err)
+			return nil, &PortError{Op: "write", Err: err}
 		}
 		p, err := c.readAnswer(want)
 		if err == nil {
@@ -120,7 +135,7 @@ func (c *Client) readAnswer(want byte) ([]byte, error) {
 	for time.Now().Before(deadline) {
 		n, err := c.port.Read(buf)
 		if err != nil && err != io.EOF {
-			return nil, fmt.Errorf("ssm: read: %w", err)
+			return nil, &PortError{Op: "read", Err: err}
 		}
 		acc = append(acc, buf[:n]...)
 		for {

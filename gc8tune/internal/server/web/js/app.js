@@ -186,6 +186,12 @@ function openStream() {
     app.state.live = s;
     if (!before || before.state !== s.state || before.recording !== s.recording) renderTop();
     for (const fn of app.liveHandlers) fn('status', s);
+    // A link that was up and ended by itself (its port failed, or a fault)
+    // says why on whatever screen is showing. The Live screen has it in
+    // the link's card.
+    if (before && (before.state === 'on' || before.state === 'silent') && s.state === 'off' && s.error && app.viewId !== 'live') {
+      app.toast('danger', s.error, { label: 'Open the Live screen', run: () => app.go('live') });
+    }
     // A recording that ended without this page asking for it (the link
     // failed, or was closed from another window) has become a log.
     if (before && before.recording && !s.recording) app.refresh().catch(() => {});
