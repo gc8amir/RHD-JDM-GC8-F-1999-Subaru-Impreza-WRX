@@ -1,0 +1,38 @@
+package server
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"gc8tune/internal/ssm"
+)
+
+func TestAuditLiveRecordingPreservesKnockWarningOnReopen(t *testing.T) {
+	sv, err := New(Config{DataDir: t.TempDir(), WatchDir: t.TempDir(), Token: "unit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sv.Close()
+	k, _ := ssm.ParamByID("knock")
+	r := &recording{start: time.Now(), t: []float64{0, 0.25, 0.5}, params: []ssm.Param{k}, cols: [][]float64{{0, -1, -1}}}
+	entry, path, _, err := sv.endRecording(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(entry.Log.Warnings, " "), "not confirmed") {
+		t.Fatal("fixture lacked warning when recorded")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := readNamedLog(entry.Name, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(l.Warnings, " "), "not confirmed") {
+		t.Fatalf("saved SSM recording reopened with knock channel %v but without its unconfirmed source warning; warnings=%v", l.Has("knock"), l.Warnings)
+	}
+}

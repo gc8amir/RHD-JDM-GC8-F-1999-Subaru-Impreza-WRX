@@ -1,0 +1,91 @@
+package autotune
+
+import (
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
+	"testing"
+)
+
+func TestIndependentBoostIgnoresMeasuredKnockAndLean(t *testing.T) {
+	_, cal := synth(t)
+	l := boostDrive("on target", steady(cal, 60, 4000, 0, 5), true)
+	add := func(key string, v float64) {
+		vs := make([]float64, 60)
+		for i := range vs {
+			vs[i] = v
+		}
+		l.Add(&logdata.Channel{Name: key, Key: key, Data: vs})
+	}
+	add(logdata.Load, 2)
+	add(logdata.Knock, -4.2)
+	add(logdata.LambdaTarget, 0.8)
+	add(logdata.Lambda, 1.0)
+	p, err := Boost(cal, []*logdata.Log{l}, DefaultBoostOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range p.Maps[0].Cells {
+		if ch.New > ch.Old {
+			t.Fatalf("at 4000 rpm, 4.2 degrees retard, lambda 1.0 vs target 0.80, duty %.2f -> %.2f", ch.Old, ch.New)
+		}
+	}
+}
+
+func TestIndependentKnockProtectionDisabled(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	if _, err := f.Map("learning_enable").Set(0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	cal := model.Bind(f)
+	l := handLog("disabled", 600, quietCell(cal.Table(model.SparkBase)))
+	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, deg := timingGains(p); n > 0 {
+		t.Fatalf("proposed +%.1f degrees despite disabled knock protection (warning issued = %v)", deg, hasFinding(p.Findings, "Knock learning is switched off"))
+	}
+}
+
+func TestIndependentRestoreDespiteLeanOverboost(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	cal := model.Bind(f)
+	cols := quietCell(cal.Table(model.SparkBase))
+	cols[logdata.LambdaTarget] = konst(.8)
+	cols[logdata.Lambda] = konst(1.0)
+	cols[logdata.BoostTarget] = konst(200)
+	cols[logdata.MAP] = konst(230)
+	p, err := Knock(cal, ref, []*logdata.Log{handLog("lean and overboost", 600, cols)}, restoring())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, deg := timingGains(p); n > 0 {
+		t.Fatalf("proposed +%.1f degrees at lambda 1.00 vs 0.80, MAP 230 vs 200 kPa", deg)
+	}
+}
+
+func TestIndependentBoostMissesBaroDependentCut(t *testing.T) {
+	_, cal := synth(t)
+	var logs []*logdata.Log
+	for _, b := range []float64{80, 101} {
+		lim := cal.BoostCut(b)
+		press := lim + 2
+		if b == 101 {
+			press = lim - 15
+		}
+		t.Logf("baro %.0f pressure %.2f limit %.2f", b, press, lim)
+		l := handLog("drive", 30, map[string]func(int) float64{logdata.RPM: konst(4000), logdata.Load: konst(2), logdata.TPS: konst(100), logdata.MAP: konst(press), logdata.BoostTarget: konst(press), logdata.WGIntegral: konst(0), logdata.Baro: konst(b)})
+		logs = append(logs, l)
+	}
+	p, err := Boost(cal, logs, DefaultBoostOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFinding(p.Findings, "Boost reached the fuel-cut limit") {
+		t.Fatal("no finding for the sample exceeding the actual baro-specific cut")
+	}
+}

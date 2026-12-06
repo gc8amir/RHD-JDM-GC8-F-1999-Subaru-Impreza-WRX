@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 18:04 UTC.
+Last updated: 2026-12-06, 22:44 UTC.
 
 ## Progress
 
-**About 88 % (estimate).** The figure is points done out of points in the
+**About 71 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -52,10 +52,18 @@ is worked out again; the change is noted under the table.
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
 | 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | done (commit `1b85f39`: `AUDIT.md` and `AGENTS.md` in this folder) |
-| 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | running (run `wf_094d0aca-29b`, started at 17:26 UTC) |
+| 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | the seven surveys are in; the run (`wf_094d0aca-29b`) was ended by the usage limit at about 18:20 UTC before the list of what gc8tune lacks and its counter-check were written; those two agents still have to run |
 | 13a. A channel of the logs laid over a map: the mean, lowest or highest reading on each cell (the "histogram" of other tuning software). Found on the way: a request that named a log twice counted it twice | 2 | done (commit `1cbeedb`) |
-| 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 10 | a guess until the comparison is in |
-| **Total** | **172** | **151 done** |
+| 13b. Say by hand what a column of a log is, which the importer's own warning asks for: a setting goes by the name of the column, is believed within limits and is kept in the data folder | 4 | the importer part is done (commit `07c31d0`, 1 point); the server part is written and not committed; its tests, the page and the documents are open |
+| 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 6 | a guess until the comparison is in |
+| 14-0. Outside review by ChatGPT, passed on by the owner on 2026-12-06: 27 findings against commit `26e6b0b`, with 25 Go tests and 3 browser checks. Received, kept in `docs/reviews/2026-12-06-chatgpt/`, and its Go tests run on the reviewed commit | 1 | done: all 25 fail there as the review says |
+| 14-1. Review, work item 1: an edit that lands on a map other than the one shown; an old download link that returns a later draft; a suggestion to restore timing that outlives its reference; a file with a ROM id the program does not expect that can be edited and written | 7 | open |
+| 14-2. Review, work item 2: evidence against a change does not hold it (duty raised beside knock retard and a lean mixture; timing restored beside a lean mixture, boost over target, or with knock learning switched off; fuel removed while the oxygen sensors disagree, or on the word of a factory sensor column; the MAF curve changed from airflow at its limit) | 10 | open |
+| 14-3. Review, work item 3: what counts as measured (a clock unit in a column name; an advance multiplier in a unit or range it cannot have; the same recording opened twice; time across a gap; throttle that moves back and forth; pressure worked out with a stand-in barometer reading; an empty boost-target column; a saved recording opened again without its warning; drives not tied to a tune) | 14 | open |
+| 14-4. Review, work item 4: the fuel-cut warning looks at the highest pressure only; the boost analysis learns from rows it calls inconsistent with the tune | 3 | open |
+| 14-5. Review, work item 5: a knock event that opens another log of the same name; a Start page that is out of date loads the demonstration over unsaved edits; a change report that cannot be written; Connect stays disabled with two ports listed; exactly 4 % lean reported as more than 4 % | 5 | open |
+| 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
+| **Total** | **216** | **153 done** |
 
 Changes to the plan:
 
@@ -199,6 +207,21 @@ Changes to the plan:
   tools have and this program lacked. It is line 13a, 2 of the 12
   points of step 13; the rest stays a guess of 10. 151 of 172 points,
   88 %. No points were added.
+- 2026-12-06, 22:44 UTC. Two things. (a) The comparison run of step 12
+  was ended by the usage limit at about 18:20 UTC: the seven surveys
+  are in, the list of what gc8tune lacks and its counter-check are
+  not. Those two agents are run again from the same script. Line 13 is
+  split without adding points: 13b (columns of a log set by hand, 4
+  points, the importer part done in commit `07c31d0`) and the rest (6,
+  still a guess). (b) The owner had the program reviewed by ChatGPT
+  and passed the result on: 27 findings against commit `26e6b0b`, each
+  but one with a test or a browser check. All 25 Go tests of the
+  review fail on that commit here as well. The review holds use on
+  the car until its work items 1 to 4 pass, so they go before the
+  rest of step 13. That is a new step 14 of 44 points in seven lines
+  (14-0 to 14-6); the last line is a guess. The total went from 172 to
+  216, and 153 points are done: 71 %. Without step 14 it would have
+  been 152 of 172, 88 %.
 
 ## Done
 
@@ -1647,7 +1670,12 @@ current tune's text exactly.
    tuning software "to ensure this new program has the latest and
    greatest".
 
-   - Step 12, running: run `wf_094d0aca-29b`, started at 17:26 UTC.
+   - Step 12, partly done: run `wf_094d0aca-29b`, started at 17:26 UTC,
+     ended by the usage limit at about 18:20 UTC. The seven surveys
+     are in (their notes are in `scratchpad/research/`, their results
+     in the journal of the run); the two agents after them never ran.
+     To finish: start the same script again with the run id
+     (`resumeFromRunId`), which reuses the surveys.
      Seven agents: one lists what gc8tune has; RomRaider's editor,
      RomRaider's logger and FastECU are read from their source (clones
      outside this repository, at `/home/user/romraider/romraider`,
@@ -1679,11 +1707,55 @@ current tune's text exactly.
      never writes to the ECU, nothing is copied from other tools or
      from the vendor's files, every suggestion shows its evidence
      and is accepted by hand. Each part gets tests, its place in the
-     documents and a pass in a browser. The line is 12 points as a
+     documents and a pass in a browser. The line is 6 points as a
      guess; the table is updated when the list is in.
+   - Step 13b, started: say by hand what a column of a log is. The
+     importer's own warning asks for it ("map them by hand before
+     analysing this log") and nothing offered it. Done and pushed
+     (commit `07c31d0`): the importer believes a hand setting within
+     limits (the unit must convert, the checks of the channel apply,
+     more than one reading in a hundred outside the range of the
+     channel and the column is kept as written and not used); tests in
+     `internal/logdata/by_hand_test.go`. Written and **not committed**
+     (it is in the working tree only): `internal/server/columns.go`
+     and changes in `logs.go`, `server.go`, `session.go`: settings by
+     `logdata.Normalize(column name)`, kept in `<data folder>/columns.json`,
+     `GET` and `POST /api/columns`; logs opened from a file keep their
+     bytes so that they can be read again; on a change the open logs
+     with a column of that name are read again and the results made
+     from them are marked. Still to do: server tests, a "Columns" card
+     on the Logs screen, the documents, a browser check.
    - After step 13: the independent checks (item 1) are run on the
      commit that holds the new parts as well, and the pass in a
      browser is repeated on it.
+
+6. **Outside review of 2026-12-06** (step 14). The owner had ChatGPT
+   review commit `26e6b0b` and passed on a zip with the review, the
+   output of its tests and the tests themselves. It is kept as it came
+   in `docs/reviews/2026-12-06-chatgpt/received/`; the file
+   `docs/reviews/2026-12-06-chatgpt/README.md` lists the 27 findings
+   with a number each (1.1 to 5.5), the test of the review that shows
+   it, and its state. **That table is the list to work from**; it is
+   updated in the commit of each fix and is what goes back to the
+   reviewer.
+
+   - Checked here on 2026-12-06: the 25 Go tests of the review, put
+     into a copy of commit `26e6b0b`, all fail as the review says. The
+     three browser checks have not been repeated yet.
+   - Order: work item 1 first, in a commit of its own (the review asks
+     for that), then items 2 to 4 one family of failures per commit,
+     then item 5. After each family an agent that did not write the
+     fix tries to break it (line 14-6).
+   - For each finding the expectation of the review is looked at
+     before anything is changed. Two are in doubt and not decided:
+     2.6 (rows with moving throttle and no long-term trim, which read
+     rich like the steady rows beside them, are expected to hold the
+     cell) and 2.5 (what makes a mixture column a wideband the
+     program may remove fuel on).
+   - Each fix: a test in its own package that fails without it, the
+     documents in the same commit, the table in the review folder.
+   - The uploaded `…-main.zip` holds the README of the `main` branch
+     and nothing else; the program is on this branch only.
 
 ## Not verified
 

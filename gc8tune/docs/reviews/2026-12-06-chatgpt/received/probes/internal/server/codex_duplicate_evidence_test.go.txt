@@ -1,0 +1,57 @@
+package server
+
+import (
+	"bytes"
+	"fmt"
+	"gc8tune/internal/model"
+	"gc8tune/internal/sim"
+	"gc8tune/internal/tune"
+	"testing"
+)
+
+func TestUploadingSameCSVDoesNotCreateNewTimingEvidence(t *testing.T) {
+	s := newSession(nil)
+	ref := sim.Tune(sim.TuneOptions{})
+	f, err := tune.Parse(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := f.Map(model.SparkBase)
+	if err := base.SetText(5, 4, fmt.Sprintf("%.1f", base.Value(5, 4)-2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadTune("current", "current.tune", f.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadTune("reference", "ref.tune", ref); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	fmt.Fprintln(&b, "Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM")
+	tab := s.current.Cal.Table(model.SparkBase)
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&b, "%.1f,%.0f,%.3f,40,90,0,0,1\n", float64(i)/10, tab.Y[5], tab.X[4])
+	}
+	for upload := 1; upload <= 2; upload++ {
+		if _, err := s.importLog("pull.csv", "file", "", b.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		logs, err := s.logsByID(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.runModule("knock", logs, []byte(`{"advance":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mc := range p.Maps {
+			if mc.MapID == model.SparkBase {
+				for _, c := range mc.Cells {
+					if c.New > c.Old {
+						t.Fatalf("uploading a single 2-second recording %d time(s) produced +%g degrees at [%d,%d]", upload, c.New-c.Old, c.Row, c.Col)
+					}
+				}
+			}
+		}
+	}
+}

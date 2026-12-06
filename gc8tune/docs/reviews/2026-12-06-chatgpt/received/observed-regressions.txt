@@ -1,0 +1,74 @@
+Baseline commit 26e6b0be77143bdf779cd95e0f07ea5a17cdbe19
+Go regression results from independent synthetic fixtures
+
+--- FAIL: TestReviewFuelHoldsWhereOxygenSensorsDisagree (0.00s)
+    codex_fuel_review_test.go:31: sustained sensor disagreement at the same cell still suggests removing 3.96% of its fuel
+--- FAIL: TestReviewFuelMissingTrimOnTransientStillProtectsCell (0.00s)
+    codex_fuel_review_test.go:57: missing long-term trim on transient samples of this cell still permits removing 3.96% of its fuel
+--- FAIL: TestReviewGapTimeDoesNotCountAsObservedSteadyRunning (0.01s)
+    codex_fuel_review_test.go:85: 15 recordings covering 0.1s each, separated by 20s gaps, provided 28 usable rows and a 3.96% fueling reduction despite the 0.3s settling condition
+--- FAIL: TestReviewMAFDoesNotInvertAClippedAirflowReading (0.00s)
+    codex_fuel_review_test.go:110: airflow at 156 g/s cap without voltage supports several breakpoints but lowered cell 49 by 9.16 g/s
+--- FAIL: TestReviewFuelDoesNotLearnFromContinuallyChangingThrottle (0.00s)
+    codex_fuel_review_test.go:133: every adjacent throttle change is 40 percentage points/s, yet 115 rows were accepted and 3.96% fuel removed
+--- FAIL: TestReviewExactLeanThresholdIsNotOverLimit (0.01s)
+    codex_fuel_review_test.go:151: exactly 4% lean (0.78 / 0.75) is reported as exceeding 4%: For 12.0 s under load the wideband read more than 4 % leaner than the commanded target. The leanest was lambda 0.78 against 0.75 commanded (4 % lean) at 4000 rpm, 2.19 g/rev. Samples taken in steady running count one by one; samples taken while throttle or airflow was changing, or as power mode started or ended, count where the lean readings lasted 0.5 s or more.
+--- FAIL: TestRestorationWithInvalidImportedEvidence (0.02s)
+    --- FAIL: TestRestorationWithInvalidImportedEvidence/short_observed_time (0.01s)
+        codex_import_evidence_test.go:42: ineligible evidence generated +1.0000000000000018 degrees at [5,4]; log duration 29 s
+    --- FAIL: TestRestorationWithInvalidImportedEvidence/out_of_range_IAM (0.00s)
+        codex_import_evidence_test.go:42: ineligible evidence generated +1.0000000000000018 degrees at [5,4]; log duration 19.900000000000002 s
+    --- FAIL: TestRestorationWithInvalidImportedEvidence/voltage_IAM (0.00s)
+        codex_import_evidence_test.go:42: ineligible evidence generated +1.0000000000000018 degrees at [5,4]; log duration 19.900000000000002 s
+--- FAIL: TestIndependentBoostUsesObservationsItCallsWrongTune (0.00s)
+    independent_boost_evidence_test.go:24: in 60/60 rows command was 15 points below the base; mismatch reported yet proposed increasing duty 50.0 -> 52.7
+--- FAIL: TestIndependentMissingBoostTargetFieldsAreLabelled (0.00s)
+    independent_boost_evidence_test.go:41: 60 samples used on a modeled target and no report that all targets were estimated
+--- FAIL: TestIndependentBoostIgnoresMeasuredKnockAndLean (0.00s)
+    independent_ignition_review_test.go:29: at 4000 rpm, 4.2 degrees retard, lambda 1.0 vs target 0.80, duty 50.00 -> 52.70
+--- FAIL: TestIndependentKnockProtectionDisabled (0.02s)
+    independent_ignition_review_test.go:48: proposed +1.0 degrees despite disabled knock protection (warning issued = true)
+--- FAIL: TestIndependentRestoreDespiteLeanOverboost (0.01s)
+    independent_ignition_review_test.go:67: proposed +1.0 degrees at lambda 1.00 vs 0.80, MAP 230 vs 200 kPa
+--- FAIL: TestIndependentBoostMissesBaroDependentCut (0.00s)
+    independent_ignition_review_test.go:80: baro 80 pressure 204.87 limit 202.87
+    independent_ignition_review_test.go:80: baro 101 pressure 229.21 limit 244.21
+    independent_ignition_review_test.go:89: no finding for the sample exceeding the actual baro-specific cut
+--- FAIL: TestAuditFactoryAFSensorCannotAuthorizeOpenLoopFuelRemoval (0.01s)
+    oem_lambda_test.go:35: factory A/F signal classified as wideband: proposed fuel cell (8,11) 98.4 -> 94.5 without a calibrated wideband
+--- FAIL: TestAuditAdvanceCannotOutliveReference (0.08s)
+    --- FAIL: TestAuditAdvanceCannotOutliveReference/replace (0.05s)
+        calibration_identity_audit_test.go:54: after reference replace, HTTP 200 applied old advance from 11.7 to 12.7 in cell [9,9]
+    --- FAIL: TestAuditAdvanceCannotOutliveReference/close (0.03s)
+        calibration_identity_audit_test.go:54: after reference close, HTTP 200 applied old advance from 11.7 to 12.7 in cell [9,9]
+--- FAIL: TestAuditUnknownFirmwareCannotPublishDraft (0.04s)
+    calibration_identity_audit_test.go:86: HTTP 200 published an edited AE481 draft naming unqualified firmware "foreign-sdk-test"
+--- FAIL: TestAuditOldDownloadCannotReturnAnotherDraft (0.05s)
+    calibration_identity_audit_test.go:120: the first draft's saved download URL returned HTTP 200 containing second draft true, with content disposition "attachment; filename=\"second.tune\""
+--- FAIL: TestAuditChangeReportFailureIsReported (0.03s)
+    calibration_identity_audit_test.go:144: change report could not be created but write returned HTTP 200, published "blocked.tune" and omitted a failure warning
+--- FAIL: TestReviewDuplicateUploadDoesNotIncreaseBoostEvidence (0.01s)
+    duplicate_review_test.go:37: after 2 import(s) of the same four rows the default six-sample gate proposed 50 to 52.7 at 4000 rpm/90% throttle: on target the ECU ran +5.0 % duty away from this cell over 8 samples; increase limited to 3 % per pass
+--- FAIL: TestAuditLiveRecordingPreservesKnockWarningOnReopen (0.00s)
+    roundtrip_live_test.go:36: saved SSM recording reopened with knock channel true but without its unconfirmed source warning; warnings=[]
+--- FAIL: TestExplicitTimeSuffix (0.00s)
+    codex_evidence_test.go:19: TimeMS parsed duration 2 seconds, want 0.002; estimated=false
+    codex_evidence_test.go:19: TimeSec parsed duration 0.01 seconds, want 10; estimated=false
+--- FAIL: TestPerRowBaro (0.00s)
+    codex_evidence_test.go:30: derived MAP [180 201.325 180]; note "relative pressure plus logged atmospheric pressure" omitted atmospheric substitution on the middle row
+--- FAIL: TestUploadingSameCSVDoesNotCreateNewTimingEvidence (0.02s)
+    codex_duplicate_evidence_test.go:51: uploading a single 2-second recording 2 time(s) produced +1.0000000000000018 degrees at [5,4]
+--- FAIL: TestAuditStaleStartPageCannotDiscardOtherWindowsDraft (0.64s)
+    replace_revision_audit_test.go:19: stale Start page discarded the other window's 2 unexported edits
+--- FAIL: TestAuditInvalidOrUnscaledIAMCannotAuthorizeAdvance (0.03s)
+    --- FAIL: TestAuditInvalidOrUnscaledIAMCannotAuthorizeAdvance/raw_1_of_16 (0.00s)
+        oem_lambda_test.go:67: IAM (raw) = 1 authorized 1 gain(s) of up to 1.00 degrees
+    --- FAIL: TestAuditInvalidOrUnscaledIAMCannotAuthorizeAdvance/impossible_percentage (0.00s)
+        oem_lambda_test.go:67: IAM (%) = 150 authorized 1 gain(s) of up to 1.00 degrees
+    --- FAIL: TestAuditInvalidOrUnscaledIAMCannotAuthorizeAdvance/wrong_physical_quantity (0.00s)
+        oem_lambda_test.go:67: IAM (V) = 1 authorized 1 gain(s) of up to 1.00 degrees
+
+Browser and UI regressions
+1. Displayed base_spark_mt, but the edit changed learned_spark_mt and learned_spark_at from 0.0 to 3.0 in row 0, column 0.
+2. Knock event at 0.6 seconds from log 4 opened log 3; both files were named pull.csv.
+3. Simulated UI with two physical ports listed: selecting COM5 left Connect disabled.

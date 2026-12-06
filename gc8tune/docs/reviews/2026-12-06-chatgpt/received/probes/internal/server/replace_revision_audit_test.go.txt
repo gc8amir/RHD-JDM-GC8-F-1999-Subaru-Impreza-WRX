@@ -1,0 +1,26 @@
+package server
+
+import "testing"
+
+func TestAuditStaleStartPageCannotDiscardOtherWindowsDraft(t *testing.T) {
+	a := newApp(t)
+	// Window A starts when no tune is open, so the Start page shows "Try it with demonstration data".
+	var opened stateView
+	a.must("GET", "/api/state", nil, &opened)
+	if opened.Current != nil {
+		t.Fatal("fixture requires empty session")
+	}
+	// Window B opens a tune and changes a cell. Window A has not refreshed.
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	a.must("POST", "/api/edit", map[string]any{"mapId": "learned_spark_mt", "cells": []map[string]any{{"r": 0, "c": 0, "v": 3}}}, nil)
+	var before, after stateView
+	a.must("GET", "/api/state", nil, &before)
+	if before.Draft.Changes <= 0 {
+		t.Fatal("fixture has no outstanding edits")
+	}
+	// The exact action still offered by A sends no revision.
+	status := a.call("POST", "/api/demo", nil, &after)
+	if status == 200 && after.Current.Demo && after.Draft.Changes == 0 {
+		t.Fatalf("stale Start page discarded the other window's %d unexported edits", before.Draft.Changes)
+	}
+}

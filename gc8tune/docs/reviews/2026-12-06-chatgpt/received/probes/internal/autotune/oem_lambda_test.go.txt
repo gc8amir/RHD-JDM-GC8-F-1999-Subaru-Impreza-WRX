@@ -1,0 +1,71 @@
+package autotune
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
+)
+
+// RomRaider's base definition identifies Air/Fuel Sensor #1 as an
+// ECU-calculated factory signal with limited rich accuracy.
+func TestAuditFactoryAFSensorCannotAuthorizeOpenLoopFuelRemoval(t *testing.T) {
+	_, cal := synth(t)
+	table := cal.Table(model.FuelBase)
+	var csv strings.Builder
+	csv.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle opening (%),Air/Fuel Sensor #1 (lambda),Lambda target (lambda),Long-term fuel trim (%),Short-term fuel trim (%)\n")
+	for i := 0; i < 300; i++ {
+		fmt.Fprintf(&csv, "%.2f,%g,%g,100,0.76,0.80,0,0\n", float64(i)/10, table.Y[8], table.X[11])
+	}
+	l, err := logdata.ParseCSV("factory.csv", []byte(csv.String()), logdata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := DefaultFuelOptions()
+	o.Correct, o.AllowLeaner = true, true
+	p, err := Fuel(cal, []*logdata.Log{l}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range p.Maps {
+		for _, c := range m.Cells {
+			if c.New < c.Old {
+				t.Fatalf("factory A/F signal classified as wideband: proposed fuel cell (%d,%d) %g -> %g without a calibrated wideband", c.Row, c.Col, c.Old, c.New)
+			}
+		}
+	}
+}
+
+func TestAuditInvalidOrUnscaledIAMCannotAuthorizeAdvance(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	cal := model.Bind(f)
+	spark := cal.Table(model.SparkBase)
+	for _, tc := range []struct{ name, unit, value string }{
+		{"raw 1 of 16", "raw", "1"},
+		{"impossible percentage", "%", "150"},
+		{"wrong physical quantity", "V", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var csv strings.Builder
+			fmt.Fprintf(&csv, "Time (s),RPM,Engine load (g/rev),Throttle opening (%%),Coolant temperature (°C),Knock correction (°),Fine learning knock correction (°),Ignition advance multiplier (%s)\n", tc.unit)
+			for i := 0; i < 600; i++ {
+				fmt.Fprintf(&csv, "%.2f,%g,%g,70,90,0,0,%s\n", float64(i)/10, spark.Y[9], spark.X[9], tc.value)
+			}
+			l, err := logdata.ParseCSV("raw.csv", []byte(csv.String()), logdata.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count, degrees := timingGains(p); count > 0 {
+				t.Fatalf("IAM (%s) = %s authorized %d gain(s) of up to %.2f degrees", tc.unit, tc.value, count, degrees)
+			}
+		})
+	}
+}
