@@ -826,7 +826,7 @@ func (sv *Server) hTrace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, err.Error())
 		return
 	}
-	tv, err := sv.s.trace(r.URL.Query().Get("map"), logs)
+	tv, err := sv.s.trace(r.URL.Query().Get("map"), logs, r.URL.Query().Get("channel"))
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

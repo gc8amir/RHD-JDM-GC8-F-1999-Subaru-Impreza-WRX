@@ -49,6 +49,7 @@ No compare command was found in projectLAMBDA's menus. These exist only here:
 | Difference views | Draft minus current, draft minus reference, current minus reference |
 | Row and column charts | One slice of a table for all three tunes |
 | Shading by log time | Which cells your driving has reached |
+| A logged channel on a map | What any channel of the open logs read on each cell of a table: the mean, lowest or highest reading of the rows nearest to the cell, with the number of rows and their time |
 | Effect along a logged drive | What each tune looks up along a recorded drive: airflow, load, spark, lambda target, fuel, boost target, wastegate duty |
 
 ## Automatic tuning

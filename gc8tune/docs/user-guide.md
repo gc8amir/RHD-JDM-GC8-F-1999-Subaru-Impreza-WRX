@@ -70,9 +70,22 @@ For each file the screen shows the calibration, ROM id and car id stored in it, 
 
 ![Shading by time in the open logs, dark theme](img/maps-log-time-dark.png)
 
+**Logged** lays one channel of the open logs over the table: the knock correction, a fuel correction, the boost, a wideband reading, or any other column of the logs. Columns this program does not know are offered too, under the name they have in the file. Every row of a log counts on one cell, the one nearest to where the engine ran on that row. The table then shows for each cell the **mean**, the **lowest** or the **highest** reading of its rows. The mean is weighted by how long each row stands, so a stretch that was logged at a faster rate does not count for more. A cell that no row lay nearest to stays empty.
+
+![The lowest knock correction of the logged drives on each cell of the base ignition map](img/maps-logged.png)
+
+- **What counts.** The rows of the open logs that can be placed on the map and hold a reading of the channel. The line under the toolbar says how much driving that is, how much driving on the map holds no reading of the channel, which logs do not hold the channel, and which logs were left out because their column of that name is in another unit: readings in different units are not averaged. With columns in different units, the log that was opened first decides which unit is shown.
+- **Rows and time.** The tip on a cell and the panel beside the chart give the mean, the lowest and the highest reading together with the number of rows and their time. That time is not the time the shading by log time shows for the cell: the shading divides each row among the cells around it, as the ECU's lookup does, while a logged reading counts on its nearest cell only.
+- **Colours.** Where some readings lie below zero (a correction, for example) the cells are shaded around zero, otherwise from the lowest to the highest reading. Shading by log time and no shading work as in the other views.
+- **Worked out.** A channel marked *worked out* is not a column of the log: the program computed it from other columns when it read the file, and the choice says from which.
+- **Reading only.** The readings cannot be edited. Ctrl+C copies them, for a spreadsheet for example, and **Draft** under Show brings the tune back. A map that is shown as a list gets a column for the readings beside the tune's values and stays editable.
+- **Maps it does not work on.** Driving can be placed on a map only when everything the map is indexed by is something a log records. A single value, a switch, the breakpoints of an axis, and a table with an axis of stages or conditions (the rev limit and the idle speed targets, for example) have nothing to place the logs on; the choice of a channel is then switched off and says why.
+
+This view shows what was logged and suggests nothing. A lowest knock correction of −2.4° on a cell says that the ECU held timing back there on at least one row; it does not say by how much the map should change. How the analyses under Auto-tune get from logs to suggestions is described with each of them below.
+
 **The chart** under the table draws one row (**across**) or one column (**down**) through the selected cell for all three tunes. Where tunes hold the same value their lines lie on top of each other, with the draft uppermost.
 
-**The panel beside the chart** gives the three values of the selected cell, the spread of the selection, the time the open logs spent there, the range the program accepts for this map and, where it is known, the steps in which the ECU stores the value.
+**The panel beside the chart** gives the three values of the selected cell, the spread of the selection, the time the open logs spent there, what the logged channel read there when one is laid over the table, the range the program accepts for this map and, where it is known, the steps in which the ECU stores the value.
 
 ### Editing
 

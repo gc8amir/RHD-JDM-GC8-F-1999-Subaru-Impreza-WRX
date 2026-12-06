@@ -221,13 +221,125 @@ func (s *session) mapView(id string) (*mapView, error) {
 	return v, nil
 }
 
-// traceView says where on a map the logged driving took place.
+// traceView says where on a map the logged driving took place and, when a
+// channel was asked for, what that channel read there.
 type traceView struct {
 	Seconds  Matrix   `json:"seconds"` // time attributed to each cell
 	Total    float64  `json:"total"`   // seconds of log data that could be placed
 	Outside  float64  `json:"outside"` // seconds beyond the first or last breakpoint (counted on the edge cells)
 	Channels []string `json:"channels"`
 	Note     string   `json:"note,omitempty"`
+	// Offer lists what the logs hold, for the choice of a channel to lay
+	// over the map. It is empty when driving cannot be placed on the map.
+	Offer  []channelOffer `json:"offer,omitempty"`
+	Logged *loggedView    `json:"logged,omitempty"`
+}
+
+// channelOffer is one channel of the logs that can be laid over a map.
+type channelOffer struct {
+	ID    string `json:"id"` // "k:" and a canonical key, or "n:" and the name of a column the program does not know
+	Name  string `json:"name"`
+	Units string `json:"units"`
+	Logs  int    `json:"logs"` // how many of the logs hold it
+	// Derived says what the channel was worked out from, where a log does
+	// not hold it as a column of its own (the first such log speaks).
+	Derived string `json:"derived,omitempty"`
+}
+
+// loggedView is what one channel of the logs read on each cell of a map.
+//
+// Every row of a log counts on one cell: the one nearest to where the engine
+// ran on that row (the cell with the largest share of the lookup; of cells
+// with equal shares, the first). A cell then shows the mean, the lowest and
+// the highest reading of its rows. The mean is weighted by how long each row
+// stands, so that a log written at an uneven rate does not count its fast
+// stretches more. A row counts only when it can be placed on the map and
+// holds a reading of the channel. (The shading "where the logs ran" divides
+// a row among the cells around it instead; the two answer different
+// questions.)
+type loggedView struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Units   string  `json:"units"`
+	Mean    Matrix  `json:"mean"`
+	Min     Matrix  `json:"min"`
+	Max     Matrix  `json:"max"`
+	Seconds Matrix  `json:"seconds"` // time of the rows with a reading nearest to each cell
+	Rows    [][]int `json:"rows"`    // how many rows with a reading lay nearest to each cell
+	Total   float64 `json:"total"`   // seconds with a reading that could be placed
+	Without float64 `json:"without"` // seconds that could be placed, in logs that hold the channel, on rows without a reading of it
+	// Lacking names the logs that do not hold the channel, Other the logs
+	// that hold a column of its name in another unit. Neither counts.
+	Lacking []string `json:"lacking,omitempty"`
+	Other   []string `json:"other,omitempty"`
+}
+
+// offerOf lists the channels of the logs: the ones the program knows in
+// their usual order, then the columns it does not know as they come.
+func offerOf(logs []*logdata.Log) []channelOffer {
+	var out []channelOffer
+	at := map[string]int{}
+	put := func(id, name string, c *logdata.Channel) {
+		i, ok := at[id]
+		if !ok {
+			i = len(out)
+			at[id] = i
+			out = append(out, channelOffer{ID: id, Name: name, Units: c.Units})
+		}
+		out[i].Logs++
+		if c.Derived && out[i].Derived == "" {
+			out[i].Derived = c.Note
+			if c.Note == "" {
+				out[i].Derived = "other columns of the log"
+			}
+		}
+	}
+	for _, info := range logdata.Known {
+		for _, l := range logs {
+			if c := l.Channel(info.Key); c != nil {
+				put("k:"+info.Key, info.Name, c)
+			}
+		}
+	}
+	for _, l := range logs {
+		seen := map[string]bool{}
+		for _, c := range l.Channels {
+			if c.Key == "" && c.Name != "" && !seen[c.Name] {
+				seen[c.Name] = true
+				put("n:"+c.Name, c.Name, c)
+			}
+		}
+	}
+	return out
+}
+
+// loggedChannel finds a channel of a log by the id of an offer.
+func loggedChannel(l *logdata.Log, id string) *logdata.Channel {
+	switch {
+	case strings.HasPrefix(id, "k:"):
+		return l.Channel(id[2:])
+	case strings.HasPrefix(id, "n:"):
+		for _, c := range l.Channels {
+			if c.Key == "" && c.Name == id[2:] {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// loggedName says what a channel id stands for when no log holds it: the
+// name and units of a channel the program knows, or the name of the column.
+func loggedName(id string) (name, units string, err error) {
+	switch {
+	case strings.HasPrefix(id, "k:"):
+		if info, ok := logdata.InfoFor(id[2:]); ok {
+			return info.Name, info.Units, nil
+		}
+	case strings.HasPrefix(id, "n:") && len(id) > 2:
+		return id[2:], "", nil
+	}
+	return "", "", fmt.Errorf("the logs have no channel %q", id)
 }
 
 // channelFor returns the samples of an axis channel, working out engine load
@@ -279,7 +391,10 @@ func channelFor(l *logdata.Log, cal *model.Cal, key string) []float64 {
 // has moved an axis. Engine load and MAF voltage, where a log does not carry
 // them, are worked out with the current tune, which is the tune the logs
 // were recorded with.
-func (s *session) trace(id string, logs []*logdata.Log) (*traceView, error) {
+//
+// With a channel named, the result also says what that channel read on each
+// cell: see loggedView.
+func (s *session) trace(id string, logs []*logdata.Log, channel string) (*traceView, error) {
 	if s.draft == nil {
 		return nil, errors.New("no tune is open")
 	}
@@ -316,9 +431,33 @@ func (s *session) trace(id string, logs []*logdata.Log) (*traceView, error) {
 		tv.Note = "One axis of this map is not something a log records, so driving cannot be placed on it."
 		return tv, nil
 	}
-	sec := make([][]float64, m.Rows())
-	for r := range sec {
-		sec[r] = make([]float64, m.Cols())
+	grid2 := func(fill float64) [][]float64 {
+		g := make([][]float64, m.Rows())
+		for r := range g {
+			g[r] = make([]float64, m.Cols())
+			for c := range g[r] {
+				g[r][c] = fill
+			}
+		}
+		return g
+	}
+	sec := grid2(0)
+	tv.Offer = offerOf(logs)
+	// What the channel that was asked for read on the rows nearest to each
+	// cell: their readings times how long each stands, summed, and the
+	// lowest and the highest of them.
+	var lv *loggedView
+	var sum [][]float64
+	held := false // a log holds the channel
+	if channel != "" {
+		lv = &loggedView{ID: channel, Mean: grid2(math.NaN()), Min: grid2(math.NaN()), Max: grid2(math.NaN()), Seconds: grid2(0), Rows: make([][]int, m.Rows())}
+		if lv.Name, lv.Units, err = loggedName(channel); err != nil {
+			return nil, err
+		}
+		for r := range lv.Rows {
+			lv.Rows[r] = make([]int, m.Cols())
+		}
+		sum = grid2(0)
 	}
 	missing := map[string]bool{}
 	for _, l := range logs {
@@ -333,6 +472,25 @@ func (s *session) trace(id string, logs []*logdata.Log) (*traceView, error) {
 			if yv = channelFor(l, s.current.Cal, yKey); yv == nil {
 				missing[yKey] = true
 				continue
+			}
+		}
+		var cv []float64
+		if lv != nil {
+			switch ch := loggedChannel(l, channel); {
+			case ch == nil:
+				lv.Lacking = append(lv.Lacking, l.Name)
+			case !held:
+				// The first log that holds the channel says in what
+				// unit it is shown.
+				held, lv.Units, cv = true, ch.Units, ch.Data
+			case ch.Units != lv.Units:
+				unit := ch.Units
+				if unit == "" {
+					unit = "no unit"
+				}
+				lv.Other = append(lv.Other, fmt.Sprintf("%s (%s)", l.Name, unit))
+			default:
+				cv = ch.Data
 			}
 		}
 		typ := l.SampleInterval()
@@ -381,18 +539,55 @@ func (s *session) trace(id string, logs []*logdata.Log) (*traceView, error) {
 				}
 				clamped = py.Clamped != 0
 			}
-			for _, c := range cells {
+			near := -1 // the cell with the largest share
+			for k, c := range cells {
 				if c.Row < len(sec) && c.Col < len(sec[c.Row]) {
 					sec[c.Row][c.Col] += dt * c.Weight
+					if near < 0 || c.Weight > cells[near].Weight {
+						near = k
+					}
 				}
 			}
 			tv.Total += dt
 			if clamped {
 				tv.Outside += dt
 			}
+			if cv == nil || near < 0 {
+				continue
+			}
+			v := cv[i]
+			if math.IsNaN(v) {
+				lv.Without += dt
+				continue
+			}
+			lv.Total += dt
+			n := cells[near]
+			lv.Seconds[n.Row][n.Col] += dt
+			sum[n.Row][n.Col] += v * dt
+			lv.Rows[n.Row][n.Col]++
+			if lo := lv.Min[n.Row][n.Col]; math.IsNaN(lo) || v < lo {
+				lv.Min[n.Row][n.Col] = v
+			}
+			if hi := lv.Max[n.Row][n.Col]; math.IsNaN(hi) || v > hi {
+				lv.Max[n.Row][n.Col] = v
+			}
 		}
 	}
 	tv.Seconds = sec
+	if lv != nil {
+		for r := range sum {
+			for c := range sum[r] {
+				if lv.Seconds[r][c] > 0 {
+					// A sum of readings times their time, divided by
+					// the time, can leave the range of the readings
+					// by a rounding step; the mean of a cell never
+					// lies outside its lowest and highest reading.
+					lv.Mean[r][c] = math.Min(math.Max(sum[r][c]/lv.Seconds[r][c], lv.Min[r][c]), lv.Max[r][c])
+				}
+			}
+		}
+		tv.Logged = lv
+	}
 	if xKey != "" {
 		tv.Channels = append(tv.Channels, xKey)
 	}

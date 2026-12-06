@@ -880,7 +880,10 @@ func axesMovedText(names []string) string {
 	return fmt.Sprintf("the draft has other breakpoints in %s than the tune the logs were recorded with. The suggestions were worked out for the old breakpoints; in this draft the same cells stand for other operating points, so they cannot be applied. Undo the change to the axis to use them, or flash a tune with the new axis, record new logs with it, open it as the current tune and run the analysis again", strings.Join(names, " and "))
 }
 
-// logsByID returns the listed logs, or all of them when ids is empty.
+// logsByID returns the listed logs, or all of them when ids is empty: each
+// log once, in the order in which the logs were opened, however the list
+// names them. A log that is named twice must not count twice as evidence,
+// and what is made of the logs must not depend on the order of the list.
 func (s *session) logsByID(ids []int) ([]*logdata.Log, error) {
 	var out []*logdata.Log
 	if len(ids) == 0 {
@@ -889,15 +892,18 @@ func (s *session) logsByID(ids []int) ([]*logdata.Log, error) {
 		}
 		return out, nil
 	}
+	asked := map[int]bool{}
 	for _, id := range ids {
-		found := false
-		for _, e := range s.logs {
-			if e.ID == id {
-				out = append(out, e.Log)
-				found = true
-			}
+		asked[id] = true
+	}
+	for _, e := range s.logs {
+		if asked[e.ID] {
+			out = append(out, e.Log)
+			delete(asked, e.ID)
 		}
-		if !found {
+	}
+	for _, id := range ids {
+		if asked[id] {
 			return nil, fmt.Errorf("log %d is not open", id)
 		}
 	}

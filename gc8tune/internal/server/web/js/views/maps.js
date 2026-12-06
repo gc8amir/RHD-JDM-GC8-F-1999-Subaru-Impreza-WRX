@@ -1,5 +1,6 @@
 // Maps: every table of the tune with the current tune, the draft and the
-// reference laid over each other, and the tools to edit the draft.
+// reference laid over each other, the tools to edit the draft, and what a
+// channel of the open logs read where the engine ran on the table.
 import * as api from '../api.js';
 import { h, clear, add, icon, tuneKey, TUNES, fmtSig, signed, plural, cssVar, mix, rgbCss, inkOn, showTip, hideTip, tipRows, seriesKey, fmtDuration } from '../util.js';
 import { readNumber, readBlock } from '../number.js';
@@ -12,7 +13,12 @@ const VIEWS = {
   'd-c': { a: 'draft', b: 'current', name: 'Draft minus current' },
   'd-r': { a: 'draft', b: 'reference', name: 'Draft minus reference', needsRef: true },
   'c-r': { a: 'current', b: 'reference', name: 'Current minus reference', needsRef: true },
+  // What a channel of the open logs read on the rows nearest to each cell.
+  logged: { logged: true, name: 'Logged' },
 };
+
+// What a cell of the logged view shows of the readings of its rows.
+const STATS = { mean: 'mean', min: 'lowest', max: 'highest' };
 
 const num = (v) => (v === null || v === undefined ? NaN : v);
 
@@ -43,6 +49,8 @@ export default {
     let mv = null;
     let trace = null;
     let traceKey = '';
+    let loggedSel = null;
+    let loggedDec = 2;
     let mapId = arg || app.memory.mapId || '';
     let anchor = { r: 0, c: 0 };
     let focus = { r: 0, c: 0 };
@@ -103,20 +111,46 @@ export default {
       const axes = mv ? [mv.x, mv.y].map((a) => (a && a.values ? a.values.join(',') : '')).join('/') : '';
       // A log that was read again (its file grew) is the same entry with a
       // new time of reading, and is placed again.
-      const key = mapId + '|' + app.state.logs.map((l) => l.id + '@' + l.added).join(',') + '|' + tunesKey() + '|' + axes;
-      if (!ids.length) { trace = null; traceKey = ''; return; }
+      // The channel that is laid over the table is worked out along with it.
+      const ch = loggedOn() ? mem.logged : '';
+      const key = mapId + '|' + app.state.logs.map((l) => l.id + '@' + l.added).join(',') + '|' + tunesKey() + '|' + axes + '|' + ch;
+      if (!ids.length) {
+        // The last log was closed: nothing is left to shade by or to show.
+        const had = !!trace;
+        trace = null; traceKey = '';
+        if (had && mv) traceArrived();
+        return;
+      }
       if (key === traceKey) return;
       traceKey = key;
       try {
-        const t = await api.get(`/api/trace?map=${encodeURIComponent(mapId)}&logs=${ids.join(',')}`);
+        const t = await api.get(`/api/trace?map=${encodeURIComponent(mapId)}&logs=${ids.join(',')}` + (ch ? '&channel=' + encodeURIComponent(ch) : ''));
         if (dead || key !== traceKey) return;
         trace = t;
-      } catch (e) { trace = null; }
-      // A log can be opened without this screen asking (the folder watcher,
-      // a recording that ends). Drawing the table again would throw away a
-      // value that is being typed into a cell, so the table waits for it.
-      if (mem.shade === 'logs') { if (editor) shadeDue = true; else drawTable(); }
+        if (t.logged) loggedDec = decimalsFor(t.logged);
+      } catch (e) {
+        if (dead || key !== traceKey) return;
+        trace = null;
+        if (ch) app.toast('danger', e.message);
+      }
+      traceArrived();
+    }
+
+    // A log can be opened without this screen asking (the folder watcher, a
+    // recording that ends). Drawing the table again would throw away a
+    // value that is being typed into a cell, so the table waits for it.
+    function traceArrived() {
+      fillLogged();
+      if (mem.shade === 'logs' || loggedOn()) { if (editor) shadeDue = true; else drawTable(); }
       drawDetails();
+    }
+
+    // Decimals for the readings of a logged channel: four significant
+    // digits of the largest reading, and no more than four decimals.
+    function decimalsFor(lv) {
+      let top = 0;
+      for (const which of ['min', 'max']) for (const row of lv[which] || []) for (const x of row) { const y = Math.abs(num(x)); if (Number.isFinite(y)) top = Math.max(top, y); }
+      return top > 0 ? Math.max(0, Math.min(4, 3 - Math.floor(Math.log10(top)))) : 2;
     }
 
     async function reloadAll(keepSelection) {
@@ -174,8 +208,17 @@ export default {
 
     // ---------- helpers on the open map ----------
     const isList = () => mv.info.rows === 1 || mv.info.cols === 1;
+    // The logged view is on when a channel was chosen for it. A table then
+    // shows the readings instead of a tune; a list gets a column for them.
+    const loggedOn = () => mem.show === 'logged' && !!mem.logged;
+    const logged = () => (loggedOn() && trace && trace.logged && trace.logged.id === mem.logged ? trace.logged : null);
+    const stat = () => (STATS[mem.stat] ? mem.stat : 'mean');
+    const loggedVal = (r, c, which) => { const lv = logged(); const mx = lv && lv[which || stat()]; return mx && mx[r] ? num(mx[r][c]) : NaN; };
+    const loggedText = (r, c, which) => { const v = loggedVal(r, c, which); return Number.isFinite(v) ? v.toFixed(loggedDec) : ''; };
+    const loggedUnits = () => { const lv = logged(); return lv && lv.units ? ' ' + lv.units : ''; };
     const viewMode = () => {
-      let v = VIEWS[mem.show] ? mem.show : 'draft';
+      if (loggedOn()) return 'logged';
+      let v = VIEWS[mem.show] && mem.show !== 'logged' ? mem.show : 'draft';
       if (VIEWS[v].needsRef && !mv.reference) v = 'draft';
       return v;
     };
@@ -343,7 +386,7 @@ export default {
       editor = null;
       const text = input.value.trim();
       input.remove();
-      if (shadeDue && mem.shade === 'logs') drawTable();
+      if (shadeDue && (mem.shade === 'logs' || loggedOn())) drawTable();
       shadeDue = false;
       if (!commit || text === '') return;
       const n = readNumber(text);
@@ -488,6 +531,7 @@ export default {
     // ---------- drawing ----------
     function cellText(mode, r, c) {
       const v = VIEWS[mode];
+      if (v.logged) return loggedText(r, c);
       if (v.layer) return txt(v.layer, r, c);
       const d = val(v.a, r, c) - val(v.b, r, c);
       return Number.isFinite(d) ? signed(d, mv.dec) : '–';
@@ -502,7 +546,34 @@ export default {
         rows.push({ key: seriesKey(TUNES[which].color, TUNES[which].shape, false), value, name: TUNES[which].name });
       }
       if (trace && trace.seconds && trace.seconds[r]) rows.push({ value: fmtDuration(num(trace.seconds[r][c])), name: 'in the open logs' });
+      const lv = logged();
+      if (lv && lv.rows && lv.rows[r]) {
+        const n = lv.rows[r][c];
+        if (n > 0) {
+          rows.push({ value: loggedText(r, c, 'mean') + loggedUnits(), name: `${lv.name}: mean of the ${plural(n, 'row')} nearest to this cell (${fmtDuration(num(lv.seconds[r][c]))})` });
+          rows.push({ value: `${loggedText(r, c, 'min')} to ${loggedText(r, c, 'max')}${loggedUnits()}`, name: 'lowest to highest' });
+        } else rows.push({ value: '–', name: `${lv.name}: no row of the logs lay nearest to this cell` });
+      }
       showTip(x, y, tipRows(where(r, c), rows));
+    }
+
+    // How the readings of the logged channel are shaded: around zero when
+    // some lie below it (a correction), from the lowest to the highest
+    // otherwise.
+    function loggedShade(div) {
+      const lv = logged();
+      if (!lv) return null;
+      let mn = Infinity;
+      let mx = -Infinity;
+      for (let r = 0; r < mv.info.rows; r++) for (let c = 0; c < mv.info.cols; c++) { const y = loggedVal(r, c); if (Number.isFinite(y)) { mn = Math.min(mn, y); mx = Math.max(mx, y); } }
+      if (!(mx >= mn)) return null;
+      if (mn < 0) {
+        const amax = Math.max(-mn, mx);
+        return { div: true, min: -amax, max: amax, fn: (r, c) => { const y = loggedVal(r, c); return Number.isFinite(y) ? div(y / amax) : null; } };
+      }
+      const lo = cssVar('--seq-lo');
+      const hi = cssVar('--seq-hi');
+      return { div: false, min: mn, max: mx, fn: (r, c) => { const y = loggedVal(r, c); return Number.isFinite(y) ? mix(lo, hi, mx > mn ? (y - mn) / (mx - mn) : 0.5) : null; } };
     }
 
     function shader() {
@@ -513,17 +584,21 @@ export default {
       const pos = cssVar('--div-pos');
       const mid = cssVar('--div-mid');
       const div = (t) => (t < 0 ? mix(mid, neg, -t) : mix(mid, pos, t));
-      if (mem.shade === 'none') return { kind: 'none', fn: () => null, delta: () => null };
+      if (mem.shade === 'none') return { kind: 'none', fn: () => null, delta: () => null, logged: () => null };
       // the change column of a list is always shaded as a difference
       let dmax = 0;
       for (let r = 0; r < mv.info.rows; r++) for (let c = 0; c < mv.info.cols; c++) { const d = Math.abs(val('draft', r, c) - val('current', r, c)); if (Number.isFinite(d)) dmax = Math.max(dmax, d); }
       const delta = (r, c) => { const d = val('draft', r, c) - val('current', r, c); return Number.isFinite(d) && dmax > 0 ? div(d / dmax) : null; };
+      // the column of logged readings of a list has a scale of its own
+      const ls = loggedShade(div);
+      const base = { delta, logged: ls ? ls.fn : () => null };
       if (mem.shade === 'logs') {
-        if (!trace || !trace.seconds || !trace.seconds.length) return { kind: 'logs-none', fn: () => null, delta };
+        if (!trace || !trace.seconds || !trace.seconds.length) return { ...base, kind: 'logs-none', fn: () => null };
         let max = 0;
         for (const row of trace.seconds) for (const s of row) max = Math.max(max, num(s) || 0);
-        return { kind: 'logs', max, delta, fn: (r, c) => { const s = num(trace.seconds[r][c]); return s > 0 && max > 0 ? mix(lo, hi, Math.sqrt(s / max)) : null; } };
+        return { ...base, kind: 'logs', max, fn: (r, c) => { const s = num(trace.seconds[r][c]); return s > 0 && max > 0 ? mix(lo, hi, Math.sqrt(s / max)) : null; } };
       }
+      if (mode === 'logged') return ls ? { ...base, kind: 'logged', div: ls.div, min: ls.min, max: ls.max, fn: ls.fn } : { ...base, kind: 'logged-none', fn: () => null };
       const v = VIEWS[mode];
       if (v.layer) {
         let mn = Infinity;
@@ -532,12 +607,33 @@ export default {
           if (!mv[which]) continue;
           for (const row of mv[which].value) for (const x of row) { const y = num(x); if (Number.isFinite(y)) { mn = Math.min(mn, y); mx = Math.max(mx, y); } }
         }
-        if (!(mx > mn) || mv.info.flag) return { kind: 'flat', fn: () => null, delta };
-        return { kind: 'seq', min: mn, max: mx, delta, fn: (r, c) => { const y = val(v.layer, r, c); return Number.isFinite(y) ? mix(lo, hi, (y - mn) / (mx - mn)) : null; } };
+        if (!(mx > mn) || mv.info.flag) return { ...base, kind: 'flat', fn: () => null };
+        return { ...base, kind: 'seq', min: mn, max: mx, fn: (r, c) => { const y = val(v.layer, r, c); return Number.isFinite(y) ? mix(lo, hi, (y - mn) / (mx - mn)) : null; } };
       }
       let amax = 0;
       for (let r = 0; r < mv.info.rows; r++) for (let c = 0; c < mv.info.cols; c++) { const d = Math.abs(val(v.a, r, c) - val(v.b, r, c)); if (Number.isFinite(d)) amax = Math.max(amax, d); }
-      return { kind: 'div', max: amax, delta, fn: (r, c) => { const d = val(v.a, r, c) - val(v.b, r, c); return Number.isFinite(d) ? div(amax > 0 ? d / amax : 0) : null; } };
+      return { ...base, kind: 'div', max: amax, fn: (r, c) => { const d = val(v.a, r, c) - val(v.b, r, c); return Number.isFinite(d) ? div(amax > 0 ? d / amax : 0) : null; } };
+    }
+
+    // Why the logged view shows what it shows, or nothing: said under the
+    // toolbar whenever the view is on.
+    function loggedNote() {
+      if (!loggedOn()) return null;
+      const lv = logged();
+      let text;
+      if (!app.state.logs.length) text = 'Logged: no log is open.';
+      else if (trace && trace.note && !trace.logged) text = 'Logged: ' + trace.note;
+      else if (!lv) text = 'Logged: working out what the logs read on this map…';
+      else {
+        const parts = [`Logged: ${lv.name}${lv.units ? ' (' + lv.units + ')' : ''}, the ${STATS[stat()]} reading of the rows nearest to each cell`];
+        if (!(lv.total > 0)) parts.push('no row of the open logs that can be placed on this map holds a reading of it');
+        else parts.push(`${fmtDuration(lv.total)} of readings`);
+        if (lv.without > 0.05) parts.push(`${fmtDuration(lv.without)} of driving on this map without a reading`);
+        if ((lv.lacking || []).length) parts.push(`not in ${lv.lacking.join(', ')}`);
+        if ((lv.other || []).length) parts.push(`left out because the column is in another unit: ${lv.other.join(', ')}`);
+        text = parts.join('; ') + '.';
+      }
+      return h('span', { class: 'key', id: 'logged-note', text });
     }
 
     function paint(td, rgb) {
@@ -556,6 +652,7 @@ export default {
       if (sh.kind === 'div') return h('span', { class: 'scale' }, sh.max > 0 ? `−${sh.max.toFixed(mv.dec)}` : 'lower', bar(divStops), sh.max > 0 ? `+${sh.max.toFixed(mv.dec)}${u}` : 'higher', sh.max > 0 ? null : ' (no differences)');
       if (sh.kind === 'logs') return h('span', { class: 'scale' }, 'time in the open logs: little', bar(seqStops), `${fmtDuration(sh.max)} (square-root scale)`);
       if (sh.kind === 'logs-none') return h('span', { class: 'scale', text: app.state.logs.length ? (trace && trace.note ? trace.note : 'Working out where the logs ran on this map…') : 'Open a log to shade by time spent in each cell.' });
+      if (sh.kind === 'logged') return h('span', { class: 'scale' }, sh.min.toFixed(loggedDec), bar(sh.div ? divStops : seqStops), sh.max.toFixed(loggedDec) + loggedUnits());
       return null;
     }
 
@@ -572,7 +669,7 @@ export default {
       const legendSlot = document.getElementById('map-legend');
       if (legendSlot) {
         clear(legendSlot);
-        add(legendSlot, [legendFor(sh),
+        add(legendSlot, [legendFor(sh), loggedNote(),
           h('span', { class: 'key' }, h('span', { style: { display: 'inline-block', width: '10px', height: '10px', background: `linear-gradient(135deg, var(--s-draft) 50%, transparent 50%)` } }), 'changed in the draft'),
           mv.reference ? h('span', { class: 'key' }, h('span', { style: { display: 'inline-block', width: '10px', height: '10px', background: `linear-gradient(225deg, var(--s-reference) 50%, transparent 50%)` } }), 'differs from the reference') : null]);
       }
@@ -597,7 +694,7 @@ export default {
           if (changedCell(r, c)) td.classList.add('chg');
           if (refDiffers(r, c)) td.classList.add('dref');
           paint(td, sh.fn(r, c));
-          if (!VIEWS[mode].layer && !(Math.abs(val(VIEWS[mode].a, r, c) - val(VIEWS[mode].b, r, c)) > 0)) td.classList.add('zero');
+          if (VIEWS[mode].a && !(Math.abs(val(VIEWS[mode].a, r, c) - val(VIEWS[mode].b, r, c)) > 0)) td.classList.add('zero');
           cells[r][c] = td;
           tr.append(td);
         }
@@ -612,12 +709,14 @@ export default {
       const n = down ? mv.info.cols : mv.info.rows;
       const axis = down ? mv.x : mv.y;
       const t = h('table', { class: 'map list' });
+      const lv = logged();
       t.append(h('thead', null, h('tr', null,
         h('th', { class: 'corner', text: n > 1 ? axisTitle(axis) || 'Position' : '' }),
         h('th', null, tuneKey('current')),
         h('th', null, tuneKey('draft')),
         mv.reference ? h('th', null, tuneKey('reference')) : null,
-        h('th', { text: 'Draft minus current' }))));
+        h('th', { text: 'Draft minus current' }),
+        lv ? h('th', { text: `Logged: ${lv.name}${lv.units ? ' (' + lv.units + ')' : ''}, ${STATS[stat()]}` }) : null)));
       const body = h('tbody');
       for (let i = 0; i < n; i++) {
         const r = down ? 0 : i;
@@ -630,12 +729,17 @@ export default {
         const d = val('draft', r, c) - val('current', r, c);
         const dTd = h('td', { class: 'ro', text: changedCell(r, c) && Number.isFinite(d) ? signed(d, mv.dec) : '' });
         if (changedCell(r, c)) paint(dTd, sh.delta(r, c));
+        let lTd = null;
+        if (lv) {
+          lTd = h('td', { class: 'ro logged', text: loggedText(r, c) });
+          paint(lTd, sh.logged(r, c));
+        }
         body.append(h('tr', null,
           h('th', { scope: 'row', text: n > 1 ? axisLabel(axis, i) : mv.info.name }),
           h('td', { class: 'ro', text: txt('current', r, c) }),
           td,
           mv.reference ? h('td', { class: 'ro', text: txt('reference', r, c) }) : null,
-          dTd));
+          dTd, lTd));
       }
       t.append(body);
       gridWrap.append(t);
@@ -701,6 +805,14 @@ export default {
       } else if (trace && trace.note) {
         details.append(h('p', { class: 'small muted', style: { marginTop: '8px' }, text: trace.note }));
       }
+      const lv = logged();
+      if (lv && lv.rows && lv.rows[r]) {
+        const n = lv.rows[r][c];
+        const lu = loggedUnits();
+        details.append(h('p', { class: 'small', id: 'logged-cell', style: { marginTop: '8px' }, text: n > 0
+          ? `${lv.name} on the ${plural(n, 'row')} of the open logs nearest to this cell (${fmtDuration(num(lv.seconds[r][c]))}): mean ${loggedText(r, c, 'mean')}${lu}, lowest ${loggedText(r, c, 'min')}${lu}, highest ${loggedText(r, c, 'max')}${lu}.`
+          : `${lv.name}: no row of the open logs with a reading of it lay nearest to this cell.` }));
+      }
       const facts = [];
       if (mv.lo !== null && mv.hi !== null) facts.push(`Accepted range: ${mv.lo} to ${mv.hi}${u}.` + (mv.backstop ? ' The program has no range of its own for this map on every side; where it has none, the limit only guards against a number with a few digits too many (ten times the largest value in the current tune, or what sixteen bits hold).' : ''));
       if (mv.step) facts.push(mv.snap ? `The ECU stores this in steps of ${mv.step}; typed values move to the nearest step.` : `Values in the published maps sit on steps of ${mv.step}; the program warns when a value does not.`);
@@ -717,16 +829,27 @@ export default {
       const off = !!why;
       const showBtn = (id) => h('button', { 'aria-pressed': String(mode === id), disabled: VIEWS[id].needsRef && !mv.reference, title: VIEWS[id].needsRef && !mv.reference ? 'Open a reference tune on the Start page' : `Show the ${VIEWS[id].name.toLowerCase()} values`, on: { click: () => { mem.show = id; drawMain(); } } }, seriesKey(TUNES[id].color, TUNES[id].shape, false), VIEWS[id].name);
       const compare = h('select', { 'aria-label': 'Show differences', on: { change: (e) => { mem.show = e.target.value || 'draft'; drawMain(); } } },
-        h('option', { value: '', text: 'Differences…', selected: !!VIEWS[mode].layer }),
+        h('option', { value: '', text: 'Differences…', selected: !VIEWS[mode].a }),
         ['d-c', 'd-r', 'c-r'].map((id) => h('option', { value: id, text: VIEWS[id].name, disabled: VIEWS[id].needsRef && !mv.reference, selected: mode === id })));
       const shade = h('select', { 'aria-label': 'Shading', on: { change: (e) => { mem.shade = e.target.value; drawTable(); } } },
         [['auto', 'by value or difference'], ['logs', 'by time in the open logs'], ['none', 'none']].map(([id, label]) => h('option', { value: id, text: label, selected: mem.shade === id })));
+      // What a channel of the open logs read on the table: choosing one
+      // shows its readings in place of a tune (a list gets a column).
+      loggedSel = h('select', { id: 'logged-channel', 'aria-label': 'Lay a logged channel over the map', on: { change: (e) => {
+        if (e.target.value) { mem.logged = e.target.value; mem.show = 'logged'; } else if (mem.show === 'logged') mem.show = 'draft';
+        drawMain();
+        loadTrace();
+      } } });
+      fillLogged();
+      const statBtn = (id) => h('button', { 'aria-pressed': String(stat() === id), text: STATS[id], title: `Show the ${STATS[id]} reading of the rows nearest to each cell`, on: { click: () => { mem.stat = id; drawMain(); } } });
       const amountBox = h('input', { type: 'text', inputmode: 'decimal', value: mem.amount, placeholder: 'number', style: { width: '84px' }, 'aria-label': 'Number for the edit buttons', on: { input: (e) => { mem.amount = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') { const v = amount(); if (v !== null) ops.set(v); } } } });
       const op = (label, title, fn) => h('button', { text: label, title: off ? why : title, disabled: off, on: { click: fn } });
       const withAmount = (fn) => () => { const v = amount(); if (v !== null) fn(v); };
       return h('div', { class: 'toolbar' },
         list1 ? null : h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Show' }), h('span', { class: 'seg' }, showBtn('draft'), showBtn('current'), showBtn('reference')), compare),
         h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Shading' }), shade),
+        h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Logged' }), loggedSel,
+          loggedOn() ? h('span', { class: 'seg' }, statBtn('mean'), statBtn('min'), statBtn('max')) : null),
         list1 || mv.info.rows < 2 ? null : h('span', { class: 'grp' }, h('span', { class: 'lbl', text: 'Chart' }),
           h('span', { class: 'seg' },
             h('button', { 'aria-pressed': String(mem.dir !== 'y'), text: 'across', on: { click: () => { mem.dir = 'x'; drawMain(); } } }),
@@ -758,6 +881,31 @@ export default {
             'Keep in step: ' + mv.peers.map((p) => p.name + (p.differs ? ` (differs in ${p.differs})` : '')).join(', ')) : null,
           h('label', { class: 'check', title: 'Allows editing axis breakpoints and maps this program has no description for.' },
             h('input', { type: 'checkbox', checked: mem.expert, on: { change: (e) => { mem.expert = e.target.checked; drawMain(); } } }), 'Expert mode')));
+    }
+
+    // The channels the open logs hold, for the choice of one to lay over
+    // the table. The list comes with the placement of the logs on the map,
+    // so it is filled in again when that arrives.
+    function fillLogged() {
+      if (!loggedSel) return;
+      const on = loggedOn();
+      const offer = (trace && trace.offer) || [];
+      const logs = app.state.logs.length;
+      clear(loggedSel);
+      loggedSel.append(h('option', { value: '', text: on ? 'off' : 'a channel of the logs…', selected: !on }));
+      for (const o of offer) {
+        const notes = [];
+        if (o.logs < logs) notes.push(`in ${o.logs} of ${logs} logs`);
+        if (o.derived) notes.push('worked out');
+        loggedSel.append(h('option', { value: o.id, selected: on && mem.logged === o.id, title: o.derived ? `Not a column of the log: worked out from ${o.derived}` : null,
+          text: o.name + (o.units ? ` (${o.units})` : '') + (notes.length ? ' · ' + notes.join(', ') : '') }));
+      }
+      if (on && !offer.some((o) => o.id === mem.logged)) loggedSel.append(h('option', { value: mem.logged, selected: true, text: mem.logged.slice(2) + (trace ? ' · not in the open logs' : '') }));
+      const none = !on && !offer.length;
+      loggedSel.disabled = none;
+      loggedSel.title = none
+        ? (logs ? (trace && trace.note ? trace.note : 'Working out where the logs ran on this map…') : 'Open a log to see what it read on each cell of this map.')
+        : 'What a channel of the open logs read on the rows nearest to each cell: its mean, lowest or highest reading. Read only; switch back to Draft to edit.';
     }
 
     function notices() {
@@ -793,7 +941,7 @@ export default {
         toolbar(),
         h('div', { class: 'row small', id: 'map-legend' })]);
       const single = info.rows * info.cols === 1;
-      const hint = h('div', { class: 'small muted', text: 'Click or drag to select, Shift+arrows to extend. Typing a number sets every selected cell; Enter confirms. Shift+Plus and Shift+Minus move the selection one step. Ctrl+C and Ctrl+V copy and paste, Ctrl+Z undoes.' });
+      const hint = h('div', { class: 'small muted', text: 'Click or drag to select, Shift+arrows to extend. Typing a number sets every selected cell; Enter confirms. Shift+Plus and Shift+Minus move the selection one step. Ctrl+C and Ctrl+V copy and paste, Ctrl+Z undoes.' + (!isList() && viewMode() === 'logged' ? ' The table shows readings of the logs, which cannot be edited: Ctrl+C copies them, and Draft under Show brings the tune back.' : '') });
       const chartCard = single ? null : h('div', { class: 'card' }, chartHost, h('div', { class: 'small muted', style: { marginTop: '4px' }, text: 'Where tunes hold the same value their lines lie on top of each other, the draft uppermost. Hover or use the arrow keys on the chart to read all of them.' }));
       if (isList()) {
         // a curve reads best with its values beside its chart
