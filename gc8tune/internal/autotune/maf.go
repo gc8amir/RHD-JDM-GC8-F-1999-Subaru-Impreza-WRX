@@ -75,7 +75,30 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		byMap             bool
 	}
 	leanN, briefN := 0, 0 // samples that count as a lean condition, and ones that lasted a moment only
-	var leanWorst, briefWorst leanest
+	// worstOf holds the leanest reading of a kind twice: among the samples
+	// inside power mode, and among those taken as power mode started or
+	// ended (see peEdge). A reading there shows the mixture of the state
+	// next to it: it counts as part of a lean run that lasted, but the
+	// reading quoted as the leanest comes from the samples inside power
+	// mode while there are any.
+	type worstOf struct{ inside, edge leanest }
+	note := func(w *worstOf, r leanest, onEdge bool) {
+		into := &w.inside
+		if onEdge {
+			into = &w.edge
+		}
+		if r.err > into.err {
+			*into = r
+		}
+	}
+	quoted := func(w worstOf) (r leanest, onEdge bool) {
+		if w.inside.err > 0 {
+			return w.inside, false
+		}
+		return w.edge, true
+	}
+	var leanWorst worstOf
+	var briefWorst leanest
 	// Samples with a wideband reading that could not be judged, because the
 	// commanded mixture or the long-term trim of that moment is missing, or
 	// because the log does not show whether the ECU was in power mode: how
@@ -90,7 +113,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	// between the two).
 	slow := make([]float64, n)
 	slowN, slowUnsized := 0, 0
-	var slowWorst leanest
+	var slowWorst worstOf
 	// How many of the lean samples counted above were taken on an engine
 	// that was not warm.
 	coldLean := 0
@@ -341,9 +364,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						case long || steady && !onEdge:
 							keep(veryLean, pos)
 							leanN++
-							if w.err > leanWorst.err {
-								leanWorst = w
-							}
+							note(&leanWorst, w, onEdge)
 						case onEdge:
 							// The reading of a moment as power mode starts
 							// or ends: the mixture of the state next to it.
@@ -413,9 +434,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 								if cold {
 									coldLean++
 								}
-								if w.err > slowWorst.err {
-									slowWorst = w
-								}
+								note(&slowWorst, w, onEdge)
 							}
 						})
 					}
@@ -442,9 +461,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						if long {
 							keep(slow, pos)
 							slowN++
-							if w.err > slowWorst.err {
-								slowWorst = w
-							}
+							note(&slowWorst, w, onEdge)
 						}
 					})
 				}
@@ -836,12 +853,23 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		return fmt.Sprintf("lambda %.2f against %.2f commanded (%.0f %% lean), at %.2f V", w.lam, w.tgt, w.err, w.at)
 	}
+	// leanestOf words the reading that is quoted as the leanest of a kind,
+	// and says so when it is one taken as power mode started or ended.
+	leanestOf := func(w worstOf) string {
+		r, onEdge := quoted(w)
+		if onEdge {
+			return against(r) + " (read as power mode started or ended, where the wideband shows the mixture of the state next to it as much as that of the engine under load; the lean run holds no reading from inside power mode)"
+		}
+		return against(r)
+	}
 	if leanN > 0 {
 		sev, what := Warn, "That is more than a sensor curve that is a little off explains. If it repeats, check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself."
-		if leanWorst.err >= veryLeanDanger {
+		// How serious it is goes by the leanest reading of either kind:
+		// what is quoted is the better figure, not a reason to warn less.
+		if math.Max(leanWorst.inside.err, leanWorst.edge.err) >= veryLeanDanger {
 			sev, what = Danger, "If the reading is right, the engine ran dangerously lean under load. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again."
 		}
-		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was %s. A sample is judged by the leaner of the two wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, against(leanWorst), leanHeld, what)
+		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was %s. A sample is judged by the leaner of the two wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, leanestOf(leanWorst), leanHeld, what)
 	}
 	if briefN > 0 {
 		p.find(Warn, "Wideband read very lean for a moment in power mode", "On %d power-mode sample(s) taken while throttle or airflow was changing, the wideband read more than %.0f %% leaner than commanded, each time for less than %.1f s. The leanest was %s. A lean reading for a moment while the airflow changes can come from the wideband reading late as well as from the mixture, so it is not counted as a lean condition here. It is not ignored either: no airflow is taken out at the points of the curve these readings fall on. If it shows on every pull, look at the pull in the log viewer.", briefN, opt.MaxTrim, spellMin, against(briefWorst))
@@ -864,7 +892,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		if slowHeld > 0 {
 			sev, held = Warn, fmt.Sprintf("%d of them were kept as they are because of this, against what the closed-loop fuel trims ask for.", slowHeld)
 		}
-		p.find(sev, "Wideband read lean in power mode for a while", "On %d power-mode sample(s) the wideband read more than %.0f %% leaner than commanded, for %.1f s or more at a stretch. The leanest was %s. %d of those samples size nothing, because they were taken while throttle or airflow was changing, as power mode started or ended, or with no second reading close by. Lean for that long is not noise: no airflow is taken out at the points of the curve these samples fall on, whatever the other samples of those points average. %s The fuelling check reports how long the mixture was lean under load.", slowN, leanMin, spellMin, against(slowWorst), slowUnsized, held)
+		p.find(sev, "Wideband read lean in power mode for a while", "On %d power-mode sample(s) the wideband read more than %.0f %% leaner than commanded, for %.1f s or more at a stretch. The leanest was %s. %d of those samples size nothing, because they were taken while throttle or airflow was changing, as power mode started or ended, or with no second reading close by. Lean for that long is not noise: no airflow is taken out at the points of the curve these samples fall on, whatever the other samples of those points average. %s The fuelling check reports how long the mixture was lean under load.", slowN, leanMin, spellMin, leanestOf(slowWorst), slowUnsized, held)
 	}
 	if coldLean > 0 {
 		p.find(Info, "Wideband read lean before the engine was warm", "%d of the lean power-mode samples named above were taken with the coolant below %.0f °C. Nothing is sized from a sample of an engine that is not warm, because the ECU enriches the mixture then. A lean wideband in power mode counts there as it does anywhere else: the points of the curve those samples fall on lose no airflow. If the log starts with a cold start, bear in mind that a wideband controller does not measure the mixture while its sensor heats up, and what it puts out then can look like a lean reading.", coldLean, minECT)
@@ -904,7 +932,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		p.Summary = "Not enough usable data to suggest anything."
 	}
 	if leanN > 0 {
-		p.Summary += fmt.Sprintf(" The wideband read up to %.0f %% lean in power mode: read that warning first.", leanWorst.err)
+		r, _ := quoted(leanWorst)
+		p.Summary += fmt.Sprintf(" The wideband read up to %.0f %% lean in power mode: read that warning first.", r.err)
 	}
 	if blindHeld > 0 && changed > 0 {
 		p.Summary += fmt.Sprintf(" %d cell(s) keep their airflow because a wideband reading in power mode could not be judged.", blindHeld)
