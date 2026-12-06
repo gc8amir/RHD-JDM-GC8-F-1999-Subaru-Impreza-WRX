@@ -20,6 +20,7 @@ type Channel struct {
 	Units    string    // units of Data: canonical when Key is set, else SrcUnits
 	Note     string    // conversion or assumption applied while importing
 	Derived  bool      // computed from other channels rather than read from the file
+	ByHand   bool      // what the column is read as was set by hand (Options.Mapping), not by its name
 	Data     []float64 // one value per sample; NaN when missing
 }
 

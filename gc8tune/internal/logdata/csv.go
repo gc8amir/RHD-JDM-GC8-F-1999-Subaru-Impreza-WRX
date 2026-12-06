@@ -19,8 +19,15 @@ import (
 // Options adjusts how a CSV log is imported.
 type Options struct {
 	// Mapping overrides the automatic choice of canonical channel for a
-	// column. Keys are column names (compared after Normalize); a value of
-	// "-" leaves the column unmapped.
+	// column: what the owner said a column is. Keys are column names
+	// (compared after Normalize); a value of "-" leaves the column unmapped.
+	//
+	// A column that is set by hand is believed, within limits: the unit in
+	// its header must be one the channel can be converted from, the checks
+	// every column of that channel has to pass apply, and its readings must
+	// lie in the range the channel can read on this engine (see plausible).
+	// Where two columns come out as the same channel, the one set by hand
+	// is used.
 	Mapping map[string]string
 	// MaxBytes limits the size of the file read; 0 means 256 MiB.
 	MaxBytes int64
@@ -252,25 +259,34 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows)
 	timeText = nil
 
-	// Channels.
+	// Channels. The columns that were set by hand are settled first, so
+	// that such a column is the one that is used where another column comes
+	// out as the same channel by its name. Without a column set by hand the
+	// columns are settled in the order of the file.
 	taken := map[string]string{}
+	chans := make([]*Channel, ncol)
+	byHand := make([]string, ncol)
 	for c := 0; c < ncol; c++ {
-		if c == tcol {
-			continue
+		if n := Normalize(names[c]); n != "" {
+			if m, ok := opt.Mapping[n]; ok {
+				if _, known := InfoFor(m); known || m == "-" {
+					byHand[c] = m
+				}
+			}
 		}
-		if names[c] == "" {
-			continue
-		}
+	}
+	settle := func(c int) {
 		ch := &Channel{Name: names[c], SrcUnits: units[c], Units: units[c], Data: cols[c]}
+		chans[c] = ch
 		key := KeyFor(names[c])
 		if key == "" {
 			key = KeyFor(strings.TrimSpace(strings.Trim(strings.TrimSpace(heads[c]), `"`)))
 		}
-		if m, ok := opt.Mapping[Normalize(names[c])]; ok {
+		if m := byHand[c]; m != "" {
+			ch.ByHand = true
+			key = m
 			if m == "-" {
 				key = ""
-			} else if _, known := InfoFor(m); known {
-				key = m
 			}
 		}
 		if key != "" && c < len(strange) && strange[c] != "" {
@@ -293,7 +309,16 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			}
 		}
 		if key != "" {
-			if err := canonicalise(ch, key); err != nil {
+			asWritten := ch.Data
+			err := canonicalise(ch, key)
+			if err == nil && ch.ByHand {
+				if err = implausible(key, ch.Data); err != nil {
+					// Not this channel after all: the column is kept
+					// as the file holds it.
+					ch.Data, ch.Key, ch.Units, ch.Note = asWritten, "", ch.SrcUnits, ""
+				}
+			}
+			if err != nil {
 				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
 			} else {
 				taken[key] = names[c]
@@ -303,9 +328,30 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 					}
 					ch.Note += kindNote
 				}
+				if ch.ByHand {
+					if ch.Note != "" {
+						ch.Note += "; "
+					}
+					ch.Note += "what this column is was set by hand"
+				}
 			}
 		}
-		l.Channels = append(l.Channels, ch)
+	}
+	use := func(c int) bool { return c != tcol && names[c] != "" }
+	for c := 0; c < ncol; c++ {
+		if use(c) && byHand[c] != "" {
+			settle(c)
+		}
+	}
+	for c := 0; c < ncol; c++ {
+		if use(c) && byHand[c] == "" {
+			settle(c)
+		}
+	}
+	for c := 0; c < ncol; c++ {
+		if chans[c] != nil {
+			l.Channels = append(l.Channels, chans[c])
+		}
 	}
 	l.reindex()
 	l.derive()
@@ -313,6 +359,54 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		l.Warnings = append(l.Warnings, "none of the columns were recognised; map them by hand before analysing this log")
 	}
 	return l, nil
+}
+
+// plausible gives the range, in canonical units, that the readings of a
+// channel do not leave on this engine. The ranges are wide on purpose: they
+// are not limits for the engine but a test of whether a column can be the
+// channel at all. A channel that is not listed can read anything.
+var plausible = map[string][2]float64{
+	RPM: {0, 12000}, Load: {0, 8}, MAF: {0, 700}, MAFVolts: {0, 5.5}, MAP: {0, 450}, Boost: {-110, 350}, Baro: {40, 115},
+	TPS: {-5, 105}, ECT: {-50, 160}, IAT: {-50, 160}, Battery: {0, 20}, Speed: {0, 400}, Gear: {0, 6},
+	Ignition: {-60, 80}, Knock: {-30, knockRounding}, FineKnock: {-30, 30}, IAM: {0, 1.001}, STFT: {-60, 60}, LTFT: {-60, 60},
+	Lambda: {0.4, 30}, LambdaTarget: {0.4, 30}, O2Front: {0, 5.5}, InjPW: {0, 150}, InjDuty: {0, 200}, WGDuty: {0, 100.5},
+	BoostTarget: {0, 450}, WGIntegral: {-100.5, 100.5}, WGMaxDuty: {0, 100.5}, IgnBase: {-60, 80}, IdleDuty: {0, 100.5},
+	IdleSwitch: {0, 1}, NeutralSw: {0, 1},
+}
+
+// implausible says why a column that was set by hand cannot be the channel:
+// more than one in a hundred of its readings, after conversion, lie outside
+// what the channel can read on this engine. A single stray reading (a
+// sensor that dropped out for a row) does not rule a long column out. A
+// column that was recognised by its name is not tested this way; what a
+// logger writes under a name this program knows has been looked at, what
+// stands in a column of any other name has not.
+func implausible(key string, data []float64) error {
+	lim, ok := plausible[key]
+	if !ok {
+		return nil
+	}
+	n, out := 0, 0
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, v := range data {
+		if math.IsNaN(v) {
+			continue
+		}
+		n++
+		lo, hi = math.Min(lo, v), math.Max(hi, v)
+		if v < lim[0] || v > lim[1] {
+			out++
+		}
+	}
+	if out*100 <= n {
+		return nil
+	}
+	info, _ := InfoFor(key)
+	unit := ""
+	if info.Units != "" {
+		unit = " " + info.Units
+	}
+	return fmt.Errorf("it was set by hand to %q, but %d of its %d readings lie outside what that channel can read on this engine (%g to %g%s); the column runs from %g to %g", info.Name, out, n, lim[0], lim[1], unit, lo, hi)
 }
 
 // canonicalise converts a channel in place to the canonical units of key.
