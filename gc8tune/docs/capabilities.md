@@ -14,7 +14,7 @@ The list of projectLAMBDA's functions comes from its menus and dialogs, which ar
 
 | projectLAMBDA | Here | Notes |
 |---|---|---|
-| File → Open (`.tune`) | Yes | AE481 files only. Any other calibration is refused |
+| File → Open (`.tune`) | Yes | AE481 files only. Any other calibration is refused. A file of this calibration that names another ROM or car id than the ones the program was made for is opened for looking only |
 | File → New (a stock calibration from the built-in collection) | No | The collection is the vendor's data and is not in this program. Create the stock tune in projectLAMBDA, save it, and open it here as the reference |
 | File → Save, Save As | Different on purpose | A draft is always written as a new file, then read back and verified. Nothing is overwritten |
 | Encrypted tunes (`.tunex`) | No | |

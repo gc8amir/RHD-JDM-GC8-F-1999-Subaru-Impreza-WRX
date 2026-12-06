@@ -1155,7 +1155,7 @@ func TestWriteDraft(t *testing.T) {
 		t.Errorf("overwrite: %d %q", code, msg)
 	}
 	// Download returns the same bytes.
-	req, _ := http.NewRequest("GET", a.ts.URL+"/api/draft/download?i=0", nil)
+	req, _ := http.NewRequest("GET", a.ts.URL+"/api/draft/download?sha="+d.SHA, nil)
 	req.Header.Set("X-GC8-Token", "test-token")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -1177,17 +1177,17 @@ func TestWriteDraft(t *testing.T) {
 		} `json:"cells"`
 		Notes []string `json:"notes"`
 	}
-	a.must("POST", "/api/roundtrip", onDisk, &rt)
+	a.must("POST", "/api/roundtrip?sha="+d.SHA, onDisk, &rt)
 	if !rt.Identical || rt.Count != 0 {
 		t.Errorf("round trip of the same file: %+v", rt)
 	}
 	mod, _ := tune.Parse(onDisk)
 	mod.Map("boost_limit").Set(0, 0, mod.Map("boost_limit").Value(0, 0)-10)
-	a.must("POST", "/api/roundtrip", mod.Bytes(), &rt)
+	a.must("POST", "/api/roundtrip?sha="+d.SHA, mod.Bytes(), &rt)
 	if rt.Identical || rt.Count != 1 || len(rt.Cells) != 1 || rt.Cells[0].ID != "boost_limit" {
 		t.Errorf("round trip of a changed file: %+v", rt)
 	}
-	if code, _ := a.errorOf("POST", "/api/roundtrip", []byte("not a tune")); code != 422 {
+	if code, _ := a.errorOf("POST", "/api/roundtrip?sha="+d.SHA, []byte("not a tune")); code != 422 {
 		t.Errorf("round trip of rubbish: %d", code)
 	}
 

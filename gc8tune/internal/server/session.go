@@ -50,6 +50,33 @@ type slot struct {
 	SHA    string
 	Demo   bool
 	Loaded time.Time
+	// ViewOnly says why the tune can be looked at but not worked on: it
+	// names a ROM or a car the program was not made for. Empty for a tune
+	// that can be worked on.
+	ViewOnly string
+}
+
+// viewOnly says why a tune can be looked at but not worked on, or "".
+func viewOnly(f *tune.File) string {
+	what := defSet.Unexpected(f)
+	if what == "" {
+		return ""
+	}
+	cars := make([]string, len(defSet.Cars))
+	for i, c := range defSet.Cars {
+		cars[i] = fmt.Sprintf("%q", c)
+	}
+	return fmt.Sprintf("This file names %s. The program was made and checked for calibration %s with ROM %q and the car ids %s; for anything else nothing says that its descriptions of the maps hold. The file can be looked at and compared here. It cannot be edited, no analysis is run on it and no draft is written from it.",
+		what, defSet.Calibration, defSet.Rom, strings.Join(cars, " and "))
+}
+
+// locked returns why nothing may be changed, suggested or written (the
+// current tune can only be looked at), or nil.
+func (s *session) locked() error {
+	if s.current != nil && s.current.ViewOnly != "" {
+		return errors.New(s.current.ViewOnly)
+	}
+	return nil
 }
 
 // editGroup is one undoable step: a manual edit, an accepted auto-tune
@@ -113,7 +140,10 @@ type session struct {
 	// was, not as it is (see outdated).
 	madeFrom  map[*autotune.Proposal][]usedLog
 	readAgain map[*autotune.Proposal][]readNote
-	written   []writtenDraft
+	// refFor keeps, for each result of an analysis that reads the
+	// reference, which reference that was (see outdated).
+	refFor  map[*autotune.Proposal]refNote
+	written []writtenDraft
 }
 
 // usedLog is a log as an analysis read it: the entry it was open under, its
@@ -133,6 +163,27 @@ type readNote struct {
 	Columns bool
 }
 
+// refNote is the reference tune an analysis read: the SHA-256 and the name
+// of its file, both empty when none was open.
+type refNote struct {
+	SHA, Name string
+}
+
+func (n refNote) String() string {
+	if len(n.SHA) < 8 {
+		return "none"
+	}
+	return fmt.Sprintf("%s (SHA-256 %s…)", n.Name, n.SHA[:8])
+}
+
+// refNow is the reference that is open now.
+func (s *session) refNow() refNote {
+	if s.reference == nil {
+		return refNote{}
+	}
+	return refNote{SHA: s.reference.SHA, Name: s.reference.Name}
+}
+
 // newSession starts an empty session. The revision of the draft and the
 // numbers of the analysis results go on from the session it replaces, if
 // there is one. A screen names the draft and a result by these numbers, and
@@ -142,7 +193,8 @@ type readNote struct {
 // draft as it is. So no number is used twice in one run of the program.
 func newSession(before *session) *session {
 	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{},
-		madeFrom: map[*autotune.Proposal][]usedLog{}, readAgain: map[*autotune.Proposal][]readNote{}}
+		madeFrom: map[*autotune.Proposal][]usedLog{}, readAgain: map[*autotune.Proposal][]readNote{},
+		refFor: map[*autotune.Proposal]refNote{}}
 	if before != nil {
 		s.rev, s.nextRun = before.rev, before.nextRun
 	}
@@ -168,7 +220,7 @@ func (s *session) loadTune(which, name string, data []byte) error {
 	if !cal.Supported() {
 		return fmt.Errorf("this tool is built for calibration %s only; the file is for %q (car %q)", defSet.Calibration, f.CalID(), f.CarID())
 	}
-	sl := &slot{File: f, Cal: cal, Name: name, SHA: sha(data), Demo: isDemo(f), Loaded: time.Now()}
+	sl := &slot{File: f, Cal: cal, Name: name, SHA: sha(data), Demo: isDemo(f), Loaded: time.Now(), ViewOnly: viewOnly(f)}
 	switch which {
 	case "current":
 		// What belongs to the demonstration goes with it. Its reference and
@@ -202,6 +254,7 @@ func (s *session) loadTune(which, name string, data []byte) error {
 		s.runs = map[*autotune.Proposal]int{}
 		s.madeFrom = map[*autotune.Proposal][]usedLog{}
 		s.readAgain = map[*autotune.Proposal][]readNote{}
+		s.refFor = map[*autotune.Proposal]refNote{}
 		s.written = nil
 	case "reference":
 		if s.current != nil {
@@ -478,6 +531,9 @@ func (s *session) edit(mapID string, cells []cellValue, mirror, expert bool, lab
 	if s.draft == nil {
 		return nil, errors.New("no tune is open")
 	}
+	if err := s.locked(); err != nil {
+		return nil, err
+	}
 	m := s.draft.Map(mapID)
 	if m == nil {
 		return nil, fmt.Errorf("the tune has no map %q", mapID)
@@ -698,6 +754,9 @@ func (s *session) revert(mapID string, cells [][2]int, mirror bool) ([]tune.Chan
 	if s.draft == nil {
 		return nil, errors.New("no tune is open")
 	}
+	if err := s.locked(); err != nil {
+		return nil, err
+	}
 	var plan []write
 	add := func(id string, r, c int) {
 		dm, cm := s.draft.Map(id), s.current.File.Map(id)
@@ -771,6 +830,9 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 	p := s.proposals[module]
 	if p == nil {
 		return nil, errors.New("run the analysis first")
+	}
+	if err := s.locked(); err != nil {
+		return nil, err
 	}
 	selected := func(id string, r, c int) bool {
 		if only == nil {

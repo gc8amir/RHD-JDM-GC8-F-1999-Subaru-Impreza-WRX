@@ -108,14 +108,16 @@ export default {
       draw();
     }
 
-    async function roundTrip(file, index) {
+    // A written draft is named by the SHA-256 of its file wherever this
+    // screen refers to one.
+    async function roundTrip(file, sha256) {
       const r = await app.run(async () => {
-        const resp = await fetch(`/api/roundtrip?i=${index}`, { method: 'POST', body: file, headers: { 'X-GC8-Token': api.token, 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) } });
+        const resp = await fetch(`/api/roundtrip?sha=${encodeURIComponent(sha256)}`, { method: 'POST', body: file, headers: { 'X-GC8-Token': api.token, 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) } });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || 'The check failed.');
         return data;
       });
-      if (r) { mem.round = { ...r, file: file.name, index }; draw(); }
+      if (r) { mem.round = { ...r, file: file.name, sha256 }; draw(); }
     }
 
     // ---------- sections ----------
@@ -230,13 +232,13 @@ export default {
       return h('ul', { class: 'ok-list' }, items.map((t) => h('li', null, icon('ok'), h('span', { text: t }))));
     }
 
-    function roundTripBox(index) {
-      const input = h('input', { type: 'file', accept: '.tune,.json', hidden: true, on: { change: () => { if (input.files.length) roundTrip(input.files[0], index); input.value = ''; } } });
+    function roundTripBox(sha256) {
+      const input = h('input', { type: 'file', accept: '.tune,.json', hidden: true, on: { change: () => { if (input.files.length) roundTrip(input.files[0], sha256); input.value = ''; } } });
       const box = h('div', { style: { marginTop: '10px' } },
         h('div', { class: 'row' }, h('b', { text: 'Round-trip check' }), h('button', { class: 'small', text: 'Choose the file projectLAMBDA saved…', on: { click: () => input.click() } }), input),
         h('p', { class: 'small muted', text: 'Load the draft in projectLAMBDA, save it there under a new name, and give that file to this check. Every cell should come back as written.' }));
       const r = mem.round;
-      if (r && r.index === index) {
+      if (r && r.sha256 === sha256) {
         box.append(h('div', { class: 'notice' + (r.identical ? ' info' : '') }, icon(r.identical ? 'ok' : 'warn'),
           h('div', null, h('b', { text: r.identical ? `${r.file}: every cell came back as written.` : `${r.file}: ${plural(r.count, 'cell')} came back different` + ((r.structural || []).length ? ', and the structure differs' : '') + '.' }),
             (r.structural || []).map((t) => h('div', { text: t })),
@@ -258,6 +260,8 @@ export default {
       const card = h('div', { class: 'card' }, h('h3', { text: 'Write the draft to a new file' }));
       if (st.current.demo) {
         card.append(h('div', { class: 'notice info' }, icon('info'), h('div', { text: 'The demonstration tune is made-up data and is never written as a tune file. Open your own tune on the Start page to write a draft.' })));
+      } else if (st.current.viewOnly) {
+        card.append(h('div', { class: 'notice' }, icon('warn'), h('div', null, h('b', { text: 'No draft is written from this tune. ' }), st.current.viewOnly)));
       } else if (!d.changes) {
         card.append(h('p', { class: 'muted', text: 'There is nothing to write: the draft is identical to the current tune.' }));
       } else {
@@ -283,7 +287,8 @@ export default {
             h('span', { class: 'small muted', text: 'The program then reads the file back and checks that it differs from the current tune in exactly the changed cells.' }))]);
       }
       const last = mem.last;
-      if (last && st.written[last.index] && st.written[last.index].sha256 === last.draft.sha256) {
+      const listed = (sha256) => st.written.some((w) => w.sha256 === sha256);
+      if (last && listed(last.draft.sha256)) {
         card.append(h('div', { style: { marginTop: '14px', borderTop: '1px solid var(--border)', paddingTop: '12px' } },
           h('div', { class: 'status' }, icon('ok'), 'Written and verified'),
           h('dl', { class: 'kv small' },
@@ -292,17 +297,17 @@ export default {
             h('dt', { text: 'SHA-256' }), h('dd', null, h('code', { text: last.draft.sha256 })),
             h('dt', { text: 'Changed cells' }), h('dd', { text: String(last.draft.cells) })),
           okList(last.verified || []),
-          h('div', { class: 'row' }, h('a', { class: 'btn', href: api.downloadURL(last.index), download: '', text: 'Save a copy elsewhere…' })),
+          h('div', { class: 'row' }, h('a', { class: 'btn', href: api.downloadURL(last.draft.sha256), download: '', text: 'Save a copy elsewhere…' })),
           h('h3', { text: 'Before this goes in the car', style: { marginTop: '14px' } }),
           h('ol', { class: 'steps check-list' }, (last.checklist || []).map((t) => h('li', { text: t }))),
-          roundTripBox(last.index)));
+          roundTripBox(last.draft.sha256)));
       }
-      const others = st.written.map((w, i) => ({ w, i })).filter(({ i }) => !(last && last.index === i));
+      const others = st.written.filter((w) => !(last && w.sha256 === last.draft.sha256 && w.path === last.draft.path));
       if (others.length) {
         card.append(h('details', { class: 'acc', style: { marginTop: '10px' } }, h('summary', null, h('b', { text: 'Drafts written earlier in this session' }), h('span', { class: 'muted small', text: String(others.length) })),
-          others.map(({ w, i }) => h('div', { style: { margin: '8px 0' } },
-            h('div', { class: 'row small' }, h('code', { text: w.path }), h('span', { class: 'muted', text: `${plural(w.cells, 'cell')} · ${new Date(w.time).toLocaleString()}` }), h('a', { class: 'btn', href: api.downloadURL(i), download: '', text: 'Save a copy…' })),
-            roundTripBox(i)))));
+          others.map((w) => h('div', { style: { margin: '8px 0' } },
+            h('div', { class: 'row small' }, h('code', { text: w.path }), h('span', { class: 'muted', text: `${plural(w.cells, 'cell')} · ${new Date(w.time).toLocaleString()}` }), h('a', { class: 'btn', href: api.downloadURL(w.sha256), download: '', text: 'Save a copy…' })),
+            roundTripBox(w.sha256)))));
       }
       return card;
     }

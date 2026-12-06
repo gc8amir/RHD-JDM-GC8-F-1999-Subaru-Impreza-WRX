@@ -111,7 +111,6 @@ func (s *session) ackKey(findings []autotune.Finding) string {
 
 type writeResult struct {
 	Draft     writtenDraft       `json:"draft"`
-	Index     int                `json:"index"`
 	Verified  []string           `json:"verified"`
 	Checklist []string           `json:"checklist"`
 	Findings  []autotune.Finding `json:"findings"`
@@ -244,6 +243,9 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if s.current.Demo || isDemo(s.draft) {
 		return nil, errors.New("this is the built-in demonstration tune. It is made-up data for trying the program and is never written as a tune file")
 	}
+	if err := s.locked(); err != nil {
+		return nil, err
+	}
 	changes := s.netChanges()
 	if len(changes) == 0 {
 		return nil, errors.New("the draft is identical to the current tune; there is nothing to write")
@@ -337,7 +339,7 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 		wd.Report = ""
 	}
 	s.written = append(s.written, wd)
-	return &writeResult{Draft: wd, Index: len(s.written) - 1, Verified: verified, Checklist: Checklist, Findings: findings}, nil
+	return &writeResult{Draft: wd, Verified: verified, Checklist: Checklist, Findings: findings}, nil
 }
 
 // setAside moves a file that must not be used out of the way: under the
@@ -513,11 +515,36 @@ type roundTripResult struct {
 	Against    string    `json:"against"`
 }
 
-func (s *session) roundTrip(index int, name string, data []byte) (*roundTripResult, error) {
-	if index < 0 || index >= len(s.written) {
+// writtenBySHA finds a draft this session wrote by the SHA-256 of its file.
+// A written draft is named that way wherever a page refers to one (the link
+// that saves a copy, the round-trip check): the place of a draft in the list
+// is used again after the current tune was opened anew, and a link kept from
+// before would then name another file. Two drafts with the same SHA-256 hold
+// the same bytes; the later one is returned.
+func (s *session) writtenBySHA(sum string) *writtenDraft {
+	for i := len(s.written) - 1; i >= 0; i-- {
+		if s.written[i].SHA == sum {
+			return &s.written[i]
+		}
+	}
+	return nil
+}
+
+// notListed says that a page named a written draft the program does not
+// list (any more).
+const notListed = "the program lists no written draft with this SHA-256. It lists the drafts written since the current tune was opened; a link from before that, or from before the program was started again, names a draft that is no longer listed. A file that was written is still in the drafts folder under the name it was written to, unless it was moved or deleted there"
+
+func (s *session) roundTrip(sum, name string, data []byte) (*roundTripResult, error) {
+	if len(s.written) == 0 {
 		return nil, errors.New("write a draft first; the check compares a file saved by projectLAMBDA with that draft")
 	}
-	wd := s.written[index]
+	if sum == "" {
+		return nil, errors.New("the request does not say which written draft the file is to be compared with (the SHA-256 of the draft). Nothing was compared. Reload the page")
+	}
+	wd := s.writtenBySHA(sum)
+	if wd == nil {
+		return nil, errors.New(notListed + ". Nothing was compared")
+	}
 	mine, err := tune.Parse(wd.data)
 	if err != nil {
 		return nil, err

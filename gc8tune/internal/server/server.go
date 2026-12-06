@@ -372,6 +372,9 @@ type slotView struct {
 	Cells   int          `json:"cells"`
 	Issues  []defs.Issue `json:"issues"`
 	Loaded  time.Time    `json:"loaded"`
+	// ViewOnly says why this tune can be looked at but not edited,
+	// analysed or written from; empty for a tune that can be worked on.
+	ViewOnly string `json:"viewOnly,omitempty"`
 }
 
 func viewSlot(sl *slot) *slotView {
@@ -379,7 +382,7 @@ func viewSlot(sl *slot) *slotView {
 		return nil
 	}
 	v := &slotView{Name: sl.Name, SHA: sl.SHA, CalID: sl.File.CalID(), CarID: sl.File.CarID(), RomID: sl.File.RomID(),
-		Version: sl.File.Version(), Demo: sl.Demo, Maps: len(sl.File.Maps), Issues: sl.Cal.Report.Issues, Loaded: sl.Loaded}
+		Version: sl.File.Version(), Demo: sl.Demo, Maps: len(sl.File.Maps), Issues: sl.Cal.Report.Issues, Loaded: sl.Loaded, ViewOnly: sl.ViewOnly}
 	for _, k := range sl.File.MetaKeys() {
 		v.Meta = append(v.Meta, kv{k, sl.File.Meta(k)})
 	}
@@ -420,7 +423,8 @@ type proposalSummary struct {
 	Danger   int    `json:"danger"`
 	Warn     int    `json:"warn"`
 	// Outdated: a log this result was worked out from was read again
-	// since, and its suggestions are no longer accepted.
+	// since, or the reference it was worked out with is no longer the one
+	// that is open, and its suggestions are no longer accepted.
 	Outdated bool `json:"outdated,omitempty"`
 }
 
@@ -930,9 +934,10 @@ func (sv *Server) hApply(w http.ResponseWriter, r *http.Request) {
 	// window, or with other logs or settings) holds other values in the
 	// same cells.
 	if p := sv.s.proposals[req.Module]; p != nil {
-		// A log this result was worked out from was read again since. The
-		// result is not one for the logs as they are open now, whatever the
-		// screen that asks shows.
+		// A log this result was worked out from was read again since, or
+		// the reference it was worked out with was replaced or closed. The
+		// result is not one for the logs and tunes as they are open now,
+		// whatever the screen that asks shows.
 		if why := sv.s.outdated(p); why != "" {
 			sv.staleAnswer(w, why+" Nothing was changed.")
 			return
@@ -1030,12 +1035,19 @@ func (sv *Server) hWrite(w http.ResponseWriter, r *http.Request) {
 func (sv *Server) hDownload(w http.ResponseWriter, r *http.Request) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	i, err := strconv.Atoi(r.URL.Query().Get("i"))
-	if err != nil || i < 0 || i >= len(sv.s.written) {
-		fail(w, 404, "no such draft")
+	// The link names the draft by the SHA-256 of its file, so that a link
+	// kept from before the current tune was opened again cannot return
+	// another draft: it returns the bytes it names, or nothing.
+	sum := r.URL.Query().Get("sha")
+	if sum == "" {
+		fail(w, 400, "this link does not say which written draft it is for (the SHA-256 of the draft). Nothing was sent. Reload the page and use the link there")
 		return
 	}
-	wd := sv.s.written[i]
+	wd := sv.s.writtenBySHA(sum)
+	if wd == nil {
+		fail(w, 404, notListed+". Nothing was sent")
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(wd.Path)))
 	w.Write(wd.data)
@@ -1048,13 +1060,7 @@ func (sv *Server) hRoundTrip(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	i := len(sv.s.written) - 1
-	if t := r.URL.Query().Get("i"); t != "" {
-		if n, err := strconv.Atoi(t); err == nil {
-			i = n
-		}
-	}
-	res, err := sv.s.roundTrip(i, fileName(r, "tune.tune"), data)
+	res, err := sv.s.roundTrip(r.URL.Query().Get("sha"), fileName(r, "tune.tune"), data)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

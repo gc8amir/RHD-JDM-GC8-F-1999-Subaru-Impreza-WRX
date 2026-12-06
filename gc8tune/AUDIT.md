@@ -99,7 +99,13 @@ finding.
   tune; the file is read back and compared before it gets a name that ends
   in `.tune`; a file that fails is set aside as `.REJECTED`; no existing file
   is written over without the tick for it; the demonstration tune can never
-  be written; a tune for another calibration, car or ROM is refused.
+  be written; a tune for another calibration is refused, and a tune of this
+  calibration that names another ROM or car is opened for looking only (no
+  edit, no analysis, no accepted suggestion, no draft: `look_only_test.go`);
+  an edit goes into the map the page shows, also while another map is being
+  fetched (`page_source_test.go`, and in a browser
+  `docs/reviews/2026-12-06-chatgpt/checks/work_item_1.cjs`); a link to a
+  written draft gives that draft or nothing (`written_by_sha_test.go`).
 - Go after: a write accepted from a window that does not show the draft as
   it is (a second window, undo and redo, a request on its way, the
   demonstration loaded in between); a read-back that passes when it should
@@ -134,7 +140,10 @@ finding.
   `/api/autotune/run`.
 - A result is tied to the logs it was worked out from
   (`internal/server/auto.go`, `result_logs_test.go`): once one of those logs
-  was read again, nothing of the result is accepted.
+  was read again, nothing of the result is accepted. A result of the
+  ignition analysis is tied to the reference tune it read as well
+  (`result_reference_test.go`): once another reference is open, or none, or
+  one where none was, nothing of it is accepted.
 
 ### 4. No change reaches a file without the checks having named it
 

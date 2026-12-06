@@ -244,6 +244,11 @@ table.data.left td, table.data.left th { text-align: left; }
 .maps-list .item .dim { color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
 .maps-main { min-width: 0; overflow: auto; padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 12px; }
 .maps-main > *, .logs-main > *, .auto-main > *, .logs-side > *, .auto-side > * { flex: none; }
+/* Another map was chosen and is on its way: the one still on the screen takes
+   no changes. It fades only if the answer takes a moment, so that a quick one
+   does not flicker. */
+.maps-main.switching > * { pointer-events: none; opacity: .45; transition: opacity .12s linear .15s; }
+.maps-main.switching [data-held]:disabled { opacity: 1; }
 .map-head h2 { font-size: 18px; }
 .map-head .desc { color: var(--text-2); max-width: 900px; margin-top: 2px; }
 .toolbar { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; }

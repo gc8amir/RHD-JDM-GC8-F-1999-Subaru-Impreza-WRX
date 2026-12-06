@@ -30,6 +30,15 @@ type mapInfo struct {
 	VsRef    int    `json:"vsRef"`   // cells where the draft differs from the reference; -1 without one
 }
 
+// readOnly says why a map cannot be edited, or "": it holds text in a cell,
+// or the tune that is open can only be looked at.
+func (s *session) readOnly(m *tune.Map) string {
+	if m.ReadOnly == "" && s.locked() != nil {
+		return "the tune that is open can only be looked at (the Start page says why)"
+	}
+	return m.ReadOnly
+}
+
 func (s *session) mapList() []mapInfo {
 	if s.draft == nil {
 		return nil
@@ -43,7 +52,7 @@ func (s *session) mapList() []mapInfo {
 	for _, m := range s.draft.Maps {
 		d := defSet.Describe(m)
 		mi := mapInfo{ID: m.ID, Name: d.Name, Cat: d.Cat, Units: m.Units, Rows: m.Rows(), Cols: m.Cols(),
-			Flag: d.Flag, IsAxis: d.IsAxis, Known: d.Known, Variant: d.Variant, ReadOnly: m.ReadOnly,
+			Flag: d.Flag, IsAxis: d.IsAxis, Known: d.Known, Variant: d.Variant, ReadOnly: s.readOnly(m),
 			Changed: changed[m.ID], VsRef: -1}
 		if vsRef != nil {
 			mi.VsRef = vsRef[m.ID]

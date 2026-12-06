@@ -52,6 +52,14 @@ export default {
     let loggedSel = null;
     let loggedDec = 2;
     let mapId = arg || app.memory.mapId || '';
+    // The map that is drawn (mv) is not always the map that is chosen
+    // (mapId): after another map is chosen, the one before stays on the
+    // screen until the answer for the new one is in. Everything this screen
+    // sends or asks for goes by the map that is drawn, and while the two
+    // differ the screen takes no changes (see switching and editable).
+    // mapAsk counts the requests for a map: only the answer to the last one
+    // is drawn, whatever order the answers come in.
+    let mapAsk = 0;
     let anchor = { r: 0, c: 0 };
     let focus = { r: 0, c: 0 };
     let cells = [];
@@ -91,10 +99,43 @@ export default {
       drawSide();
     }
 
+    const switching = () => !!mv && mv.info.id !== mapId;
+    // While the drawn map is not the chosen one, its controls are switched
+    // off for real and not only shaded: a key reaches a button the pointer
+    // cannot. They come back when the screen is drawn again, which the
+    // answer for the chosen map does (and so does going back to the drawn
+    // one when that answer does not come).
+    function markSwitching() {
+      const on = switching();
+      main.classList.toggle('switching', on);
+      if (on) main.setAttribute('aria-busy', 'true'); else main.removeAttribute('aria-busy');
+      if (!on) return;
+      for (const el of main.querySelectorAll('button, input, select, textarea')) {
+        if (!el.disabled) { el.disabled = true; el.dataset.held = '1'; }
+      }
+    }
+
     async function loadMap(keepSelection) {
+      const ask = ++mapAsk;
       if (!mapId) { mv = null; drawMain(); return; }
-      const got = await api.get('/api/map?id=' + encodeURIComponent(mapId));
-      if (dead) return;
+      markSwitching();
+      let got;
+      try {
+        got = await api.get('/api/map?id=' + encodeURIComponent(mapId));
+      } catch (e) {
+        // The map that was chosen did not come. The one on the screen is
+        // the chosen one again, so that it can be worked on.
+        if (!dead && ask === mapAsk && switching()) {
+          mapId = mv.info.id;
+          app.memory.mapId = mapId;
+          if (list) drawList();
+          drawMain();
+        }
+        throw e;
+      }
+      // An answer that is not for the last request is dropped: another map
+      // was chosen since, or the same one was asked for again after a change.
+      if (dead || ask !== mapAsk) return;
       const sameShape = mv && mv.info.id === got.info.id && keepSelection;
       mv = got;
       if (!sameShape) { anchor = { r: 0, c: 0 }; focus = { r: 0, c: 0 }; }
@@ -105,26 +146,30 @@ export default {
     }
 
     async function loadTrace() {
+      // The driving is placed on the map that is drawn, not on one that was
+      // chosen and is still on its way.
+      if (!mv) return;
+      const shown = mv.info.id;
       const ids = app.state.logs.map((l) => l.id);
       // The driving is placed on the axes the table shows, so a moved
       // breakpoint (or its undo) must fetch the placement again.
-      const axes = mv ? [mv.x, mv.y].map((a) => (a && a.values ? a.values.join(',') : '')).join('/') : '';
+      const axes = [mv.x, mv.y].map((a) => (a && a.values ? a.values.join(',') : '')).join('/');
       // A log that was read again (its file grew) is the same entry with a
       // new time of reading, and is placed again.
       // The channel that is laid over the table is worked out along with it.
       const ch = loggedOn() ? mem.logged : '';
-      const key = mapId + '|' + app.state.logs.map((l) => l.id + '@' + l.added).join(',') + '|' + tunesKey() + '|' + axes + '|' + ch;
+      const key = shown + '|' + app.state.logs.map((l) => l.id + '@' + l.added).join(',') + '|' + tunesKey() + '|' + axes + '|' + ch;
       if (!ids.length) {
         // The last log was closed: nothing is left to shade by or to show.
         const had = !!trace;
         trace = null; traceKey = '';
-        if (had && mv) traceArrived();
+        if (had) traceArrived();
         return;
       }
       if (key === traceKey) return;
       traceKey = key;
       try {
-        const t = await api.get(`/api/trace?map=${encodeURIComponent(mapId)}&logs=${ids.join(',')}` + (ch ? '&channel=' + encodeURIComponent(ch) : ''));
+        const t = await api.get(`/api/trace?map=${encodeURIComponent(shown)}&logs=${ids.join(',')}` + (ch ? '&channel=' + encodeURIComponent(ch) : ''));
         if (dead || key !== traceKey) return;
         trace = t;
         if (t.logged) loggedDec = decimalsFor(t.logged);
@@ -228,7 +273,9 @@ export default {
     const refDiffers = (r, c) => !!mv.reference && txt('draft', r, c) !== txt('reference', r, c);
     const rect = () => ({ r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) });
     const selected = () => { const q = rect(); const out = []; for (let r = q.r0; r <= q.r1; r++) for (let c = q.c0; c <= q.c1; c++) out.push({ r, c }); return out; };
+    const stillLoading = 'The map you chose is still being loaded. The one on the screen takes no changes until then. Nothing was changed.';
     const editable = () => {
+      if (switching()) return stillLoading;
       if (mv.info.readOnly) return 'This map cannot be edited: ' + mv.info.readOnly;
       if ((mv.info.isAxis || !mv.info.known) && !mem.expert) return mv.info.isAxis ? 'Axis breakpoints can only be edited in expert mode.' : 'This map is not described by the program, so it can only be edited in expert mode.';
       if (!isList() && viewMode() !== 'draft') return 'Switch the table to Draft to edit.';
@@ -265,7 +312,7 @@ export default {
       if (why) { app.toast('info', why); return; }
       if (!cellValues.length) return;
       if (cellValues.some((x) => !Number.isFinite(x.v))) { app.toast('danger', 'That would not give a number in every selected cell.'); return; }
-      const res = await app.run(() => api.post('/api/edit', { mapId, cells: cellValues, mirror: mem.mirror, expert: mem.expert, label, rev: mv.rev }));
+      const res = await app.run(() => api.post('/api/edit', { mapId: mv.info.id, cells: cellValues, mirror: mem.mirror, expert: mem.expert, label, rev: mv.rev }));
       if (!res) return;
       report(res.result);
       app.setState(res.state);
@@ -293,7 +340,7 @@ export default {
       if (why) { app.toast('info', why); return; }
       const sel = selected();
       if (!sel.length) return;
-      const res = await app.run(() => api.post('/api/edit', { mapId, cells: sel.map(({ r, c }) => ({ r, c, v: 0 })), nudge: n, mirror: mem.mirror, expert: mem.expert, label: `${n > 0 ? 'Step up' : 'Step down'} in ${mv.info.name}`, rev: mv.rev }));
+      const res = await app.run(() => api.post('/api/edit', { mapId: mv.info.id, cells: sel.map(({ r, c }) => ({ r, c, v: 0 })), nudge: n, mirror: mem.mirror, expert: mem.expert, label: `${n > 0 ? 'Step up' : 'Step down'} in ${mv.info.name}`, rev: mv.rev }));
       if (!res) return;
       report(res.result);
       app.setState(res.state);
@@ -351,9 +398,10 @@ export default {
     }
 
     async function revert() {
+      if (switching()) { app.toast('info', stillLoading); return; }
       const sel = selected().filter(({ r, c }) => changedCell(r, c));
       if (!sel.length) { app.toast('info', 'The selected cells already hold the current tune\'s values.'); return; }
-      const res = await app.run(() => api.post('/api/revert', { mapId, cells: sel.map(({ r, c }) => [r, c]), mirror: mem.mirror, rev: mv.rev }));
+      const res = await app.run(() => api.post('/api/revert', { mapId: mv.info.id, cells: sel.map(({ r, c }) => [r, c]), mirror: mem.mirror, rev: mv.rev }));
       if (!res) return;
       app.toast('ok', `${plural(res.changes.length, 'cell')} put back to the current tune's value.`);
       app.setState(res.state);
@@ -926,7 +974,7 @@ export default {
       // the keys working for the next one.
       const hadFocus = gridWrap.contains(document.activeElement);
       clear(main);
-      if (!mv) { main.append(h('div', { class: 'empty', text: 'Choose a map on the left.' })); return; }
+      if (!mv) { markSwitching(); main.append(h('div', { class: 'empty', text: 'Choose a map on the left.' })); return; }
       const info = mv.info;
       // add(), not append(): the notices are a list, and the browser's own
       // append() would print a list as text.
@@ -952,6 +1000,7 @@ export default {
       drawTable();
       drawChart();
       drawDetails();
+      markSwitching();
       if (hadFocus) gridWrap.focus({ preventScroll: true });
     }
 

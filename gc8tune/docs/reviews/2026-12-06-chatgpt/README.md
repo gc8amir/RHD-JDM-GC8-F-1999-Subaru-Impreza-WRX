@@ -13,6 +13,8 @@ was received and what was done about each finding.
   `received/probes/`. The Go tests carry `.txt` at the end of their names so
   that the Go tools leave them alone. They were written for commit `26e6b0b`
   and are not part of the test suite.
+- [`checks/`](checks/) holds the checks that need a browser. Each says at its
+  top how it is run.
 - This file has one line for each finding: whether it showed here, what was
   decided, and the commit and the test of the fix.
 
@@ -21,9 +23,15 @@ was received and what was done about each finding.
 On 2026-12-06 the 25 Go tests of the review were run in a copy of commit
 `26e6b0b`. All 25 fail there, with the behaviour the review describes. The
 three browser checks are not run as they came (two need Playwright for
-Python, which this project does not use); each is repeated with a script of
-this project's own when its finding is worked on, and the table says what
-that showed.
+Python, which the machine the fixes are made on does not have); each is
+repeated with a script under `checks/` when its finding is worked on, and
+the table says what that showed.
+
+From the commit that fixes a finding on, the review's Go test for it is part
+of the test suite, in a file named `review_2026_12_06_test.go` in the package
+it was written for. The tests stand there as they were received, except where
+a comment that begins with "Changed here:" says what was changed and why (a
+field the test used is gone, or a step of its set-up is refused now).
 
 A test that fails shows what the program does. Whether the program should do
 otherwise is looked at for each finding before anything is changed. Where the
@@ -46,10 +54,85 @@ State: **open** (not started), **fixed** (with the commit and the test), or
 
 | # | Finding | Test of the review | State |
 |---|---|---|---|
-| 1.1 | With a slow answer for the map that was just chosen, the map shown before stays on the screen and can be edited; the edit lands on the map that was chosen | `probes/browser/map_navigation.py` | open |
-| 1.2 | After the current tune is opened again, the download link of an earlier written draft returns a later one | `TestAuditOldDownloadCannotReturnAnotherDraft` | open |
-| 1.3 | A suggestion to restore timing is still accepted after the reference it was bounded by was replaced or closed | `TestAuditAdvanceCannotOutliveReference` | open |
-| 1.4 | A file with the calibration id of this ECU and a ROM id the program does not expect can be edited and written after the confirmation | `TestAuditUnknownFirmwareCannotPublishDraft` | open |
+| 1.1 | With a slow answer for the map that was just chosen, the map shown before stays on the screen and can be edited; the edit lands on the map that was chosen | `probes/browser/map_navigation.py` | **fixed** in `ITEM1HASH` |
+| 1.2 | After the current tune is opened again, the download link of an earlier written draft returns a later one | `TestAuditOldDownloadCannotReturnAnotherDraft` | **fixed** in `ITEM1HASH` |
+| 1.3 | A suggestion to restore timing is still accepted after the reference it was bounded by was replaced or closed | `TestAuditAdvanceCannotOutliveReference` | **fixed** in `ITEM1HASH` |
+| 1.4 | A file with the calibration id of this ECU and a ROM id the program does not expect can be edited and written after the confirmation | `TestAuditUnknownFirmwareCannotPublishDraft` | **fixed** in `ITEM1HASH`, further than asked |
+
+**1.1, what was wrong and what was done.** The maps screen kept one id for
+"the map that is chosen" and sent every edit under it, with the cells of the
+map that was drawn. The two differ from the moment another map is chosen
+until its answer is in. Now everything the screen sends or asks for goes by
+the map that is drawn, together with the revision that came with it; while
+the two differ the controls of the drawn map are switched off and every way
+of changing the draft (buttons, keys, paste, revert) refuses with a message;
+an answer that is not for the last request is dropped, so the order in which
+answers arrive does not matter; and when the chosen map does not come at all,
+the drawn one is the chosen one again.
+
+- Test that reads the page's script: `TestTheMapsScreenSendsAndAsksByTheMapItShows`
+  (`internal/server/page_source_test.go`).
+- In a browser: [`checks/map_navigation_port.cjs`](checks/map_navigation_port.cjs)
+  is the review's probe carried over step by step to Node Playwright. On
+  `26e6b0b` it fails with the review's message (the learned ignition map
+  changed from 0.0 to 3.0 in both copies while the base map was on the
+  screen); with the fix it finds the Set button switched off and passes.
+  [`checks/work_item_1.cjs`](checks/work_item_1.cjs) goes further: the
+  delayed answer with keys and with buttons pressed by a script, two maps
+  chosen one after the other with the first answer arriving last, and a
+  chosen map that never comes. 37 checks over the four findings of this work
+  item, all passing on the commit of the fix.
+
+**1.2.** A written draft is named by the SHA-256 of its file in the link that
+saves a copy and in the round-trip check, and the answer to a write no longer
+carries a place in a list. A link kept from before the tune was opened again
+answers 404 and says why; a link of the old kind answers 400; a round-trip
+request that names no draft is not compared with the last one. None of them
+is answered with another draft.
+
+- Tests: `TestALinkToAWrittenDraftGivesThatDraftOrNothing`,
+  `TestTheRoundTripCheckComparesWithTheDraftItNames`,
+  `TestTheAnswerToAWriteCarriesNoPlaceInAList` (`written_by_sha_test.go`),
+  `TestThePageNamesAWrittenDraftByItsSHA256` (`page_source_test.go`).
+- The review's test is in the suite with one change: it built its link from
+  the field `Index` of the answer, which is gone, so the link is built with
+  place 0, where the first draft stood.
+
+**1.3.** A result of the ignition analysis keeps the SHA-256 of the reference
+it read. When another reference is open, or none, or one where none was, the
+result is marked, says which reference it was worked out with and which is
+open now, and accepting from it answers 409 with nothing changed. The same
+file opened again is the same reference. The other three analyses do not
+read the reference and are not marked.
+
+- Tests: `TestAResultIsNotAcceptedAfterItsReferenceWasReplacedOrClosed`,
+  `TestAnAdvanceDoesNotOutliveItsReference`,
+  `TestAResultThatDoesNotReadTheReferenceStandsWhenItChanges`,
+  `TestAResultSaysEveryReasonItIsNoLongerAccepted`
+  (`result_reference_test.go`). The review's test is in the suite as
+  received.
+
+**1.4.** The review asked that such a file may be inspected and that
+proposals and export be disabled for it. That is what happens, and edits are
+refused as well: a draft that can never be written is of no use, and an edit
+that seems to work would say otherwise. A file of this calibration that names
+another ROM id than `1604680405`, or another car id than `subaru_gc8g_wrx` or
+`subaru_gc8f_wrx`, opens for looking only, and the Start screen says why with
+the ids the file names. `AUDIT.md` said such a file "is refused"; it now says
+what the code does.
+
+- Tests: `TestATuneForAnotherROMOrCarCanOnlyBeLookedAt`,
+  `TestATuneOfTheKnownROMAndCarIsWorkedOn`, `TestWhatTheProgramWasMadeFor`
+  (`look_only_test.go`).
+- The review's test is in the suite with one change: its set-up changed a
+  cell with a helper that fails the test when the edit is refused. The edit
+  is refused now, so the test asks for it without requiring it and goes on
+  to the write it is about.
+- For the owner: the ROM id the program expects is the one in the vendor's
+  published base maps for this car. Whether the tune read from this very car
+  names the same id cannot be seen from here. If it does not, the Start
+  screen will say so and name the id; the definitions then have to be
+  checked against that ROM before it is added.
 
 ### 2. Evidence against a change holds it
 

@@ -30,8 +30,9 @@ type proposalView struct {
 	Run int `json:"run"`
 	Rev int `json:"rev"`
 	// Outdated says why the suggestions of this result are no longer
-	// accepted: a log it was worked out from has been read again since.
-	// Empty for a result that stands.
+	// accepted: a log it was worked out from has been read again since, or
+	// the reference tune it read is not the one that is open now. Empty for
+	// a result that stands.
 	Outdated string `json:"outdated,omitempty"`
 	// From lists the logs this result was worked out from, as they were
 	// then, with what has become of each since. The ticks beside the logs
@@ -114,9 +115,14 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	if s.current == nil {
 		return nil, errors.New("open the current tune first")
 	}
+	if err := s.locked(); err != nil {
+		return nil, err
+	}
 	if len(logs) == 0 {
 		return nil, errors.New("open at least one log first")
 	}
+	// readsRef is set by an analysis that reads the reference tune.
+	readsRef := false
 	set := func(dst any) error {
 		if len(rawOpt) == 0 || string(rawOpt) == "null" {
 			return nil
@@ -138,6 +144,7 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	case "knock":
 		opt := autotune.DefaultKnockOptions()
 		if err = set(&opt); err == nil {
+			readsRef = true
 			p, err = autotune.Knock(cur, s.refCal(), logs, opt)
 		}
 	case "boost":
@@ -160,9 +167,13 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	delete(s.runs, before)
 	delete(s.madeFrom, before)
 	delete(s.readAgain, before)
+	delete(s.refFor, before)
 	s.nextRun++
 	s.runs[p] = s.nextRun
 	s.madeFrom[p] = s.entriesOf(logs)
+	if readsRef {
+		s.refFor[p] = s.refNow()
+	}
 	s.proposals[module] = p
 	return p, nil
 }
@@ -237,6 +248,13 @@ func (s *session) from(p *autotune.Proposal) []resultLog {
 //
 // A log that was closed without having been read again does not mark a
 // result: the result says what was in the logs it names.
+//
+// A result of an analysis that reads the reference tune (the ignition
+// analysis takes from it how far timing may be restored) was worked out with
+// the reference that was open then. When another reference is open now, or
+// none, or one where none was, the result is not what the analysis would say
+// with the tunes as they are open, and its suggestions are no longer
+// accepted either. The same file opened again is the same reference.
 func (s *session) outdated(p *autotune.Proposal) string {
 	var folder, columns []string
 	for _, n := range s.readAgain[p] {
@@ -250,9 +268,6 @@ func (s *session) outdated(p *autotune.Proposal) string {
 				folder = append(folder, u.Name)
 			}
 		}
-	}
-	if len(folder)+len(columns) == 0 {
-		return ""
 	}
 	list := func(names []string) string {
 		if len(names) == 1 {
@@ -271,12 +286,30 @@ func (s *session) outdated(p *autotune.Proposal) string {
 		}
 		said = append(said, list(columns)+" read again after this result was worked out, because what one of "+whose+" columns is was set by hand.")
 	}
-	if len(folder)+len(columns) == 1 {
-		said = append(said, "The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted. Run the analysis again.")
-	} else {
-		said = append(said, "The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted. Run the analysis again.")
+	switch len(folder) + len(columns) {
+	case 0:
+	case 1:
+		said = append(said, "The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted.")
+	default:
+		said = append(said, "The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted.")
 	}
-	return strings.Join(said, " ")
+	if was, reads := s.refFor[p]; reads {
+		if now := s.refNow(); now.SHA != was.SHA {
+			switch {
+			case was.SHA == "":
+				said = append(said, fmt.Sprintf("A reference tune was opened after this result was worked out: %s. None was open before.", now))
+			case now.SHA == "":
+				said = append(said, fmt.Sprintf("The reference tune was closed after this result was worked out: %s.", was))
+			default:
+				said = append(said, fmt.Sprintf("The reference tune was replaced after this result was worked out: it was %s, it is %s now.", was, now))
+			}
+			said = append(said, "The analysis took from the reference how far timing may be restored, so its suggestions are no longer accepted.")
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return strings.Join(said, " ") + " Run the analysis again."
 }
 
 func defaultOptions() map[string]any {

@@ -18,7 +18,7 @@ It opens the `.tune` files projectLAMBDA saves and the logs it records, suggests
 ## What it does not do
 
 - **It never writes to the ECU.** Reading, flashing and verifying the ECU, live tuning, test writes, recovery, clearing trouble codes, the licence, the adapter's settings and firmware all stay in projectLAMBDA. The live link has no code for anything but "identify" and "read these addresses".
-- **It handles AE481 only.** A tune file for any other calibration is refused when you try to open it.
+- **It handles AE481 only.** A tune file for any other calibration is refused when you try to open it. A file of this calibration that names another ROM id or car id than the ones the program was made for is opened for looking only: it takes no edit, no analysis is run on it and no draft is written from it.
 - **It does not make a tune safe.** The checks catch what can be caught from the file and the logs. Knock, fuelling and boost on the real engine remain yours to watch. Read [docs/safety-and-limits.md](docs/safety-and-limits.md) before flashing a draft.
 
 [docs/capabilities.md](docs/capabilities.md) compares the program feature by feature with projectLAMBDA and says why each omitted feature was left out.

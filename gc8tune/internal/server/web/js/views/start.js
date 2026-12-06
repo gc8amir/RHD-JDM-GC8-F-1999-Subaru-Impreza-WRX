@@ -37,7 +37,10 @@ function slotDetails(sl) {
       h('dt', { text: 'Contents' }), h('dd', { text: `${plural(sl.maps, 'map')}, ${sl.cells.toLocaleString('en-US')} values, file format ${sl.version || 'not stated'}` }),
       meta.map((m) => [h('dt', { text: m.key }), h('dd', { text: m.value })]),
       h('dt', { text: 'SHA-256' }), h('dd', null, h('code', { title: sl.sha256, text: sl.sha256.slice(0, 16) + '…' }))),
-    issueList(sl.issues));
+    issueList(sl.issues),
+    // A tune that names a ROM or a car the program was not made for can be
+    // looked at and compared, and nothing more. The program says why.
+    sl.viewOnly ? h('div', { class: 'notice', style: { marginTop: '8px' } }, icon('warn'), h('div', null, h('b', { text: 'This tune can only be looked at. ' }), sl.viewOnly)) : null);
 }
 
 export default {
@@ -102,7 +105,7 @@ export default {
             h('div', { style: { marginTop: '10px' } }, cur ? dropZone(ref ? 'Open a different reference…' : 'Open a reference tune…', '.tune,.json', false, (f) => openTune('reference', f[0])) : h('div', { class: 'muted small', text: 'Open the current tune first.' })))),
         cur ? h('div', { class: 'row', style: { marginTop: '12px' } },
           tuneKey('draft', 'Draft'),
-          h('span', { class: 'small', text: st.draft.changes ? `${plural(st.draft.changes, 'cell')} changed in ${plural(st.draft.maps, 'map')}. Nothing is written until you ask for it under Review & write.` : 'Starts as an exact copy of the current tune. Edits and accepted suggestions go here, never into the file you opened.' }),
+          h('span', { class: 'small', text: cur.viewOnly ? 'An exact copy of the current tune. It takes no edits and no suggestions, and nothing is written from it: the tune can only be looked at (see above).' : st.draft.changes ? `${plural(st.draft.changes, 'cell')} changed in ${plural(st.draft.maps, 'map')}. Nothing is written until you ask for it under Review & write.` : 'Starts as an exact copy of the current tune. Edits and accepted suggestions go here, never into the file you opened.' }),
           h('span', { class: 'spacer' }),
           h('button', { class: 'primary', text: 'Go to the maps', on: { click: () => app.go('maps', app.memory.mapId || '') } })) : null);
     }

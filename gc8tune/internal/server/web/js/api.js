@@ -41,4 +41,6 @@ export const get = (path) => request('GET', path);
 export const post = (path, body) => request('POST', path, body === undefined ? undefined : JSON.stringify(body), { 'Content-Type': 'application/json' });
 export const upload = (path, file) => request('POST', path, file, { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name || 'file') });
 export const streamURL = () => `/api/live/stream?t=${encodeURIComponent(token)}`;
-export const downloadURL = (i) => `/api/draft/download?i=${i}&t=${encodeURIComponent(token)}`;
+// A written draft is named by the SHA-256 of its file, never by its place in
+// a list: the link then gives that file or nothing.
+export const downloadURL = (sha256) => `/api/draft/download?sha=${encodeURIComponent(sha256)}&t=${encodeURIComponent(token)}`;

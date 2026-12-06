@@ -232,8 +232,10 @@ export default {
           if (p.conflict) bits.push(`${p.conflict} in conflict`);
           if (!bits.length) bits.push('nothing to change');
           status = h('span', { class: 's' }, p.danger ? [icon('danger'), ' '] : p.warn ? [icon('warn'), ' '] : null, bits.join(', '));
-          // A log this result was worked out from was read again since.
-          if (p.outdated) status = h('span', { class: 's' }, icon('warn'), ' a log was read again since: run it again');
+          // A log this result was worked out from was read again since, or
+          // the reference it read is not the one that is open now. The
+          // result itself says which.
+          if (p.outdated) status = h('span', { class: 's' }, icon('warn'), ' no longer accepted: run it again');
         }
         side.append(h('button', { class: 'modcard', 'aria-current': String(m.id === mem.module), on: { click: () => app.go('auto', m.id) } },
           h('span', { class: 't', text: m.title }), h('span', { class: 's', text: m.short }), status));
@@ -564,13 +566,17 @@ export default {
       hideTip();
       clear(main);
       const mod = MODULES.find((m) => m.id === mem.module);
+      // A tune that can only be looked at is not analysed: the program
+      // refuses, and the screen says so before it is asked.
+      const lookOnly = app.state.current.viewOnly || '';
       head = h('div', { class: 'card' },
         h('h2', { text: mod.title }),
         h('p', { class: 'muted', style: { maxWidth: '900px' }, text: mod.about }),
+        lookOnly ? h('div', { class: 'notice', style: { margin: '8px 0' } }, icon('warn'), h('div', null, h('b', { text: 'No analysis is run on this tune. ' }), lookOnly)) : null,
         logChoice(),
         settings(),
         h('div', { class: 'row', style: { marginTop: '10px' } },
-          h('button', { class: 'primary', disabled: busy, text: busy ? 'Analysing…' : view ? 'Run again' : 'Run the analysis', on: { click: run } }),
+          h('button', { class: 'primary', disabled: busy || !!lookOnly, title: lookOnly ? 'The tune that is open can only be looked at.' : '', text: busy ? 'Analysing…' : view ? 'Run again' : 'Run the analysis', on: { click: run } }),
           view ? h('span', { class: 'small muted', text: 'Results below are from the last run. Change a setting or the logs and run again to replace them.' }) : null));
       main.append(head);
       drawResult();
@@ -587,7 +593,8 @@ export default {
       if (view) {
         const p = view.proposal;
         const pk = picked();
-        // A log this result was worked out from was read again since. The
+        // A log this result was worked out from was read again since, or
+        // the reference tune it read is not the one that is open now. The
         // program accepts nothing of it any more, so nothing is offered.
         const old = !!view.outdated;
         const result = h('div', { class: 'card' },

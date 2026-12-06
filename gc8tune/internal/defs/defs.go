@@ -356,6 +356,26 @@ func (s *Set) Describe(tm *tune.Map) *Map {
 // definitions were written for.
 func (s *Set) Supports(calID string) bool { return calID == s.Calibration }
 
+// Unexpected says what a tune of the supported calibration names that this
+// set of definitions was not made for: its ROM, its car, or both. It
+// returns "" for a tune that names the ROM and one of the cars of the set.
+// The definitions (what each map means, its axes and its limits) were made
+// and checked for that ROM; for another one nothing says that they hold.
+func (s *Set) Unexpected(t *tune.File) string {
+	var parts []string
+	if rom := t.RomID(); rom != s.Rom {
+		parts = append(parts, fmt.Sprintf("ROM %q", rom))
+	}
+	car, known := t.CarID(), false
+	for _, c := range s.Cars {
+		known = known || c == car
+	}
+	if !known {
+		parts = append(parts, fmt.Sprintf("car %q", car))
+	}
+	return strings.Join(parts, " and ")
+}
+
 // AxisValues resolves the numeric breakpoints of an axis for a given tune.
 // Label axes have none and return nil.
 func (s *Set) AxisValues(t *tune.File, a *Axis) ([]float64, error) {
