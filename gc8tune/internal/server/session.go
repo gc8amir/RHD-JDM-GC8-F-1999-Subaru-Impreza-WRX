@@ -69,6 +69,10 @@ type logEntry struct {
 	Log    *logdata.Log
 	Added  time.Time
 	Key    string // identity of the source file, to avoid importing it twice
+	// Raw holds the bytes of the file the log was read from, so that it
+	// can be read again when what one of its columns is gets set by hand.
+	// Nil for a log the program made itself, which is read as written.
+	Raw []byte
 }
 
 type writtenDraft struct {
@@ -102,12 +106,13 @@ type session struct {
 	nextRun int
 	// madeFrom keeps, for each result, the logs it was worked out from as
 	// they were then, and readAgain the entries of those that were read
-	// again since, in the order that happened. A log whose file changes in
-	// the watched folder is read again under the same entry; a result made
-	// before that was worked out from the log as it was, not as it is (see
-	// outdated).
+	// again since, in the order that happened, each with the reason. A log
+	// is read again under the same entry when its file changes in the
+	// watched folder, and when what one of its columns is gets set by
+	// hand; a result made before that was worked out from the log as it
+	// was, not as it is (see outdated).
 	madeFrom  map[*autotune.Proposal][]usedLog
-	readAgain map[*autotune.Proposal][]int
+	readAgain map[*autotune.Proposal][]readNote
 	written   []writtenDraft
 }
 
@@ -119,6 +124,15 @@ type usedLog struct {
 	Samples int
 }
 
+// readNote is a log that was read again after a result was worked out from
+// it: the entry it is open under, and whether that was because what one of
+// its columns is was set by hand (otherwise its file changed in the log
+// folder).
+type readNote struct {
+	ID      int
+	Columns bool
+}
+
 // newSession starts an empty session. The revision of the draft and the
 // numbers of the analysis results go on from the session it replaces, if
 // there is one. A screen names the draft and a result by these numbers, and
@@ -128,7 +142,7 @@ type usedLog struct {
 // draft as it is. So no number is used twice in one run of the program.
 func newSession(before *session) *session {
 	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{},
-		madeFrom: map[*autotune.Proposal][]usedLog{}, readAgain: map[*autotune.Proposal][]int{}}
+		madeFrom: map[*autotune.Proposal][]usedLog{}, readAgain: map[*autotune.Proposal][]readNote{}}
 	if before != nil {
 		s.rev, s.nextRun = before.rev, before.nextRun
 	}
@@ -187,7 +201,7 @@ func (s *session) loadTune(which, name string, data []byte) error {
 		s.proposals = map[string]*autotune.Proposal{}
 		s.runs = map[*autotune.Proposal]int{}
 		s.madeFrom = map[*autotune.Proposal][]usedLog{}
-		s.readAgain = map[*autotune.Proposal][]int{}
+		s.readAgain = map[*autotune.Proposal][]readNote{}
 		s.written = nil
 	case "reference":
 		if s.current != nil {
@@ -910,9 +924,9 @@ func (s *session) logsByID(ids []int) ([]*logdata.Log, error) {
 	return out, nil
 }
 
-func (s *session) addLog(name, source, key string, l *logdata.Log) *logEntry {
+func (s *session) addLog(name, source, key string, l *logdata.Log, raw []byte) *logEntry {
 	s.nextLog++
-	e := &logEntry{ID: s.nextLog, Name: name, Source: source, Log: l, Added: time.Now(), Key: key}
+	e := &logEntry{ID: s.nextLog, Name: name, Source: source, Log: l, Added: time.Now(), Key: key, Raw: raw}
 	s.logs = append(s.logs, e)
 	return e
 }

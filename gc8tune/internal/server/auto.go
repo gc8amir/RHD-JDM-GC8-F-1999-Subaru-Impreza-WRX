@@ -183,16 +183,23 @@ func (s *session) entriesOf(logs []*logdata.Log) []usedLog {
 }
 
 // noteReadAgain is called when the log of an entry is about to be replaced
-// by what its file holds now. It marks every result that was worked out from
-// the log as it was.
-func (s *session) noteReadAgain(e *logEntry) {
+// by the same file read again: because the file holds something else now
+// (it changed in the log folder), or, with columns set, because what one of
+// its columns is was set by hand. It marks every result that was worked out
+// from the log as it was. A log that is read again a second time is noted
+// once, with the first reason.
+func (s *session) noteReadAgain(e *logEntry, columns bool) {
 	for p, used := range s.madeFrom {
 		for _, u := range used {
-			if u.ID == e.ID && !slices.Contains(s.readAgain[p], e.ID) {
-				s.readAgain[p] = append(s.readAgain[p], e.ID)
+			if u.ID == e.ID && !s.wasReadAgain(p, e.ID) {
+				s.readAgain[p] = append(s.readAgain[p], readNote{ID: e.ID, Columns: columns})
 			}
 		}
 	}
+}
+
+func (s *session) wasReadAgain(p *autotune.Proposal, id int) bool {
+	return slices.ContainsFunc(s.readAgain[p], func(n readNote) bool { return n.ID == id })
 }
 
 // from lists the logs a result was worked out from, for its view.
@@ -205,7 +212,7 @@ func (s *session) from(p *autotune.Proposal) []resultLog {
 				now = "open"
 			}
 		}
-		if slices.Contains(s.readAgain[p], u.ID) {
+		if s.wasReadAgain(p, u.ID) {
 			now = "read again"
 		}
 		out = append(out, resultLog{Name: u.Name, Samples: u.Samples, Now: now})
@@ -224,24 +231,52 @@ func (s *session) from(p *autotune.Proposal) []resultLog {
 // the longer drive. Such a result stays marked until the analysis is run
 // again, also when the log is closed afterwards.
 //
+// The same holds for a log that was read again because what one of its
+// columns is was set by hand: the result was worked out with the column as
+// it was read before.
+//
 // A log that was closed without having been read again does not mark a
 // result: the result says what was in the logs it names.
 func (s *session) outdated(p *autotune.Proposal) string {
-	var names []string
-	for _, id := range s.readAgain[p] {
+	var folder, columns []string
+	for _, n := range s.readAgain[p] {
 		for _, u := range s.madeFrom[p] {
-			if u.ID == id {
-				names = append(names, u.Name)
+			if u.ID != n.ID {
+				continue
+			}
+			if n.Columns {
+				columns = append(columns, u.Name)
+			} else {
+				folder = append(folder, u.Name)
 			}
 		}
 	}
-	switch len(names) {
-	case 0:
+	if len(folder)+len(columns) == 0 {
 		return ""
-	case 1:
-		return names[0] + " was read again from the log folder after this result was worked out. The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted. Run the analysis again."
 	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " were read again from the log folder after this result was worked out. The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted. Run the analysis again."
+	list := func(names []string) string {
+		if len(names) == 1 {
+			return names[0] + " was"
+		}
+		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " were"
+	}
+	var said []string
+	if len(folder) > 0 {
+		said = append(said, list(folder)+" read again from the log folder after this result was worked out.")
+	}
+	if len(columns) > 0 {
+		whose := "its"
+		if len(columns) > 1 {
+			whose = "their"
+		}
+		said = append(said, list(columns)+" read again after this result was worked out, because what one of "+whose+" columns is was set by hand.")
+	}
+	if len(folder)+len(columns) == 1 {
+		said = append(said, "The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted. Run the analysis again.")
+	} else {
+		said = append(said, "The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted. Run the analysis again.")
+	}
+	return strings.Join(said, " ")
 }
 
 func defaultOptions() map[string]any {

@@ -70,8 +70,16 @@ type Server struct {
 	// up the reads of that folder only.
 	pendingMu    sync.Mutex
 	readsPending map[string]int
-	done         chan struct{}
-	mux          *http.ServeMux
+	// columns holds what the owner set columns of logs to by hand, by the
+	// name of the column as logdata.Normalize reads it. columnsRev counts
+	// the changes to it, and columnsNote says when the settings could not
+	// be read from or written to the data folder. All three are guarded
+	// by mu. See columns.go.
+	columns     map[string]columnSetting
+	columnsRev  int
+	columnsNote string
+	done        chan struct{}
+	mux         *http.ServeMux
 }
 
 // New prepares a server. Call Close when done.
@@ -103,6 +111,11 @@ func New(cfg Config) (*Server, error) {
 	}
 	sv := &Server{cfg: cfg, s: newSession(nil), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
 	sv.watch = &watcher{Dir: cfg.WatchDir, stamps: map[string]fileStamp{}, done: map[string]fileStamp{}}
+	var err error
+	if sv.columns, err = loadColumns(filepath.Join(cfg.DataDir, columnsFile)); err != nil {
+		sv.columnsNote = fmt.Sprintf("What columns of logs were set to by hand could not be read from the data folder (%v), so no column is set by hand now. Setting one writes the file anew.", err)
+		log.Printf("column settings not read: %v", err)
+	}
 	sv.routes()
 	go sv.watchLoop()
 	return sv, nil
@@ -223,6 +236,8 @@ func (sv *Server) routes() {
 	post("/api/logs/remove", sv.hLogRemove)
 	get("/api/log", sv.hLog)
 	get("/api/trace", sv.hTrace)
+	get("/api/columns", sv.hColumnsGet)
+	post("/api/columns", sv.hColumnsSet)
 	get("/api/autotune/options", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, defaultOptions()) })
 	post("/api/autotune/run", sv.hRun)
 	get("/api/autotune/proposal", sv.hProposal)
@@ -588,7 +603,7 @@ func (sv *Server) hDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, l := range logs {
-		sv.s.addLog(l.Name, "demo", "", l)
+		sv.s.addLog(l.Name, "demo", "", l, nil)
 	}
 	writeJSON(w, 200, sv.state())
 }
@@ -746,14 +761,19 @@ func (sv *Server) hLogUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	// A large log takes a while to read; that is done without the lock.
 	name := fileName(r, "log.csv")
-	l, err := readNamedLog(name, data)
+	columns, columnsRev := sv.mappingNow()
+	l, err := readNamedLog(name, data, columns)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	e := sv.s.putLog(name, "file", "", l)
+	if l, err = sv.asSetNow(name, data, l, columnsRev); err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	e := sv.s.putLog(name, "file", "", l, data)
 	writeJSON(w, 200, map[string]any{"log": summarise(e), "state": sv.state()})
 }
 

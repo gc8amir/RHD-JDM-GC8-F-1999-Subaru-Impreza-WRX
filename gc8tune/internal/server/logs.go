@@ -23,6 +23,14 @@ type chanInfo struct {
 	Units   string `json:"units"`
 	Note    string `json:"note,omitempty"`
 	Derived bool   `json:"derived,omitempty"`
+	// ByHand: what this column is was set by hand. SrcUnits: the unit the
+	// file states for it.
+	ByHand   bool   `json:"byHand,omitempty"`
+	SrcUnits string `json:"srcUnits,omitempty"`
+}
+
+func infoOf(c *logdata.Channel) chanInfo {
+	return chanInfo{Key: c.Key, Name: displayName(c), Units: c.Units, Note: c.Note, Derived: c.Derived, ByHand: c.ByHand, SrcUnits: c.SrcUnits}
 }
 
 type logSummary struct {
@@ -35,13 +43,16 @@ type logSummary struct {
 	Channels []chanInfo `json:"channels"`
 	Warnings []string   `json:"warnings"`
 	Added    time.Time  `json:"added"`
+	// Fixed says why the columns of this log cannot be set by hand; empty
+	// when they can.
+	Fixed string `json:"fixed,omitempty"`
 }
 
 func summarise(e *logEntry) logSummary {
 	ls := logSummary{ID: e.ID, Name: e.Name, Source: e.Source, Samples: e.Log.Len(), Duration: e.Log.Duration(),
-		Interval: e.Log.SampleInterval(), Warnings: e.Log.Warnings, Added: e.Added}
+		Interval: e.Log.SampleInterval(), Warnings: e.Log.Warnings, Added: e.Added, Fixed: fixedColumns(e)}
 	for _, c := range e.Log.Channels {
-		ls.Channels = append(ls.Channels, chanInfo{Key: c.Key, Name: displayName(c), Units: c.Units, Note: c.Note, Derived: c.Derived})
+		ls.Channels = append(ls.Channels, infoOf(c))
 	}
 	return ls
 }
@@ -71,7 +82,7 @@ type chanData struct {
 func logView(e *logEntry) *logData {
 	ld := &logData{logSummary: summarise(e), Time: e.Log.Time, Gap: e.Log.Gap}
 	for _, c := range e.Log.Channels {
-		ld.Data = append(ld.Data, chanData{chanInfo: chanInfo{Key: c.Key, Name: displayName(c), Units: c.Units, Note: c.Note, Derived: c.Derived}, Column: c.Name, Values: c.Data})
+		ld.Data = append(ld.Data, chanData{chanInfo: infoOf(c), Column: c.Name, Values: c.Data})
 	}
 	return ld
 }
@@ -79,14 +90,17 @@ func logView(e *logEntry) *logData {
 // parseLog reads a log file's bytes. A log is whatever another program wrote,
 // so a fault while reading one is reported like any other unreadable file
 // and never ends the program, which may be holding an unsaved draft.
-func parseLog(name string, data []byte) (l *logdata.Log, err error) {
+//
+// columns says what the owner set columns to by hand (see columns.go); nil
+// for a log the program made itself.
+func parseLog(name string, data []byte, columns map[string]string) (l *logdata.Log, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			log.Printf("internal error while reading %s: %v\n%s", name, v, debug.Stack())
 			l, err = nil, fmt.Errorf("its layout is one this program fails on (%v); that is a defect in gc8tune, please report it", v)
 		}
 	}()
-	return logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes})
+	return logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes, Mapping: columns})
 }
 
 // readLog reads a log file of the watched folder from disk. Only a plain
@@ -176,8 +190,8 @@ func (sv *Server) readDone(dir string) {
 
 // readNamedLog turns the bytes of a file into a log. It touches nothing of
 // the session, so it runs without the session lock.
-func readNamedLog(name string, data []byte) (*logdata.Log, error) {
-	l, err := parseLog(name, data)
+func readNamedLog(name string, data []byte, columns map[string]string) (*logdata.Log, error) {
+	l, err := parseLog(name, data, columns)
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read as a log: %w", name, err)
 	}
@@ -188,26 +202,30 @@ func readNamedLog(name string, data []byte) (*logdata.Log, error) {
 }
 
 // putLog opens a log that was read. A log with the same key (the path of a
-// file in the watched folder) is replaced.
-func (s *session) putLog(name, source, key string, l *logdata.Log) *logEntry {
+// file in the watched folder) is replaced. raw is the bytes it was read
+// from, kept for a log whose columns can be set by hand.
+func (s *session) putLog(name, source, key string, l *logdata.Log, raw []byte) *logEntry {
 	if key != "" {
 		for _, e := range s.logs {
 			if e.Key == key {
-				s.noteReadAgain(e)
-				e.Log, e.Added = l, time.Now()
+				s.noteReadAgain(e, false)
+				e.Log, e.Added, e.Raw = l, time.Now(), raw
 				return e
 			}
 		}
 	}
-	return s.addLog(name, source, key, l)
+	return s.addLog(name, source, key, l, raw)
 }
 
+// importLog opens a log the program made itself (a recording of the live
+// link, a recording of the simulated car). It is read as the program wrote
+// it: what the owner set columns of other loggers to does not apply.
 func (s *session) importLog(name, source, key string, data []byte) (*logEntry, error) {
-	l, err := readNamedLog(name, data)
+	l, err := readNamedLog(name, data, nil)
 	if err != nil {
 		return nil, err
 	}
-	return s.putLog(name, source, key, l), nil
+	return s.putLog(name, source, key, l, nil), nil
 }
 
 // watcher follows a folder (normally the vendor program's "Data Logs"
@@ -332,6 +350,7 @@ func (sv *Server) scan() {
 	w := sv.watch
 	dir, on, since, gen := w.Dir, w.On, w.Since, w.gen
 	stamps, done := w.stamps, w.done
+	columns, columnsRev := sv.mapping(), sv.columnsRev
 	sv.mu.Unlock()
 
 	_, err := os.Stat(dir)
@@ -339,6 +358,7 @@ func (sv *Server) scan() {
 	type found struct {
 		name, path string
 		st         fileStamp
+		data       []byte
 		log        *logdata.Log
 		readErr    error // the file could not be read: tried again at the next look
 		logErr     error // the file is not a log, is empty or is too large: not tried again while it stays as it is
@@ -368,9 +388,8 @@ func (sv *Server) scan() {
 				case f.Size > maxLogBytes:
 					it.logErr = fmt.Errorf("%s is larger than %d MB", f.Name, maxLogBytes>>20)
 				default:
-					var data []byte
-					if data, it.readErr = sv.readFolderFile(it.path); it.readErr == nil {
-						it.log, it.logErr = readNamedLog(it.name, data)
+					if it.data, it.readErr = sv.readFolderFile(it.path); it.readErr == nil {
+						it.log, it.logErr = readNamedLog(it.name, it.data, columns)
 					}
 				}
 				got = append(got, it)
@@ -397,6 +416,10 @@ func (sv *Server) scan() {
 	var passed []notOpened
 	named := map[string]bool{}
 	for _, it := range got {
+		if it.readErr == nil && it.logErr == nil && it.log != nil {
+			// A column may have been set by hand while the file was read.
+			it.log, it.logErr = sv.asSetNow(it.name, it.data, it.log, columnsRev)
+		}
 		switch {
 		case it.readErr != nil:
 			w.Error = it.readErr.Error()
@@ -410,7 +433,7 @@ func (sv *Server) scan() {
 			log.Printf("log folder: a new file was not opened: %v", it.logErr)
 		default:
 			w.done[it.name] = it.st
-			sv.s.putLog(it.name, "folder", it.path, it.log)
+			sv.s.putLog(it.name, "folder", it.path, it.log, it.data)
 			w.Imported++
 		}
 	}
@@ -480,7 +503,8 @@ func (sv *Server) importFromFolder(name string) (*logEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := readNamedLog(name, data)
+	columns, columnsRev := sv.mappingNow()
+	l, err := readNamedLog(name, data, columns)
 	if err != nil {
 		return nil, err
 	}
@@ -489,5 +513,8 @@ func (sv *Server) importFromFolder(name string) (*logEntry, error) {
 	if sv.watch.Dir != dir {
 		return nil, fmt.Errorf("another folder was chosen while %s was being read", name)
 	}
-	return sv.s.putLog(name, "folder", path, l), nil
+	if l, err = sv.asSetNow(name, data, l, columnsRev); err != nil {
+		return nil, err
+	}
+	return sv.s.putLog(name, "folder", path, l, data), nil
 }
