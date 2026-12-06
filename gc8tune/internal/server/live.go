@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.bug.st/serial"
@@ -33,6 +34,12 @@ const SimPort = "sim"
 // link is ended. A reading is tried three times, so one failed read or
 // write does not count as a failed reading.
 const portFaultLimit = 3
+
+// stuckMargin is added to the longest time a reading can take on a port
+// that works (ssm.Client.MaxPoll) before a reading that has not come back
+// is taken to be stuck in the port. It leaves room for the trouble codes,
+// which are read between two readings.
+const stuckMargin = 15 * time.Second
 
 type portInfo struct {
 	Name   string `json:"name"`
@@ -473,6 +480,52 @@ func (sv *Server) connect(req connectRequest) error {
 			defer wire.unlock()
 			closeNow()
 		}
+		// A request can stop coming back (a write to a port whose
+		// Bluetooth link is gone can block). This loop then sits inside it
+		// and can report nothing, so somebody else has to notice. turn
+		// counts the readings this loop has begun. A reading that has been
+		// out for longer than one can take on a port that works ends the
+		// link, as Disconnect would.
+		var turn atomic.Int64
+		limit := sv.cfg.StuckAfter
+		if limit <= 0 {
+			limit = client.MaxPoll(plan) + stuckMargin
+		}
+		go func() {
+			every := limit / 4
+			if every > time.Second {
+				every = time.Second
+			}
+			tick := time.NewTicker(every)
+			defer tick.Stop()
+			seen, last := turn.Load(), time.Now()
+			var out time.Duration // how long the reading seen has been out
+			for {
+				select {
+				case <-stop:
+					return
+				case <-ended:
+					return
+				case <-tick.C:
+				}
+				now := time.Now()
+				step := now.Sub(last)
+				last = now
+				// Time in which this program did not run at all (the
+				// computer slept) is not time the request was out.
+				if step > 2*every {
+					step = 2 * every
+				}
+				if t := turn.Load(); t != seen {
+					seen, out = t, 0
+					continue
+				}
+				if out += step; out > limit {
+					go sv.linkStuck(stop, req.Port, out)
+					return
+				}
+			}
+		}()
 		for {
 			select {
 			case <-stop:
@@ -480,6 +533,7 @@ func (sv *Server) connect(req connectRequest) error {
 				return
 			default:
 			}
+			turn.Add(1)
 			// The lock is released on the way out whatever happens inside,
 			// so a fault while reading cannot leave the link locked.
 			vals, err := func() ([]float64, error) {
@@ -589,8 +643,29 @@ func (sv *Server) disconnect() {
 	sv.disconnectLocked()
 }
 
+// linkStuck ends a link whose reading has not come back from the port for
+// the time out. stop names the link that was found stuck: if it has been
+// disconnected or replaced since, nothing is done.
+func (sv *Server) linkStuck(stop chan struct{}, port string, out time.Duration) {
+	sv.linkMu.Lock()
+	defer sv.linkMu.Unlock()
+	l := sv.live
+	l.mu.Lock()
+	mine := l.stop == stop
+	l.mu.Unlock()
+	if !mine {
+		return
+	}
+	sv.endLinkLocked(port, fmt.Sprintf("A request sent to the serial port %s has not come back for %.0f s, so the port is not responding. A Bluetooth connection that was lost can do this. The link has ended. Connect again once the tuner is back.", port, out.Seconds()))
+}
+
 // disconnectLocked is disconnect for a caller that holds linkMu.
-func (sv *Server) disconnectLocked() {
+func (sv *Server) disconnectLocked() { sv.endLinkLocked("", "") }
+
+// endLinkLocked ends the link for a caller that holds linkMu. With a
+// reason, the status of the link that is now off names the port and says
+// why it ended; Disconnect gives none.
+func (sv *Server) endLinkLocked(port, why string) {
 	l := sv.live
 	l.mu.Lock()
 	stop, ended, closePort := l.stop, l.ended, l.closePort
@@ -621,6 +696,9 @@ func (sv *Server) disconnectLocked() {
 	}
 	l.mu.Lock()
 	l.st = liveStatus{State: "off"}
+	if why != "" {
+		l.st.Port, l.st.Error = port, why
+	}
 	l.client, l.wire, l.rec = nil, nil, nil
 	l.mu.Unlock()
 	l.publish("status", l.status())

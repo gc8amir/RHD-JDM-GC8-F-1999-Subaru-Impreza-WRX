@@ -2,6 +2,7 @@ package ssm
 
 import (
 	"fmt"
+	"time"
 
 	"gc8tune/internal/logdata"
 )
@@ -145,6 +146,21 @@ func (pl *Plan) Bytes() int { return len(pl.addrs) }
 
 // Poll reads every parameter of the plan once and returns the converted
 // values in plan order.
+// MaxPoll is the longest Poll can take on a port that works: every request
+// of the reading tried as often as allowed, and every try waiting out its
+// time. A Poll that is out for longer is not waiting for the ECU; it is
+// stuck in the port.
+func (c *Client) MaxPoll(pl *Plan) time.Duration {
+	requests := (len(pl.addrs) + maxPerFrame - 1) / maxPerFrame
+	if requests < 1 {
+		requests = 1
+	}
+	// A try drains what an earlier one left over, writes, and reads until
+	// its time is up; the last read can overrun that by one read timeout.
+	perTry := c.Timeout + 250*time.Millisecond
+	return time.Duration(requests*(c.Retries+1)) * perTry
+}
+
 func (c *Client) Poll(pl *Plan) ([]float64, error) {
 	raw, err := c.ReadBytes(pl.addrs)
 	if err != nil {

@@ -361,6 +361,7 @@ func followStream(t *testing.T, a *app) <-chan streamEvent {
 // streamStatus is what a status event of the stream says.
 type streamStatus struct {
 	State         string `json:"state"`
+	Error         string `json:"error"`
 	ROMCheck      string `json:"romCheck"`
 	ROMNote       string `json:"romNote"`
 	Recording     bool   `json:"recording"`

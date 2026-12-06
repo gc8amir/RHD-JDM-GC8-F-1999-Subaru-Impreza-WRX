@@ -48,6 +48,7 @@ type Config struct {
 	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
 	WatchInterval time.Duration                       // how often the log folder is looked at
 	LinkWait      time.Duration                       // how long Disconnect, or a request for the trouble codes, waits for the live link to let go of its port
+	StuckAfter    time.Duration                       // how long a reading may be out before the live link takes its port to be stuck; 0 for the longest a reading can take on a port that works, and 15 s more
 	ReadWait      time.Duration                       // how long a file of the watched folder may take to read
 	ReadFile      func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
 	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
