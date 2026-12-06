@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 04:06 UTC.
+Last updated: 2026-12-06, 04:26 UTC.
 
 ## Progress
 
@@ -41,10 +41,11 @@ is worked out again; the change is noted under the table.
 | 7f. What the third part of the review reports | 3 | a guess until it has run |
 | 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
 | 7h. Found in the browser check of step 8: the reading quoted as "the leanest" in the lean-under-load findings was the one taken as power mode ended | 1 | done (commit `159a1cd`) |
-| 8. Browser check of the final page | 1 | most of it done on commit `3059f17` (see "Open", item 1); the log-folder status, the ROM line and a last pass on the final commit are left |
+| 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
+| 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); the log-folder status and a last pass on the final commit are left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **139** | **129 done** |
+| **Total** | **141** | **131 done** |
 
 Changes to the plan:
 
@@ -118,6 +119,15 @@ Changes to the plan:
   line 7h of 1 point, done in the same step (commit `159a1cd`). The
   total went from 138 to 139 and 129 points are done: 93 %. Without
   the new line it would have been 128 of 138, which is 93 % as well.
+- 2026-12-06, 04:26 UTC. The Live screen was checked in a browser through a
+  real terminal device (a stand-in ECU on a pseudo-terminal, opened by
+  the program like a COM port). When the other end went away, every
+  read and write failed, and the program showed "Connected, but the
+  ECU is not answering ... Still trying" for good, with the recording
+  still shown as running. That is a new line 7i of 2 points, done in
+  the same step (commit `b3c9588`). The total went from 139 to 141
+  and 131 points are done: 93 %. Without the new line it would have
+  been 129 of 139, 93 % as well.
 
 ## Done
 
@@ -1023,6 +1033,30 @@ current tune's text exactly.
      still goes by the leanest reading of either kind, so no warning
      got weaker.
 
+   Found in the browser check of step 8 (line 7i), fixed in commit
+   `b3c9588`:
+
+   - [x] The reading loop of the live link treated every failed
+     reading alike. After three it showed "Connected, but the ECU is
+     not answering ... Still trying" and went on asking. That is right
+     for an ECU that does not answer (ignition off) and wrong for a
+     serial port that fails on every read and write (the tuner
+     unplugged, its connection gone): nothing sent to such a port
+     comes back, and a recording that was running stayed in memory,
+     shown as running, until Disconnect. Fixed: a failure of the port
+     itself is told apart from an answer that does not come. After
+     three readings in a row that failed on the port, the link ends:
+     a running recording is saved, the status says what the port
+     reported, the port is closed, and a window on another screen gets
+     the reason as a message. An ECU that does not answer is waited
+     for as before; its message now says what to do if the readings
+     do not come back. Tests: the first fails on the commit before;
+     the other two guard the rule (two lost readings in a row leave
+     the link up; an ECU that stops answering is waited for, and a
+     recording runs through the silence). Which of the two a
+     Bluetooth port reports when its connection drops is not known
+     (see "Not verified").
+
    **Browser check (step 8), so far.** Run on 2026-12-06 between about
    03:47 and 03:57 UTC in a real browser, on a build of commit
    `3059f17`, with scripts kept outside the repository (they need
@@ -1063,10 +1097,36 @@ current tune's text exactly.
    hand edit is repeated in the copy that is kept in step and the
    suggestions cover that copy as well.
 
+   On 2026-12-06 at about 04:07 UTC, on a build of commit `159a1cd`:
+   the corrected figure of line 7h is on the page (for the simulated
+   drive that runs 12 % lean: "The leanest was lambda 0.88 against 0.78
+   commanded (13 % lean)").
+
+   On 2026-12-06 at about 04:25 UTC, on a build of commit `b3c9588`:
+   the Live screen through a real terminal device, 27 checks, all
+   passed. A stand-in ECU (the program's own simulated ECU, in a
+   helper that is not in the repository) sat on a pseudo-terminal, and
+   the program opened that like a COM port, so the serial library, the
+   port settings and the reading loop were all in the path. A port
+   that does not exist is refused with a message. The link comes up
+   and 14 values are read at about five readings a second with none
+   missed. With no tune open the firmware id is shown with "No tune is
+   open to compare with"; opening a tune elsewhere brings the mismatch
+   warning onto the page without a reload, and an ECU with the tune's
+   own id reads as a match. A recording is saved as a whole file in
+   the data folder and opened as a log. The trouble codes are read
+   with the page's own button. A port that opens without an answer
+   says what to check. When the other end of the port goes away, the
+   link ends within a second, the recording is saved without a Stop,
+   the Live screen says why and offers Connect, and a second window
+   on the Maps screen gets the message (line 7i). Nothing printed by
+   mistake, no error in the browser console. This is a Linux
+   pseudo-terminal, not Windows and not Bluetooth: it says nothing
+   about the real tuner.
+
    Still to be looked at in a browser: the status of the log folder on
-   the Start screen (findings D and E, once merged), the ROM comparison
-   line on the Live screen, the corrected figure of line 7h on the
-   page, and one more pass of the three scripts on the final commit.
+   the Start screen (findings D and E, once merged), and one more pass
+   of the scripts on the final commit.
 
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
@@ -1080,7 +1140,11 @@ current tune's text exactly.
   so the import was built from the vendor's channel names and tested with
   made-up logs.
 - The live-data link on real hardware. It was tested against a simulated ECU
-  only. The knock value read at address 0x22 comes from an open-source
+  only, in the program and through a Linux pseudo-terminal. What a
+  Bluetooth serial port on Windows reports when its connection drops is
+  not known: an error on every read and write ends the link and saves a
+  running recording; if the port just goes quiet, the link stays up and
+  says that it is still trying until it is disconnected. The knock value read at address 0x22 comes from an open-source
   definition and is unconfirmed for this ECU.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
