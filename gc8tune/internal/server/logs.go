@@ -120,26 +120,37 @@ func readLog(path string) ([]byte, error) {
 	return data, nil
 }
 
-// maxPendingReads is how many reads of the watched folder may be waiting
-// for the disk at once. A folder that stops answering (a network share that
-// is gone) is not asked again and again.
+// maxPendingReads is how many reads of one folder may be waiting for the
+// disk at once. A folder that stops answering (a network share that is gone)
+// is not asked again and again.
 const maxPendingReads = 3
 
 // readFolderFile reads one file of the watched folder and gives up waiting
 // after a while. It is called without the session lock, so a folder that
-// does not answer cannot stop the program from answering.
+// does not answer cannot stop the program from answering. The reads that
+// have not come back are counted for each folder: a folder chosen in place
+// of one that stopped answering is read as usual.
 func (sv *Server) readFolderFile(path string) ([]byte, error) {
-	if n := sv.readsPending.Load(); n >= maxPendingReads {
-		return nil, fmt.Errorf("the folder is not answering: %d earlier read(s) of it have not come back", n)
+	dir := filepath.Dir(path)
+	sv.pendingMu.Lock()
+	n := sv.readsPending[dir]
+	if n < maxPendingReads {
+		if sv.readsPending == nil {
+			sv.readsPending = map[string]int{}
+		}
+		sv.readsPending[dir]++
+	}
+	sv.pendingMu.Unlock()
+	if n >= maxPendingReads {
+		return nil, fmt.Errorf("the folder %s is not answering: %d earlier read(s) of it have not come back", dir, n)
 	}
 	type result struct {
 		data []byte
 		err  error
 	}
 	ch := make(chan result, 1)
-	sv.readsPending.Add(1)
 	go func() {
-		defer sv.readsPending.Add(-1)
+		defer sv.readDone(dir)
 		data, err := sv.cfg.ReadFile(path)
 		ch <- result{data, err}
 	}()
@@ -150,6 +161,15 @@ func (sv *Server) readFolderFile(path string) ([]byte, error) {
 		return r.data, r.err
 	case <-wait.C:
 		return nil, fmt.Errorf("%s could not be read within %s; it was left alone", filepath.Base(path), sv.cfg.ReadWait)
+	}
+}
+
+// readDone counts a read of a file in dir as come back.
+func (sv *Server) readDone(dir string) {
+	sv.pendingMu.Lock()
+	defer sv.pendingMu.Unlock()
+	if sv.readsPending[dir]--; sv.readsPending[dir] <= 0 {
+		delete(sv.readsPending, dir)
 	}
 }
 

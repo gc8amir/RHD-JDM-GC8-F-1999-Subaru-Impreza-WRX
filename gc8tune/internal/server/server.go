@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"gc8tune/internal/autotune"
@@ -48,7 +47,7 @@ type Config struct {
 	Token         string                              // secret the browser must present; generated when empty
 	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
 	WatchInterval time.Duration                       // how often the log folder is looked at
-	LinkWait      time.Duration                       // how long Disconnect waits for the live link to let go of its port
+	LinkWait      time.Duration                       // how long Disconnect, or a request for the trouble codes, waits for the live link to let go of its port
 	ReadWait      time.Duration                       // how long a file of the watched folder may take to read
 	ReadFile      func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
 	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
@@ -65,9 +64,11 @@ type Server struct {
 	// a time. It is taken before mu and before the link's own lock, never
 	// after them.
 	linkMu sync.Mutex
-	// readsPending counts reads of the watched folder that have not come
-	// back from the disk yet.
-	readsPending atomic.Int32
+	// readsPending counts, for each folder, the reads of its files that have
+	// not come back from the disk yet. A folder that stopped answering holds
+	// up the reads of that folder only.
+	pendingMu    sync.Mutex
+	readsPending map[string]int
 	done         chan struct{}
 	mux          *http.ServeMux
 }
@@ -99,7 +100,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.LinkWait <= 0 {
 		cfg.LinkWait = 5 * time.Second
 	}
-	sv := &Server{cfg: cfg, s: newSession(), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
+	sv := &Server{cfg: cfg, s: newSession(nil), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
 	sv.watch = &watcher{Dir: cfg.WatchDir, stamps: map[string]fileStamp{}, done: map[string]fileStamp{}}
 	sv.routes()
 	go sv.watchLoop()
@@ -488,6 +489,7 @@ func (sv *Server) hTune(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, err.Error())
 		return
 	}
+	sv.showTune()
 	writeJSON(w, 200, sv.state())
 }
 
@@ -570,8 +572,10 @@ func (sv *Server) hDemo(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	sv.s = newSession()
-	if err := sv.s.loadTune("current", "demo-current.tune", cur); err != nil {
+	sv.s = newSession(sv.s)
+	err = sv.s.loadTune("current", "demo-current.tune", cur)
+	sv.showTune()
+	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
@@ -1159,7 +1163,7 @@ func (sv *Server) hRecord(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) hCodes(w http.ResponseWriter, r *http.Request) {
-	codes, err := sv.live.readCodes()
+	codes, err := sv.live.readCodes(sv.cfg.LinkWait)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

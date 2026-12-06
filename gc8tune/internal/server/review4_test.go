@@ -81,111 +81,137 @@ func draftFiles(t *testing.T, a *app) (names []string) {
 // a screen that shows the draft as it is. Two windows on the same program
 // are the usual way to get a screen that does not: one of them is then out
 // of date until it asks for something.
+//
+// The other window can have changed the draft by an edit, or by loading the
+// demonstration and opening the tune again. The demonstration starts a new
+// session; the revisions of the draft go on from where they were, so the
+// revision the first window was drawn from does not come round again after
+// as many steps as that window had seen.
 func TestStepFromAScreenThatIsOutOfDateIsRefused(t *testing.T) {
-	a := newApp(t)
-	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
-	a.must("POST", "/api/edit", map[string]any{"mapId": "rev_limit", "cells": []map[string]any{{"r": 0, "c": 0, "v": 7000.0}}}, nil)
-
-	// Window A draws the Review screen: one changed cell, nothing serious.
-	var shown lintView
-	a.must("GET", "/api/lint", nil, &shown)
-	var diff struct {
-		Maps []struct {
-			ID    string            `json:"id"`
-			Cells []json.RawMessage `json:"cells"`
-		} `json:"maps"`
-		Rev int `json:"rev"`
-	}
-	a.must("GET", "/api/diff", nil, &diff)
-	if len(diff.Maps) != 1 || len(diff.Maps[0].Cells) != 1 || len(shown.serious()) != 0 || diff.Rev != shown.Rev || shown.Rev != a.rev() {
-		t.Fatalf("window A: %d maps, serious %v, revisions %d and %d, state %d", len(diff.Maps), shown.serious(), diff.Rev, shown.Rev, a.rev())
-	}
-
-	// Window B adds 2.5 degrees to nine cells of the base spark map.
 	var block [][2]int
 	for r := 9; r <= 11; r++ {
 		for c := 11; c <= 13; c++ {
 			block = append(block, [2]int{r, c})
 		}
 	}
-	addTo(t, a, "base_spark_mt", block, 2.5)
-	var before testMap
-	a.must("GET", "/api/map?id=base_spark_mt", nil, &before)
-	now := a.rev()
-	if now == shown.Rev {
-		t.Fatal("the edit did not change the revision of the draft")
-	}
-
-	// Every step window A can still ask for is refused, changes nothing,
-	// and comes back with the state to draw.
-	steps := []struct {
-		name string
-		path string
-		body map[string]any
+	for _, way := range []struct {
+		name    string
+		windowB func(t *testing.T, a *app)
+		changes int // cells in which the draft of window B differs from the current tune
 	}{
-		{"write", "/api/draft/write", map[string]any{"name": "from-window-a"}},
-		{"edit", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 9, "c": 11, "v": 20.0}}}},
-		{"step up", "/api/edit", map[string]any{"mapId": "base_spark_mt", "nudge": 1, "cells": []map[string]any{{"r": 9, "c": 11, "v": 0}}}},
-		{"undo", "/api/undo", map[string]any{}},
-		{"redo", "/api/redo", map[string]any{}},
-		{"revert", "/api/revert", map[string]any{"mapId": "base_spark_mt"}},
-		{"accept", "/api/autotune/apply", map[string]any{"module": "maf", "run": 1}},
-	}
-	for _, old := range []any{shown.Rev, nil, -1, now + 1} {
-		for _, s := range steps {
-			body := map[string]any{}
-			for k, v := range s.body {
-				body[k] = v
-			}
-			label := fmt.Sprintf("%s with revision %v", s.name, old)
-			if old == nil {
-				// No revision at all: the helper would put the current one
-				// in, so the body goes as text.
-				raw, _ := json.Marshal(body)
-				var ans staleAnswer
-				if code := a.call("POST", s.path, json.RawMessage(raw), &ans); code != 409 || !ans.Stale || ans.State == nil || !strings.Contains(ans.Error, "does not say which state") {
-					t.Errorf("%s: %d %+v", label, code, ans)
-				}
-				continue
-			}
-			body["rev"] = old
-			var ans staleAnswer
-			code := a.call("POST", s.path, body, &ans)
-			if code != 409 || !ans.Stale || !strings.Contains(ans.Error, "changed since this screen was drawn") {
-				t.Errorf("%s: %d %q", label, code, ans.Error)
-				continue
-			}
-			if ans.State == nil || ans.State.Draft.Rev != now || ans.State.Draft.Changes != 19 {
-				t.Errorf("%s: the answer does not carry the state to draw: %+v", label, ans.State)
-			}
-		}
-	}
-	if got := a.rev(); got != now {
-		t.Errorf("the refused steps moved the draft from revision %d to %d", now, got)
-	}
-	var after testMap
-	a.must("GET", "/api/map?id=base_spark_mt", nil, &after)
-	if fmt.Sprint(after.Draft.Text) != fmt.Sprint(before.Draft.Text) {
-		t.Error("a refused step changed the base spark map")
-	}
-	if names := draftFiles(t, a); len(names) != 0 {
-		t.Errorf("a refused write left files: %v", names)
-	}
+		// Window B adds 2.5 degrees to nine cells of the base spark map.
+		{"an edit in window B", func(t *testing.T, a *app) {
+			addTo(t, a, "base_spark_mt", block, 2.5)
+		}, 19},
+		// Window B loads the demonstration, opens the same tune again and
+		// makes the same change: three steps, as many as window A had seen.
+		{"the demonstration in window B", func(t *testing.T, a *app) {
+			a.must("POST", "/api/demo", nil, nil)
+			a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+			addTo(t, a, "base_spark_mt", block, 2.5)
+		}, 18},
+	} {
+		t.Run(way.name, func(t *testing.T) {
+			a := newApp(t)
+			a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+			a.must("POST", "/api/edit", map[string]any{"mapId": "rev_limit", "cells": []map[string]any{{"r": 0, "c": 0, "v": 7000.0}}}, nil)
+			a.must("POST", "/api/edit", map[string]any{"mapId": "rev_limit", "cells": []map[string]any{{"r": 0, "c": 0, "v": 7050.0}}}, nil)
 
-	// From a screen that shows the draft as it is, the same write goes
-	// through, and the file holds what that screen lists.
-	a.must("GET", "/api/lint", nil, &shown)
-	var wr struct {
-		Result struct {
-			Draft struct {
-				Path  string `json:"path"`
-				Cells int    `json:"cells"`
-			} `json:"draft"`
-		} `json:"result"`
-	}
-	a.must("POST", "/api/draft/write", map[string]any{"name": "from-window-a", "rev": shown.Rev, "ack": true, "ackKey": shown.AckKey}, &wr)
-	if wr.Result.Draft.Cells != 19 {
-		t.Errorf("the written draft holds %d changed cells, want 19", wr.Result.Draft.Cells)
+			// Window A draws the Review screen: one changed cell, nothing serious.
+			var shown lintView
+			a.must("GET", "/api/lint", nil, &shown)
+			var diff struct {
+				Maps []struct {
+					ID    string            `json:"id"`
+					Cells []json.RawMessage `json:"cells"`
+				} `json:"maps"`
+				Rev int `json:"rev"`
+			}
+			a.must("GET", "/api/diff", nil, &diff)
+			if len(diff.Maps) != 1 || len(diff.Maps[0].Cells) != 1 || len(shown.serious()) != 0 || diff.Rev != shown.Rev || shown.Rev != a.rev() {
+				t.Fatalf("window A: %d maps, serious %v, revisions %d and %d, state %d", len(diff.Maps), shown.serious(), diff.Rev, shown.Rev, a.rev())
+			}
+
+			way.windowB(t, a)
+			var before testMap
+			a.must("GET", "/api/map?id=base_spark_mt", nil, &before)
+			now := a.rev()
+			if now == shown.Rev {
+				t.Errorf("after %s the draft stands at revision %d, the revision window A was drawn from; its steps would be taken for steps from a screen that shows the draft as it is", way.name, now)
+			}
+
+			// Every step window A can still ask for is refused, changes nothing,
+			// and comes back with the state to draw.
+			steps := []struct {
+				name string
+				path string
+				body map[string]any
+			}{
+				{"write", "/api/draft/write", map[string]any{"name": "from-window-a"}},
+				{"edit", "/api/edit", map[string]any{"mapId": "base_spark_mt", "cells": []map[string]any{{"r": 9, "c": 11, "v": 20.0}}}},
+				{"step up", "/api/edit", map[string]any{"mapId": "base_spark_mt", "nudge": 1, "cells": []map[string]any{{"r": 9, "c": 11, "v": 0}}}},
+				{"undo", "/api/undo", map[string]any{}},
+				{"redo", "/api/redo", map[string]any{}},
+				{"revert", "/api/revert", map[string]any{"mapId": "base_spark_mt"}},
+				{"accept", "/api/autotune/apply", map[string]any{"module": "maf", "run": 1}},
+			}
+			for _, old := range []any{shown.Rev, nil, -1, now + 1} {
+				for _, s := range steps {
+					body := map[string]any{}
+					for k, v := range s.body {
+						body[k] = v
+					}
+					label := fmt.Sprintf("%s with revision %v", s.name, old)
+					if old == nil {
+						// No revision at all: the helper would put the current one
+						// in, so the body goes as text.
+						raw, _ := json.Marshal(body)
+						var ans staleAnswer
+						if code := a.call("POST", s.path, json.RawMessage(raw), &ans); code != 409 || !ans.Stale || ans.State == nil || !strings.Contains(ans.Error, "does not say which state") {
+							t.Errorf("%s: %d %+v", label, code, ans)
+						}
+						continue
+					}
+					body["rev"] = old
+					var ans staleAnswer
+					code := a.call("POST", s.path, body, &ans)
+					if code != 409 || !ans.Stale || !strings.Contains(ans.Error, "changed since this screen was drawn") {
+						t.Errorf("%s, sent from window A after %s: answered %d %q, not refused as out of date", label, way.name, code, ans.Error)
+						continue
+					}
+					if ans.State == nil || ans.State.Draft.Rev != now || ans.State.Draft.Changes != way.changes {
+						t.Errorf("%s: the answer does not carry the state to draw: %+v", label, ans.State)
+					}
+				}
+			}
+			if got := a.rev(); got != now {
+				t.Errorf("the refused steps moved the draft from revision %d to %d", now, got)
+			}
+			var after testMap
+			a.must("GET", "/api/map?id=base_spark_mt", nil, &after)
+			if fmt.Sprint(after.Draft.Text) != fmt.Sprint(before.Draft.Text) {
+				t.Error("a refused step changed the base spark map")
+			}
+			if names := draftFiles(t, a); len(names) != 0 {
+				t.Fatalf("a refused write left files: %v", names)
+			}
+
+			// From a screen that shows the draft as it is, the same write goes
+			// through, and the file holds what that screen lists.
+			a.must("GET", "/api/lint", nil, &shown)
+			var wr struct {
+				Result struct {
+					Draft struct {
+						Path  string `json:"path"`
+						Cells int    `json:"cells"`
+					} `json:"draft"`
+				} `json:"result"`
+			}
+			a.must("POST", "/api/draft/write", map[string]any{"name": "from-window-a", "rev": shown.Rev, "ack": true, "ackKey": shown.AckKey}, &wr)
+			if wr.Result.Draft.Cells != way.changes {
+				t.Errorf("the written draft holds %d changed cells, want %d", wr.Result.Draft.Cells, way.changes)
+			}
+		})
 	}
 }
 
@@ -260,6 +286,28 @@ func TestAcceptIsForTheResultTheScreenShowed(t *testing.T) {
 	// A request for an analysis that was never run still gets the plain answer.
 	if code, msg := a.errorOf("POST", "/api/autotune/apply", map[string]any{"module": "fuel"}); code != 422 || !strings.Contains(msg, "run the analysis first") {
 		t.Errorf("accept without a result: %d %q", code, msg)
+	}
+
+	// Window B loads the demonstration again, which starts a new session,
+	// and runs the analysis over one drive there. Window A still shows its
+	// first result. The numbers go on from where they were, so neither its
+	// revision nor its result number names anything in the new session, and
+	// its accept is refused.
+	revBefore := a.rev()
+	a.must("POST", "/api/demo", nil, nil)
+	a.must("POST", "/api/autotune/run", map[string]any{"module": "maf", "logs": []int{st.Logs[0].ID}}, nil)
+	var shownC runView
+	a.must("GET", "/api/autotune/proposal?module=maf", nil, &shownC)
+	if shownC.View.Run == shownA.View.Run || shownC.View.Run == shownB.View.Run {
+		t.Errorf("after the demonstration was loaded again the new result is number %d; the results before were numbers %d and %d", shownC.View.Run, shownA.View.Run, shownB.View.Run)
+	}
+	if shownC.View.Rev <= revBefore {
+		t.Errorf("after the demonstration was loaded again the draft is at revision %d; it was at revision %d before", shownC.View.Rev, revBefore)
+	}
+	raw, _ := json.Marshal(map[string]any{"module": "maf", "rev": shownA.View.Rev, "run": shownA.View.Run})
+	var ans staleAnswer
+	if code := a.call("POST", "/api/autotune/apply", json.RawMessage(raw), &ans); code != 409 || !ans.Stale {
+		t.Errorf("\"Accept everything\" from window A (revision %d, result %d), drawn before the demonstration was loaded again: answered %d %q, not refused as out of date", shownA.View.Rev, shownA.View.Run, code, ans.Error)
 	}
 }
 

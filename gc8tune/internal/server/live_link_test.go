@@ -1,7 +1,12 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -302,5 +307,319 @@ func TestPortThatCannotBeOpened(t *testing.T) {
 	}
 	a.must("POST", "/api/live/connect", map[string]any{"port": "COM4"}, nil)
 	waitLink(t, a, "COM4", func(s linkStatus) bool { return s.State == "on" && s.Port == "COM4" && s.Polls >= 2 })
+	a.must("POST", "/api/live/disconnect", nil, nil)
+}
+
+// streamEvent is one event of the live stream, as a page receives it.
+type streamEvent struct {
+	Name string
+	Data string
+}
+
+// followStream follows the live stream the way a page does and hands its
+// events over until the test ends.
+func followStream(t *testing.T, a *app) <-chan streamEvent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "GET", a.ts.URL+"/api/live/stream?t=test-token", nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(cancel)
+	out := make(chan streamEvent, 4096)
+	go func() {
+		defer resp.Body.Close()
+		defer close(out)
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		var ev streamEvent
+		for sc.Scan() {
+			line := sc.Text()
+			switch {
+			case strings.HasPrefix(line, "event: "):
+				ev.Name = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				ev.Data += strings.TrimPrefix(line, "data: ")
+			case line == "" && ev.Name != "":
+				select {
+				case out <- ev:
+				default:
+				}
+				ev = streamEvent{}
+			}
+		}
+	}()
+	return out
+}
+
+// streamStatus is what a status event of the stream says.
+type streamStatus struct {
+	State         string `json:"state"`
+	ROMCheck      string `json:"romCheck"`
+	ROMNote       string `json:"romNote"`
+	Recording     bool   `json:"recording"`
+	LastRecording *struct {
+		Samples int    `json:"samples"`
+		Saved   string `json:"saved"`
+		Note    string `json:"note"`
+	} `json:"lastRecording"`
+}
+
+// drain throws away the events that have arrived so far.
+func drain(events <-chan streamEvent) {
+	for {
+		select {
+		case _, ok := <-events:
+			if !ok {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+// statusEvent waits for a status event that satisfies ok.
+func statusEvent(events <-chan streamEvent, within time.Duration, ok func(streamStatus) bool) (streamStatus, bool) {
+	deadline := time.After(within)
+	for {
+		select {
+		case ev, open := <-events:
+			if !open {
+				return streamStatus{}, false
+			}
+			var st streamStatus
+			if ev.Name == "status" && json.Unmarshal([]byte(ev.Data), &st) == nil && ok(st) {
+				return st, true
+			}
+		case <-deadline:
+			return streamStatus{}, false
+		}
+	}
+}
+
+// The firmware id the ECU reports is compared with the tune that is open as
+// the current tune whenever the status of the link is read, not once when
+// the link comes up: a tune can be opened, or another one opened in its
+// place, while the link is up. A window that shows the Live screen is told
+// by a status event.
+func TestROMIdIsComparedWithTheTuneThatIsOpenNow(t *testing.T) {
+	own := plainTune()
+	rom := `".rom_id": "` + defSet.Rom + `"`
+	if !bytes.Contains(own, []byte(rom)) {
+		t.Fatalf("the test tune does not carry %s", rom)
+	}
+	// The same tune saved for another firmware build.
+	other := bytes.Replace(own, []byte(rom), []byte(`".rom_id": "1604680499"`), 1)
+
+	a := newAppWithCar(t)
+	events := followStream(t, a)
+	connectAndWait(t, a, testCarPort)
+	type romView struct {
+		ROMID    string `json:"romId"`
+		ROMCheck string `json:"romCheck"`
+		ROMNote  string `json:"romNote"`
+	}
+	check := func(after, want string) {
+		t.Helper()
+		var st romView
+		a.must("GET", "/api/live/status", nil, &st)
+		var full struct {
+			Live romView `json:"live"`
+		}
+		a.must("GET", "/api/state", nil, &full)
+		for _, got := range []struct {
+			where string
+			v     romView
+		}{{"the status of the link", st}, {"the state the page draws from", full.Live}} {
+			if got.v.ROMCheck != want {
+				t.Errorf("after %s, %s compares the ECU's firmware id %s with the open tune as %q (%q); want %q", after, got.where, got.v.ROMID, got.v.ROMCheck, got.v.ROMNote, want)
+			}
+			if want == "mismatch" && !strings.Contains(got.v.ROMNote, "1604680499") {
+				t.Errorf("after %s, %s does not name the firmware id of the open tune: %q", after, got.where, got.v.ROMNote)
+			}
+		}
+	}
+	check("connecting with no tune open", "none")
+	for _, step := range []struct {
+		what string
+		do   func()
+		want string
+	}{
+		{"opening a tune for another firmware build", func() { a.must("POST", "/api/tune?slot=current", other, nil) }, "mismatch"},
+		{"opening the tune for this firmware build in its place", func() { a.must("POST", "/api/tune?slot=current", own, nil) }, "match"},
+		{"opening the tune for another firmware build again", func() { a.must("POST", "/api/tune?slot=current", other, nil) }, "mismatch"},
+		{"loading the demonstration", func() { a.must("POST", "/api/demo", nil, nil) }, "match"},
+	} {
+		drain(events)
+		step.do()
+		check(step.what, step.want)
+		if _, ok := statusEvent(events, 3*time.Second, func(s streamStatus) bool { return s.ROMCheck == step.want }); !ok {
+			t.Errorf("after %s no status event on the stream says %q: a second window on the Live screen goes on showing the comparison with the tune that was open before", step.what, step.want)
+		}
+	}
+	a.must("POST", "/api/live/disconnect", nil, nil)
+}
+
+// stuckPort is a simulated ECU behind a port whose writes can stop coming
+// back, as a write to a serial port can when the Bluetooth link behind it is
+// gone. A stuck write stays stuck until the test lets it go, whether the port
+// is closed or not: what a real port does then was not examined on hardware,
+// and the next link must not depend on it.
+type stuckPort struct {
+	*ssm.SimECU
+	stuck   atomic.Bool
+	waiting atomic.Int32 // writes that got stuck
+	closed  atomic.Int32
+	letGo   chan struct{}
+	once    sync.Once
+}
+
+func newStuckPort() *stuckPort {
+	p := &stuckPort{SimECU: ssm.NewSimECU(), letGo: make(chan struct{})}
+	p.Echo = true
+	return p
+}
+
+func (p *stuckPort) Write(b []byte) (int, error) {
+	if p.stuck.Load() {
+		p.waiting.Add(1)
+		<-p.letGo
+	}
+	return p.SimECU.Write(b)
+}
+
+func (p *stuckPort) Close() error {
+	p.closed.Add(1)
+	return p.SimECU.Close()
+}
+
+// stick makes the next request written to the port stay on the wire, and
+// waits until one does.
+func (p *stuckPort) stick(t *testing.T, name string) {
+	t.Helper()
+	p.stuck.Store(true)
+	if !within(5*time.Second, func() bool { return p.waiting.Load() > 0 }) {
+		t.Fatalf("set-up: no request was written to %s", name)
+	}
+}
+
+// release lets every stuck write go on.
+func (p *stuckPort) release() { p.once.Do(func() { close(p.letGo) }) }
+
+// within reports whether ok becomes true within d.
+func within(d time.Duration, ok func() bool) bool {
+	deadline := time.Now().Add(d)
+	for !ok() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+// codesWithin asks for the trouble codes and waits at most d for the answer.
+// It returns the status of the answer (0 when none came) and the message of
+// a refusal.
+func codesWithin(a *app, d time.Duration) (int, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", a.ts.URL+"/api/live/codes", nil)
+	if err != nil {
+		return 0, err.Error()
+	}
+	req.Header.Set("X-GC8-Token", "test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, ""
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Error string `json:"error"`
+	}
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out.Error
+}
+
+// A request that does not come back holds the lock of its link's port.
+// Disconnect gives up on such a reader after LinkWait. The link connected
+// next must not wait for it: it reads, and its trouble codes can be read.
+// The port of the reader that was given up is closed, so that it can be
+// opened again.
+func TestRequestThatDoesNotComeBackHoldsUpNothingOfTheNextLink(t *testing.T) {
+	ports := map[string]*stuckPort{"COM7": newStuckPort(), "COM8": newStuckPort()}
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 300 * time.Millisecond
+		cfg.OpenPort = func(name string) (ssm.Port, error) {
+			if p := ports[name]; p != nil {
+				return p, nil
+			}
+			return nil, os.ErrNotExist
+		}
+	})
+	// Registered after the app's own clean-up, so it runs first.
+	t.Cleanup(func() {
+		for _, p := range ports {
+			p.release()
+		}
+	})
+	first := ports["COM7"]
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7"}, nil)
+	waitLink(t, a, "the first link", func(s linkStatus) bool { return s.State == "on" && s.Polls >= 2 })
+	first.stick(t, "COM7")
+	var st linkStatus
+	a.must("POST", "/api/live/disconnect", nil, &st)
+	if st.State != "off" {
+		t.Fatalf("set-up: after Disconnect the link reads %+v", st)
+	}
+	if !within(time.Second, func() bool { return first.closed.Load() > 0 }) {
+		t.Error("Disconnect gave up on a reader whose request does not come back and left its port open: that port cannot be connected again")
+	}
+
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM8"}, nil)
+	if !within(3*time.Second, func() bool {
+		st = linkStatus{}
+		a.must("GET", "/api/live/status", nil, &st)
+		return st.State == "on" && st.Polls >= 2
+	}) {
+		t.Errorf("the link connected next has read nothing in 3 s (%+v): it waits for the request of the link before it, which does not come back", st)
+	}
+	if code, msg := codesWithin(a, 2*time.Second); code != 200 {
+		t.Errorf("\"Read trouble codes\" on the link connected next: answered %d %q (0 is no answer in 2 s), not the codes", code, msg)
+	}
+	a.must("POST", "/api/live/disconnect", nil, nil)
+}
+
+// "Read trouble codes" waits for the request on the wire. When that request
+// does not come back, it waits no longer than Disconnect would, and the
+// answer says why the codes were not read.
+func TestTroubleCodesAreNotWaitedForBehindARequestThatDoesNotComeBack(t *testing.T) {
+	port := newStuckPort()
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 300 * time.Millisecond
+		cfg.OpenPort = func(string) (ssm.Port, error) { return port, nil }
+	})
+	t.Cleanup(port.release) // runs before the app's own clean-up
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7"}, nil)
+	waitLink(t, a, "the link", func(s linkStatus) bool { return s.State == "on" && s.Polls >= 2 })
+	if code, msg := codesWithin(a, 2*time.Second); code != 200 {
+		t.Fatalf("set-up: trouble codes on a link that answers: %d %q", code, msg)
+	}
+	port.stick(t, "COM7")
+	t0 := time.Now()
+	code, msg := codesWithin(a, 2*time.Second)
+	switch {
+	case code == 0:
+		t.Errorf("\"Read trouble codes\" behind a request that does not come back has not answered after %v: it waits for that request without a limit", time.Since(t0).Round(time.Millisecond))
+	case code != 422 || !strings.Contains(msg, "has not come back"):
+		t.Errorf("\"Read trouble codes\" behind a request that does not come back: answered %d %q, not a refusal that says why", code, msg)
+	}
 	a.must("POST", "/api/live/disconnect", nil, nil)
 }

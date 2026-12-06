@@ -200,6 +200,75 @@ func TestWatchedFolderThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// The reads that have not come back are counted for each folder. When the
+// owner gives up on a folder that stopped answering and chooses another, the
+// files of the new folder are read, by the watcher and on request. The
+// message about the folder that does not answer names it.
+func TestFolderThatStoppedAnsweringHoldsUpNoOtherFolder(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "share-that-is-gone")
+	stuck := make(chan struct{})
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ReadWait = 100 * time.Millisecond
+		cfg.ReadFile = func(path string) ([]byte, error) {
+			if filepath.Dir(path) == gone {
+				<-stuck
+			}
+			return readLog(path)
+		}
+	})
+	t.Cleanup(func() { close(stuck) }) // runs before the app's own clean-up
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.must("POST", "/api/watch", map[string]any{"dir": gone, "on": true}, nil)
+	time.Sleep(60 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(gone, "drive.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var wv watchView
+	if !within(10*time.Second, func() bool {
+		wv = watchView{}
+		a.must("GET", "/api/watch", nil, &wv)
+		return strings.Contains(wv.Watch.Error, "not answering")
+	}) {
+		t.Fatalf("set-up: the folder that stopped answering was never reported: %q", wv.Watch.Error)
+	}
+	if !strings.Contains(wv.Watch.Error, gone) {
+		t.Errorf("the message about the folder that does not answer does not say which folder that is: %q", wv.Watch.Error)
+	}
+
+	local := filepath.Join(a.dir, "local-logs")
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "today.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.must("POST", "/api/watch", map[string]any{"dir": local, "on": true}, nil)
+	if code, msg := a.errorOf("POST", "/api/watch/import", map[string]any{"name": "today.csv"}); code != 200 {
+		t.Errorf("\"Open\" on a file of the folder chosen in place of the one that stopped answering: answered %d %q", code, msg)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(local, "new-drive.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !within(3*time.Second, func() bool {
+		var st testState
+		a.must("GET", "/api/state", nil, &st)
+		for _, l := range st.Logs {
+			if l.Name == "new-drive.csv" {
+				return true
+			}
+		}
+		return false
+	}) {
+		wv = watchView{}
+		a.must("GET", "/api/watch", nil, &wv)
+		t.Errorf("in 3 s the watcher has not opened a new file of the folder chosen in place of the one that stopped answering: imported %d, message %q", wv.Watch.Imported, wv.Watch.Error)
+	}
+}
+
 // A file of a few megabytes with very many columns is refused before it can
 // take the memory of a file a thousand times its size, and the answers that
 // carry the state stay small.

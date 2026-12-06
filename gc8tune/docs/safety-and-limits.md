@@ -33,6 +33,7 @@ Short version:
 
 - Every step that changes the draft or writes it (an edit, a paste, a step up or down, undo, redo, revert, accepting suggestions, writing the draft) names the state of the draft the screen was drawn from. If the draft has changed since, for example in a second window or tab of the program, the step is refused: nothing is changed, nothing is written, a message says so, and the screen is drawn again with the draft as it is. A request that does not name a state at all is refused in the same way.
 - Accepting suggestions also names the result of the analysis that the screen showed. Accepting sends the positions of cells, not their values, so if the analysis was run again since (in another window, or over other logs), the values that would go into those cells are not the ones on that screen. Such an accept is refused, and the screen is drawn again with the result the program holds.
+- The states of the draft and the results of the analyses are numbered for as long as the program runs. Loading the demonstration does not start the numbers again, so a window drawn before it cannot name a draft or a result made after it.
 
 **Suggestions from the analyses**
 
@@ -60,15 +61,15 @@ Short version:
 - The demonstration tune can never be written.
 - When a tune of your own is opened as the current tune, the demonstration's made-up reference and its simulated drives are closed with it. A reference or a log you opened yourself stays.
 - A recording of the simulated car (the stand-in on the Live screen) is treated as one of the demonstration's drives: its name and first note say that it is made up, it is never saved to a file, it is closed when a tune of your own is opened, and while a tune of your own is open the simulated car is not recorded at all. A recording from a real port that cannot be saved is still opened, with a message and a note that no file holds it.
-- There is one live link at a time. Connecting and disconnecting are done one after the other, and a background reader that has been disconnected or replaced closes its port and stops: it cannot change the status shown, add rows to a recording or keep sending read requests. A recording that is running when the link ends, including by a fault on the link, is saved.
-- What became of a recording is stated however it ended: in the answer to "Stop", and in the status of the link (and the program's console window) when it ended with the link or with the program. A recording that could not be written to a file is opened from memory and marked as lost when the program ends; a file that could only be written in part is removed.
+- There is one live link at a time. Connecting and disconnecting are done one after the other, and a background reader that has been disconnected or replaced closes its port and stops: it cannot change the status shown, add rows to a recording or keep sending read requests. A reader whose request does not come back (a write to a port whose Bluetooth link is gone can block) is waited for 5 seconds. Then its port is closed, and the link connected next does not wait for it; reading the trouble codes waits no longer than that either. What a real port does with a request that is stuck when the port is closed was not checked on hardware. A recording that is running when the link ends, including by a fault on the link, is saved.
+- What became of a recording is stated however it ended: in the answer to "Stop", and in the status of the link (and the program's console window) when it ended with the link or with the program. Every window that shows the Live screen is told when a recording starts and when it ends. A "Stop" that comes before two readings have arrived ends the recording as well; nothing is kept, and the answer says so. A recording that could not be written to a file is opened from memory and marked as lost when the program ends; a file that could only be written in part is removed.
 - A draft with a serious warning from the checks is written only after you confirm that you have read the warnings. The confirmation counts for the draft it was given for, compared with the current tune and the reference that were open at that moment. If one cell of the draft changes afterwards, or another reference is opened, or the reference is closed, the tick is cleared and the write is refused until you confirm again. That holds even when the warnings read exactly as before: a draft can be made worse without one sentence of its warnings changing.
 - A draft whose axis breakpoints are out of order, where the current tune has them in order, is not written at all. The program refuses every edit that would cause this, so it should not arise; the writer checks it all the same.
 
 **The live link**
 
 - The program sends two kinds of request: identify, and read addresses. The code has no request that writes memory, clears codes or starts a flash.
-- The ROM id the ECU reports is compared with the open tune, and a mismatch is shown.
+- The ROM id the ECU reports is compared with the tune that is open as the current tune, and a mismatch is shown. The comparison follows the open tune: a tune opened while the link is up, in place of another one or where none was open, is compared as soon as it is open.
 
 **The local web page**
 
@@ -78,7 +79,7 @@ Short version:
 
 - A log may be up to 128 MB, have up to 512 columns and hold up to 20 million values. A log with more columns is refused. One with more values is cut at a whole row, and its notes say how many rows were read; what follows is in no analysis.
 - From the log folder only plain files ending in `.csv` are listed and opened. A link, a pipe or a device with such a name is left alone, so a name in that folder cannot lead to a file somewhere else.
-- The folder is read without holding up the rest of the program. If it does not answer (a network share that is gone), the wait for a file ends after 30 seconds, the Start screen says so, and after three reads that have not come back the folder is not asked again until one does. Nothing in the folder is changed.
+- The folder is read without holding up the rest of the program. If it does not answer (a network share that is gone), the wait for a file ends after 30 seconds, the Start screen says so, and after three reads that have not come back the folder is not asked again until one does. These reads are counted for each folder: the message names the folder that does not answer, and another folder chosen in its place is read as usual. Nothing in the folder is changed.
 
 ## The checks on the draft
 

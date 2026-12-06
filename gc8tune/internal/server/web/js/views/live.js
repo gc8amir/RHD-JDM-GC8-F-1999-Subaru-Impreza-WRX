@@ -90,7 +90,15 @@ export default {
 
     async function record(on) {
       const r = await app.run(() => api.post('/api/live/record', { on }));
-      if (!r) return;
+      if (!r) {
+        // The request was refused or failed, and the message says why. What
+        // the link is doing now is asked for, not assumed: a recording may
+        // have been started or stopped in another window, or have ended
+        // with the request that failed.
+        await app.refresh().catch(() => {});
+        if (!dead) drawAll();
+        return;
+      }
       if (on) { app.state.live = r.live; drawRecord(); return; }
       app.setState(r.state);
       if (!r.log) {
