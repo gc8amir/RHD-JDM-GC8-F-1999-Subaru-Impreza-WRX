@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 14:47 UTC.
+Last updated: 2026-12-06, 17:35 UTC.
 
 ## Progress
 
-**About 95 % (estimate).** The figure is points done out of points in the
+**About 86 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -47,10 +47,14 @@ is worked out again; the change is noted under the table.
 | 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
 | 7l. Found while fixing 7c-5 (D): the suggestions of a result were still accepted after a log it was worked out from had been read again (its file in the log folder had grown) | 1 | done (commit `7e97743`; a follow-up on the page in commit `f16d24b`) |
 | 7m. Found while fixing 7l: a result did not say which logs it was worked out from (the ticks beside the logs can change after a run) | 1 | done (commit `bbb220d`) |
+| 7n. Found by the independent check of the ignition fixes (the run of 2026-12-06 that was cut off; its notes and one failing test survived): knock retard on a row that holds no engine channel at all was seen by nothing and timing was restored; the advance multiplier was not read on rows that cannot be placed | 1 | done (commit `85bbed9`) |
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **155** | **147 done** |
+| 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | open |
+| 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | running (run `wf_094d0aca-29b`, started at 17:26 UTC) |
+| 13. Build what the comparison shows to be worth having, each part with tests, documents and a browser check | 12 | a guess until the comparison is in |
+| **Total** | **172** | **148 done** |
 
 Changes to the plan:
 
@@ -173,6 +177,19 @@ Changes to the plan:
   was added as a new line 7m of 1 point, done: a result names the
   logs it was worked out from. The total went from 154 to 155, and
   147 points are done: 95 %. Without the new line: 146 of 154, 95 %.
+- 2026-12-06, 17:35 UTC. Three things changed the plan.
+  (a) The run of the four independent checkers was ended by the usage
+  limit without a report. The ignition checker had saved one defect
+  with its test; it showed on the current code and is fixed as a new
+  line 7n of 1 point, done. (b) The owner asked for something to hand
+  to an outside reviewer (Codex): a new step 11 of 1 point. (c) The
+  owner asked for a comparison with RomRaider, FastECU and similar
+  tuning software, so that the program has what the best of them
+  have: a new step 12 of 3 points for the comparison, and a new step
+  13 for building what it shows to be worth having. Step 13 is 12
+  points as a guess; it is sized when the comparison is in. The total
+  went from 155 to 172, and 148 points are done: 86 %. Without the
+  new steps 11 to 13 it would have been 148 of 156, 95 %.
 
 ## Done
 
@@ -727,6 +744,62 @@ current tune's text exactly.
    the same script again for the groups that did not report. What
    the checks confirm is fixed under line 7f-2 (3 points, a guess),
    and the total is recalculated if it comes to more.
+
+   **Outcome**: the run was ended by the account's usage limit after
+   about 17 minutes. No checker reported and no second agent ran.
+   What was left in the notes folders:
+
+   - `knock`: the suite on the untouched clone (clean), and one
+     defect with its failing test
+     (`scratchpad/check9/knock/repro/zz_c9_setaside_test.go.txt`).
+     It showed on the current code as well and is fixed (line 7n,
+     below).
+   - `server`: the suite and the race detector on the untouched
+     clone (both clean), and a reading of the live link for anything
+     that writes to the ECU (nothing found). No defect noted.
+   - `lint` and `wideband`: nothing.
+
+   The four checks **still have to be run to the end** (6b, 7f-2),
+   on the commit that then holds everything; since the clones of
+   this run were made, `f16d24b`, `bbb220d` and `85bbed9` came on
+   top. The script and its arguments are in `scratchpad/check9`
+   (`workflow.js`, `args.py`).
+
+   Found by that check (line 7n), fixed in commit `85bbed9`:
+
+   - [x] Knock retard on a row that holds no engine channel at all
+     was seen by nothing. The analyses set aside rows without engine
+     speed, load, airflow, MAF voltage and throttle, as a merged
+     wideband log leaves them. In a log with no throttle and no
+     airflow column, a row on which engine speed and load were not
+     read is such a row too, and the ignition analysis set it aside
+     before it counted the rows that cannot be placed. A minute of
+     quiet running with -4.2 deg of retard on three such rows gave
+     the cell 1.0 deg back and read "No knock to act on". With a
+     throttle column in the same log nothing was restored and the
+     result warned, as the documents promise. (the checker did not
+     get to rate it; here: medium, it needs a log without throttle
+     and airflow columns) Fixed: a row with a reading of knock
+     retard, fine knock learning or the advance multiplier is never
+     set aside by the ignition analysis. It counts as a row without
+     engine speed or load. The note on rows that were set aside says
+     which readings would have kept a row.
+   - [x] Seen while fixing it: the advance multiplier was read on
+     rows that can be placed only. A multiplier of 0.6 on rows
+     without engine speed or load brought no finding, with or
+     without a throttle column, and timing was restored. Fixed: it
+     is read on every row on which the engine may have been running.
+   - Tests: `knock_side_rows_test.go` (five kinds of rows, each with
+     and without a throttle column, and the two results have to be
+     the same; the case with two logs; a merged wideband log is still
+     analysed like the log it was made from) and a direct test of the
+     row helper in `logdata`. They fail on the commit before, except
+     the comparison of the merged log. Ten deliberate changes to the
+     new rules were tried one at a time: nine are noticed. The tenth
+     makes the airflow analysis keep rows with a knock reading, which
+     no statement covers. The whole suite passes on that commit.
+   - Not done for this line: a pass in a browser. The change is in
+     the analysis and its wording; the page shows findings as text.
 
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
@@ -1543,6 +1616,44 @@ current tune's text exactly.
    commit, with its SHA-256. The file is handed over directly and is not
    committed.
 3. **Final report** with everything listed under "Not verified" below.
+4. **Hand-over for an outside audit** (step 11). The owner asked on
+   2026-12-06 for something to give to Codex so that it can audit the
+   program. To do: a brief in this folder (`AUDIT.md`) that says what
+   the program promises, where the code and the tests of each promise
+   are, how to build and test, what earlier reviews found, what is not
+   verified, and how a finding should be reported (a failing test).
+   The owner gets the link to the branch. No pull request is opened
+   unless the owner asks for one.
+5. **Comparison with other tuning software** (steps 12 and 13). The
+   owner asked on 2026-12-06 to look at RomRaider, FastECU and similar
+   tuning software "to ensure this new program has the latest and
+   greatest".
+
+   - Step 12, running: run `wf_094d0aca-29b`, started at 17:26 UTC.
+     Seven agents: one lists what gc8tune has; RomRaider's editor,
+     RomRaider's logger and FastECU are read from their source (clones
+     outside this repository, at `/home/user/romraider/romraider`,
+     commit `8c74f43`, and `/home/user/miikasyvanen/fastecu`, commit
+     `2b78301`; both are GPL, nothing is copied from them); three
+     read the documentation of other tools on the web (other Subaru
+     and period-ECU tools; log analysis and auto-tune tools; the
+     editors professionals use). Then one agent works out what
+     gc8tune lacks and what is worth building, and one tries to
+     refute that list. Each keeps notes in `scratchpad/research/`
+     (`<name>.md`, `gaps.md`, `challenge.md`), so that a run that is
+     cut off leaves them behind. If it is cut off: start the same
+     script again with the run id (the surveys that finished are
+     reused), or read the notes.
+   - Step 13, not started: build what the comparison shows to be
+     worth having for this one car. The limits stay: the program
+     never writes to the ECU, nothing is copied from other tools or
+     from the vendor's files, every suggestion shows its evidence
+     and is accepted by hand. Each part gets tests, its place in the
+     documents and a pass in a browser. The line is 12 points as a
+     guess; the table is updated when the list is in.
+   - After step 13: the independent checks (item 1) are run on the
+     commit that holds the new parts as well, and the pass in a
+     browser is repeated on it.
 
 ## Not verified
 
