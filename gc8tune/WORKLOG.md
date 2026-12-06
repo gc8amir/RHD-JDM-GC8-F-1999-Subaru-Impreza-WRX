@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 14:29 UTC.
+Last updated: 2026-12-06, 14:31 UTC.
 
 ## Progress
 
@@ -705,6 +705,23 @@ current tune's text exactly.
    over as commits `04c7ea5` (E) and `a54ceb0` (D); the two things
    the notes name are fixed in commit `f486464`. The checks that did
    not run are still to be run (6b, 7f-2).
+
+   **Running since 2026-12-06, 14:31 UTC** (run `wf_0cb3dfaf-3ab`, on
+   commit `64ecbb8`): four checkers that had no part in the fixes,
+   two at a time, each in a fresh clone of that commit, each followed
+   by an agent that tries to refute what the checker reports. The
+   groups: `knock` (the ignition analysis and the time layout of the
+   import, with `d1aed37`), `server` (live link, recordings, log
+   folder, write gate, with `04c7ea5`, `a54ceb0`, `f486464` and
+   `7e97743`), `lint` (the checks on a draft), `wideband` (a lean
+   wideband reading in power mode). The script is
+   `scratchpad/check9/workflow_run.js`; each agent keeps notes and
+   its failing tests in `scratchpad/check9/<group>` (and
+   `<group>-refute`), so that a run that is cut off leaves them
+   behind. If it is cut off: read those notes folders, then start
+   the same script again for the groups that did not report. What
+   the checks confirm is fixed under line 7f-2 (3 points, a guess),
+   and the total is recalculated if it comes to more.
 
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
