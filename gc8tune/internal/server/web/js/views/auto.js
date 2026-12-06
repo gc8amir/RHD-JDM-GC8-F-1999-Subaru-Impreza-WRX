@@ -272,6 +272,15 @@ export default {
         rej.length ? h('table', { class: 'data left', style: { maxWidth: '520px' } }, h('tbody', null, rej.map(([reason, n]) => h('tr', null, h('td', { text: reason }), h('td', { class: 'num', text: n.toLocaleString('en-US') }), h('td', { class: 'num muted', text: (100 * n / s.total).toFixed(1) + ' %' }))))) : null);
     }
 
+    // The logs the result was worked out from, as they were then. The ticks
+    // in the first card say what the next run would use.
+    function fromLine(from) {
+      if (!from || !from.length) return null;
+      const since = { closed: '; closed since', 'read again': '; read again since' };
+      const one = (f) => `${f.name} (${f.samples.toLocaleString('en-US')} ${f.samples === 1 ? 'sample' : 'samples'}${since[f.now] || ''})`;
+      return h('p', { class: 'small muted', text: `Worked out from ${from.length === 1 ? '' : `${from.length} logs: `}${from.map(one).join(', ')}.` });
+    }
+
     const axisLabel = (axis, i) => (axis && axis.labels && axis.labels[i] !== undefined ? axis.labels[i] : String(i + 1));
     const axisTitle = (axis) => (axis ? axis.name + (axis.units ? ` (${axis.units})` : '') : '');
     function where(mv, r, c) {
@@ -591,6 +600,7 @@ export default {
             old ? h('button', { class: 'primary', disabled: busy, text: 'Run again', on: { click: run } }) : null),
           old ? h('div', { class: 'notice', style: { margin: '8px 0' } }, icon('warn'), h('div', { text: view.outdated })) : null,
           h('p', { text: p.summary || '' }),
+          fromLine(view.from),
           sampleLine(p.samples),
           (p.findings || []).length ? h('div', { style: { marginTop: '6px' } }, p.findings.map(findingRow)) : null);
         main.append(result);

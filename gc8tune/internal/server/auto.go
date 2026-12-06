@@ -33,10 +33,26 @@ type proposalView struct {
 	// accepted: a log it was worked out from has been read again since.
 	// Empty for a result that stands.
 	Outdated string `json:"outdated,omitempty"`
+	// From lists the logs this result was worked out from, as they were
+	// then, with what has become of each since. The ticks beside the logs
+	// on the screen say what the next run would use, not what this one did.
+	From []resultLog `json:"from"`
+}
+
+// resultLog is one of the logs a result was worked out from.
+type resultLog struct {
+	Name string `json:"name"`
+	// Samples is the number of samples the log held when the analysis read
+	// it, whatever it holds now.
+	Samples int `json:"samples"`
+	// Now is "open" for a log that is open as it was then, "read again"
+	// for one that was read again since (also when it was closed after
+	// that), and "closed" for one that was closed without that.
+	Now string `json:"now"`
 }
 
 func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
-	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}, Run: s.runs[p], Rev: s.rev, Outdated: s.outdated(p)}
+	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}, Run: s.runs[p], Rev: s.rev, Outdated: s.outdated(p), From: s.from(p)}
 	inProposal := map[string]bool{}
 	for _, mc := range p.Maps {
 		inProposal[mc.MapID] = true
@@ -151,31 +167,50 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	return p, nil
 }
 
-// entriesOf lists the entries the given logs are open under.
-func (s *session) entriesOf(logs []*logdata.Log) []int {
-	var ids []int
+// entriesOf lists the given logs as an analysis reads them, each with the
+// entry it is open under.
+func (s *session) entriesOf(logs []*logdata.Log) []usedLog {
+	var used []usedLog
 	for _, l := range logs {
 		for _, e := range s.logs {
 			if e.Log == l {
-				ids = append(ids, e.ID)
+				used = append(used, usedLog{ID: e.ID, Name: e.Name, Samples: l.Len()})
 				break
 			}
 		}
 	}
-	return ids
+	return used
 }
 
 // noteReadAgain is called when the log of an entry is about to be replaced
 // by what its file holds now. It marks every result that was worked out from
 // the log as it was.
 func (s *session) noteReadAgain(e *logEntry) {
-	for p, ids := range s.madeFrom {
-		for _, id := range ids {
-			if id == e.ID && !slices.Contains(s.readAgain[p], e.Name) {
-				s.readAgain[p] = append(s.readAgain[p], e.Name)
+	for p, used := range s.madeFrom {
+		for _, u := range used {
+			if u.ID == e.ID && !slices.Contains(s.readAgain[p], e.ID) {
+				s.readAgain[p] = append(s.readAgain[p], e.ID)
 			}
 		}
 	}
+}
+
+// from lists the logs a result was worked out from, for its view.
+func (s *session) from(p *autotune.Proposal) []resultLog {
+	out := []resultLog{}
+	for _, u := range s.madeFrom[p] {
+		now := "closed"
+		for _, e := range s.logs {
+			if e.ID == u.ID {
+				now = "open"
+			}
+		}
+		if slices.Contains(s.readAgain[p], u.ID) {
+			now = "read again"
+		}
+		out = append(out, resultLog{Name: u.Name, Samples: u.Samples, Now: now})
+	}
+	return out
 }
 
 // outdated says, as sentences for the page, why the suggestions of a result
@@ -192,7 +227,14 @@ func (s *session) noteReadAgain(e *logEntry) {
 // A log that was closed without having been read again does not mark a
 // result: the result says what was in the logs it names.
 func (s *session) outdated(p *autotune.Proposal) string {
-	names := s.readAgain[p]
+	var names []string
+	for _, id := range s.readAgain[p] {
+		for _, u := range s.madeFrom[p] {
+			if u.ID == id {
+				names = append(names, u.Name)
+			}
+		}
+	}
 	switch len(names) {
 	case 0:
 		return ""

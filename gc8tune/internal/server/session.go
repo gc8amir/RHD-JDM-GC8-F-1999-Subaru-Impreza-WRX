@@ -100,14 +100,23 @@ type session struct {
 	// is never used twice.
 	runs    map[*autotune.Proposal]int
 	nextRun int
-	// madeFrom keeps, for each result, the entries of the logs it was worked
-	// out from, and readAgain the names of those that were read again since.
-	// A log whose file changes in the watched folder is read again under the
-	// same entry; a result made before that was worked out from the log as
-	// it was, not as it is (see outdated).
-	madeFrom  map[*autotune.Proposal][]int
-	readAgain map[*autotune.Proposal][]string
+	// madeFrom keeps, for each result, the logs it was worked out from as
+	// they were then, and readAgain the entries of those that were read
+	// again since, in the order that happened. A log whose file changes in
+	// the watched folder is read again under the same entry; a result made
+	// before that was worked out from the log as it was, not as it is (see
+	// outdated).
+	madeFrom  map[*autotune.Proposal][]usedLog
+	readAgain map[*autotune.Proposal][]int
 	written   []writtenDraft
+}
+
+// usedLog is a log as an analysis read it: the entry it was open under, its
+// name and the number of samples it held then.
+type usedLog struct {
+	ID      int
+	Name    string
+	Samples int
 }
 
 // newSession starts an empty session. The revision of the draft and the
@@ -119,7 +128,7 @@ type session struct {
 // draft as it is. So no number is used twice in one run of the program.
 func newSession(before *session) *session {
 	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{},
-		madeFrom: map[*autotune.Proposal][]int{}, readAgain: map[*autotune.Proposal][]string{}}
+		madeFrom: map[*autotune.Proposal][]usedLog{}, readAgain: map[*autotune.Proposal][]int{}}
 	if before != nil {
 		s.rev, s.nextRun = before.rev, before.nextRun
 	}
@@ -177,8 +186,8 @@ func (s *session) loadTune(which, name string, data []byte) error {
 		s.undo, s.redo = nil, nil
 		s.proposals = map[string]*autotune.Proposal{}
 		s.runs = map[*autotune.Proposal]int{}
-		s.madeFrom = map[*autotune.Proposal][]int{}
-		s.readAgain = map[*autotune.Proposal][]string{}
+		s.madeFrom = map[*autotune.Proposal][]usedLog{}
+		s.readAgain = map[*autotune.Proposal][]int{}
 		s.written = nil
 	case "reference":
 		if s.current != nil {

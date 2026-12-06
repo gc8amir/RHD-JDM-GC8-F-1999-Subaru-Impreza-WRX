@@ -3,8 +3,8 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +22,11 @@ type resultAnswer struct {
 		Pending  int    `json:"pending"`
 		Applied  int    `json:"applied"`
 		Outdated string `json:"outdated"`
+		From     []struct {
+			Name    string `json:"name"`
+			Samples int    `json:"samples"`
+			Now     string `json:"now"`
+		} `json:"from"`
 	} `json:"view"`
 	Result struct {
 		Changes []json.RawMessage `json:"changes"`
@@ -112,6 +117,16 @@ func (r resultApp) result(module string) resultAnswer {
 	return ans
 }
 
+// from says which logs the result was worked out from, as its view lists
+// them: "name (samples; what became of it)", one after the other.
+func (ans resultAnswer) from() string {
+	var parts []string
+	for _, f := range ans.View.From {
+		parts = append(parts, fmt.Sprintf("%s (%d; %s)", f.Name, f.Samples, f.Now))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // accept asks for every suggestion of the result that was shown, the way
 // the screen does: with the number of the result and the revision of the
 // draft the view carried.
@@ -192,7 +207,7 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 	appear(t, a.folder, "drive.csv", half)
 	drive, short := a.opened("drive.csv", 0)
 	a.must("POST", "/api/logs", []byte(other), nil)
-	byHand, _, ok := a.log("upload.bin")
+	byHand, hand, ok := a.log("upload.bin")
 	if !ok {
 		t.Fatalf("the log opened by hand is not open: %+v", a.state().Logs)
 	}
@@ -207,6 +222,16 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 	if maf.View.Outdated != "" || knock.View.Outdated != "" || maf.State.Proposals["maf"].Outdated {
 		t.Fatalf("a result that was just worked out is marked: %q, %q, %+v", maf.View.Outdated, knock.View.Outdated, maf.State.Proposals)
 	}
+	// Each result names the logs it was worked out from, with the number
+	// of samples they held: the ticks on the screen may be others by now.
+	halfDrive := fmt.Sprintf("drive.csv (%d; ", short)
+	wholeOther := fmt.Sprintf("upload.bin (%d; ", hand)
+	if got, want := maf.from(), halfDrive+"open)"; got != want {
+		t.Errorf("the airflow result says it was worked out from %q, want %q", got, want)
+	}
+	if got, want := knock.from(), wholeOther+"open)"; got != want {
+		t.Errorf("the ignition result says it was worked out from %q, want %q", got, want)
+	}
 
 	// The file grows to the whole drive and the watcher reads it again.
 	appear(t, a.folder, "drive.csv", whole)
@@ -219,6 +244,11 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 	if got.View.Outdated != want {
 		t.Errorf("the result made from the first half of drive.csv says\n  %q\nwant\n  %q", got.View.Outdated, want)
 	}
+	// The log is listed as it was when the analysis read it: with the
+	// samples of the first half, not with those it holds now.
+	if g, w := got.from(), halfDrive+"read again)"; g != w {
+		t.Errorf("after drive.csv grew the airflow result says it was worked out from %q, want %q", g, w)
+	}
 	if got.View.Pending != maf.View.Pending || got.View.Run != maf.View.Run {
 		t.Errorf("the result itself should stay as it was shown: %d waiting in result %d, %d in result %d before", got.View.Pending, got.View.Run, maf.View.Pending, maf.View.Run)
 	}
@@ -229,8 +259,8 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 	a.refused("after drive.csv grew", "maf", "drive.csv")
 
 	// The result that was made from the other log alone stands.
-	if k := a.result("knock"); k.View.Outdated != "" || st.Proposals["knock"].Outdated {
-		t.Errorf("the ignition result was made from the log opened by hand, which was not read again, and is marked: %q, %+v", k.View.Outdated, st.Proposals)
+	if k := a.result("knock"); k.View.Outdated != "" || st.Proposals["knock"].Outdated || k.from() != wholeOther+"open)" {
+		t.Errorf("the ignition result was made from the log opened by hand, which was not read again, and is marked: %q, %+v, worked out from %q", k.View.Outdated, st.Proposals, k.from())
 	}
 	if code, ans := a.accept("knock", a.result("knock")); code != 200 {
 		t.Errorf("the suggestions of the ignition result were refused (%d): %s", code, ans.Error)
@@ -246,8 +276,8 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 	// Closing the log does not bring the result back: it was worked out
 	// from a file as it was at one moment, and that stays so.
 	a.must("POST", "/api/logs/remove", map[string]any{"id": drive}, nil)
-	if got := a.result("maf").View.Outdated; got != want {
-		t.Errorf("after drive.csv was closed the result says\n  %q\nwant\n  %q", got, want)
+	if got := a.result("maf"); got.View.Outdated != want || got.from() != halfDrive+"read again)" {
+		t.Errorf("after drive.csv was closed the result says\n  %q\nwant\n  %q\nand that it was worked out from %q, want %q", got.View.Outdated, want, got.from(), halfDrive+"read again)")
 	}
 	a.refused("after drive.csv was closed", "maf", "drive.csv")
 
@@ -259,8 +289,8 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 		t.Fatalf("the analysis run again: marked %q (state: %+v), %d waiting", fresh.View.Outdated, fresh.State.Proposals, fresh.View.Pending)
 	}
 	a.must("POST", "/api/logs/remove", map[string]any{"id": byHand}, nil)
-	if got := a.result("maf"); got.View.Outdated != "" {
-		t.Errorf("a log that was closed, not read again, marks the result: %q", got.View.Outdated)
+	if got := a.result("maf"); got.View.Outdated != "" || got.from() != wholeOther+"closed)" {
+		t.Errorf("a log that was closed, not read again: the result is marked %q and says it was worked out from %q, want no mark and %q", got.View.Outdated, got.from(), wholeOther+"closed)")
 	}
 	code, ans := a.accept("maf", a.result("maf"))
 	if code != 200 || len(ans.Result.Changes) < 5 {
@@ -270,52 +300,58 @@ func TestAResultIsNotAcceptedAfterALogItWasMadeFromWasReadAgain(t *testing.T) {
 
 // A result made from several logs names every one of them that was read
 // again, whichever way that came about: the watcher read a file that had
-// changed, or the file was opened again from the list of the folder.
+// changed, or the file was opened again from the list of the folder. The
+// logs are named in the order they were read again; the list of what the
+// result was worked out from keeps the order they were analysed in, each
+// with the samples it held then.
 func TestAResultNamesEveryLogThatWasReadAgain(t *testing.T) {
 	a := resultApp{app: newApp(t)}
 	a.folder = filepath.Join(a.dir, "vendor-logs")
 	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
 	a.must("POST", "/api/watch", map[string]any{"on": true}, nil)
 	cal := a.sv.s.current.Cal
+	// Four logs of four lengths: the first 30, 40, 50 and 60 % of a drive.
 	names := []string{"one.csv", "two.csv", "three.csv", "four.csv"}
 	whole := map[string]string{}
 	ids := map[string]int{}
 	short := map[string]int{}
 	for i, name := range names {
-		w, half := csvOf(t, sim.NewEngine(cal, offAirflow(), int64(10+i)).Drive(name, sim.MixedDrive(1)), 0.5)
+		w, part := csvOf(t, sim.NewEngine(cal, offAirflow(), int64(10+i)).Drive(name, sim.MixedDrive(1)), 0.3+0.1*float64(i))
 		whole[name] = w
-		appear(t, a.folder, name, half)
+		appear(t, a.folder, name, part)
 		ids[name], short[name] = a.opened(name, 0)
+	}
+	if short["one.csv"] >= short["two.csv"] || short["two.csv"] >= short["three.csv"] || short["three.csv"] >= short["four.csv"] {
+		t.Fatalf("the four logs should hold four numbers of samples: %v", short)
 	}
 	a.run("maf", ids["one.csv"], ids["two.csv"], ids["three.csv"], ids["four.csv"])
 
-	// Two of the files grow; a third is opened again by hand as it is.
-	for _, name := range []string{"one.csv", "two.csv"} {
-		appear(t, a.folder, name, whole[name])
+	const one = " was read again from the log folder after this result was worked out. The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted. Run the analysis again."
+	const several = " were read again from the log folder after this result was worked out. The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted. Run the analysis again."
+	says := func(when, want string) {
+		t.Helper()
+		if got := a.result("maf").View.Outdated; got != want {
+			t.Errorf("%s the result says\n  %q\nwant\n  %q", when, got, want)
+		}
 	}
-	for _, name := range []string{"one.csv", "two.csv"} {
-		a.opened(name, short[name])
-	}
-	const tail = " were read again from the log folder after this result was worked out. The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted. Run the analysis again."
-	if got := a.result("maf").View.Outdated; got != "one.csv and two.csv"+tail && got != "two.csv and one.csv"+tail {
-		t.Errorf("the result made from four logs, two of them read again, says\n  %q\nwant\n  %q", got, "one.csv and two.csv"+tail)
-	}
+
+	// The third log is opened again from the list of the folder, as it is.
 	a.must("POST", "/api/watch/import", map[string]any{"name": "three.csv"}, nil)
 	if id, _, _ := a.log("three.csv"); id != ids["three.csv"] {
 		t.Fatalf("three.csv, opened again from the list of the folder, should keep its entry %d: it is %d now", ids["three.csv"], id)
 	}
+	says("after three.csv was opened again from the list of the folder", "three.csv"+one)
+	// Then the second file grows, and then the first.
+	appear(t, a.folder, "two.csv", whole["two.csv"])
+	a.opened("two.csv", short["two.csv"])
+	says("after two.csv grew as well", "three.csv and two.csv"+several)
+	appear(t, a.folder, "one.csv", whole["one.csv"])
+	a.opened("one.csv", short["one.csv"])
+	says("after one.csv grew as well", "three.csv, two.csv and one.csv"+several)
 
-	got := a.result("maf").View.Outdated
-	list, ok := strings.CutSuffix(got, tail)
-	if !ok {
-		t.Fatalf("the result made from four logs, three of them read again, says\n  %q\nwant three names and then\n  %q", got, tail)
-	}
-	// The names stand as "a, b and c", in the order the logs were read.
-	first, last, ok := strings.Cut(list, " and ")
-	named := append(strings.Split(first, ", "), last)
-	sort.Strings(named)
-	if !ok || strings.Join(named, "|") != "one.csv|three.csv|two.csv" {
-		t.Errorf("the result should name one.csv, two.csv and three.csv, each once, as \"a, b and c\": %q", list)
+	wantFrom := fmt.Sprintf("one.csv (%d; read again), two.csv (%d; read again), three.csv (%d; read again), four.csv (%d; open)", short["one.csv"], short["two.csv"], short["three.csv"], short["four.csv"])
+	if g := a.result("maf").from(); g != wantFrom {
+		t.Errorf("the result says it was worked out from\n  %q\nwant\n  %q", g, wantFrom)
 	}
 	a.refused("after three of four logs were read again", "maf", "one.csv", "two.csv", "three.csv")
 }
