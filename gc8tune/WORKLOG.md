@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 13:57 UTC.
+Last updated: 2026-12-06, 14:11 UTC.
 
 ## Progress
 
-**About 93 % (estimate).** The figure is points done out of points in the
+**About 95 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -31,7 +31,7 @@ is worked out again; the change is noted under the table.
 | 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | done (merged in `a862b60`) |
 | 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | done (merged in `a862b60`) |
 | 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | done (merged in `7bb5d0d`) |
-| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | A and F done (merged in `7bb5d0d`), 2 of the 4 points; D and E are merged (commits `04c7ea5` and `a54ceb0`) and pass the server tests; two page fixes that go with them and the check in a browser are not committed yet, so their 2 points are not counted |
+| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | done (A and F merged in `7bb5d0d`; E in commit `04c7ea5`, D in commit `a54ceb0`, two page fixes that go with D in commit `f486464`; checked in a browser, see "Open", item 1) |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
 | 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | done (merged in `7bb5d0d`) |
 | 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | done (commit `a728966`) |
@@ -45,10 +45,10 @@ is worked out again; the change is noted under the table.
 | 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
 | 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
 | 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
-| 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); the log-folder status and a last pass on the final commit are left |
+| 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **153** | **143 done** |
+| **Total** | **153** | **145 done** |
 
 Changes to the plan:
 
@@ -157,6 +157,11 @@ Changes to the plan:
   cannot be placed on the maps. The total went from 151 to 153, and
   143 points are done: 93 %. Without the new line it would have been
   141 of 151, 93 % as well.
+- 2026-12-06, 14:11 UTC. Findings D and E of the log folder are done, so
+  line 7c-5 is done: 145 of 153 points, 95 %. No points were added.
+  The two things the fixer of D saw and left (a log file that grew was
+  not drawn again; the Review screen lost the keyboard when it was
+  drawn again) were fixed within the line, in commit `f486464`.
 
 ## Done
 
@@ -688,6 +693,13 @@ current tune's text exactly.
    run and a check of the newer fixes (7f-1, 7g to 7j) on the commit
    that holds them, each with a second agent (6b, 7f-2).
 
+   **Since then**: what that checker found is fixed (7f-1, commits
+   `ca5ee29` and `d1aed37`). D and E are merged: the two commits of
+   the clone were read here in full, page side included, and taken
+   over as commits `04c7ea5` (E) and `a54ceb0` (D); the two things
+   the notes name are fixed in commit `f486464`. The checks that did
+   not run are still to be run (6b, 7f-2).
+
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
    failing test before anything is changed, and every fix gets a test in
@@ -859,7 +871,8 @@ current tune's text exactly.
      reported. (low) Fixed with the rule under 1.
 
    Live link, recordings, log folder (A, B, C and F fixed in merge
-   `7bb5d0d`; D and E are being fixed):
+   `7bb5d0d`; E in commit `04c7ea5`, D in commits `a54ceb0` and
+   `f486464`):
 
    - [x] A. A folder that stopped answering blocks reads of the next
      folder that is chosen. (low) Fixed: the reads that have not come
@@ -878,11 +891,29 @@ current tune's text exactly.
      recording and says that there was nothing to keep; and when a
      request to start or stop fails, the page asks what the link is
      doing instead of assuming it.
-   - [ ] D. What the folder watcher does is not shown: a log it opens
+   - [x] D. What the folder watcher does is not shown: a log it opens
      does not appear on the page, and its word about a new file it did
-     not open lasts one look at the folder. (low)
-   - [ ] E. Choosing another folder while "Open new logs as they appear"
-     is on opens the logs already lying in it. (low)
+     not open lasts one look at the folder. (low) Fixed: the watcher
+     keeps the new files it did not open, each with the reason (not a
+     log, empty, over the size limit), for as long as the file stays
+     as it is; the status names ten of them and counts the rest.
+     Every window is told when the status changes, and once when it
+     connects, and then draws the logs that are open and the status
+     of the folder again. What is being typed at that moment is left
+     alone: the folder field on the Start screen, a setting on the
+     Auto-tune screen, a cell on the Maps screen, and the file name,
+     note and comments on the Review screen, which also keep the
+     keyboard and the caret. A log file that grew is read again under
+     the same entry, and the Logs, Maps and Review screens fetch and
+     draw it again. Both tests fail on commit `b0c081e`.
+   - [x] E. Choosing another folder while "Open new logs as they appear"
+     is on opens the logs already lying in it. (low) Fixed: "new"
+     is counted from the moment a folder is chosen or the switch is
+     turned on, whichever came last, and the count of logs opened and
+     the message start again with a new folder. Logs that lie in the
+     folder are listed and can be opened by hand. Judged by the time
+     stamp of the file against the clock of this computer. The test
+     fails on commit `b0c081e`.
    - [x] F. A reader that Disconnect gave up on while it was stuck
      inside a request keeps its port and the lock of the wire: the next
      link says "Connected" and reads nothing. (low) Fixed: every link
@@ -1364,9 +1395,32 @@ current tune's text exactly.
    ends with exit code 0 within 0.2 s. That is Linux; what closing
    the console window does on Windows was not tried.
 
-   Still to be looked at in a browser: the status of the log folder on
-   the Start screen (findings D and E, once merged), and one more pass
-   of the scripts on the final commit.
+   On 2026-12-06 at about 14:02 UTC, on a build of the tree of commit
+   `f486464`, with two browser windows on one program: the log folder
+   (findings D and E) and the two page fixes that go with them; 47
+   checks, all passed, no error in the browser console. Start screen,
+   in both windows: a log that appears in the watched folder is listed
+   and counted without a click; a new file that is not a log is named
+   under "Not opened" with the reason, is still named seven seconds
+   later, and is opened and dropped from that list once it is a log;
+   another folder chosen with the switch on shows in both windows,
+   the two logs lying in it are listed with an Open button and are
+   not opened, the count starts again at 0, and a log that appears in
+   it afterwards is opened and counted. After a log file grew: the
+   Logs screen fetches the log again without a click and its chart is
+   headed with the new number of samples, the Maps screen asks for
+   the placement of the logs again and keeps a value being typed into
+   a cell, the Review screen asks for the effect along the drive
+   again. On the Review screen the note field keeps its text, the
+   keyboard and the caret across that redraw, and typing goes on
+   where it was (the made-up tune of the earlier checks was open as
+   the current tune for this, since a note is only asked for a tune
+   that can be written, and the demonstration tune is never
+   written). The server and serial tests pass with the race detector
+   on the same tree (239 s and 5 s).
+
+   Still to be done in a browser: one more pass of the scripts on the
+   final commit.
 
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
