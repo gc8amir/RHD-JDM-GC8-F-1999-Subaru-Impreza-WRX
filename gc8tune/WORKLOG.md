@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 17:35 UTC.
+Last updated: 2026-12-06, 17:39 UTC.
 
 ## Progress
 
-**About 86 % (estimate).** The figure is points done out of points in the
+**About 87 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -51,10 +51,10 @@ is worked out again; the change is noted under the table.
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | open |
+| 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | done (commit `1b85f39`: `AUDIT.md` and `AGENTS.md` in this folder) |
 | 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | running (run `wf_094d0aca-29b`, started at 17:26 UTC) |
 | 13. Build what the comparison shows to be worth having, each part with tests, documents and a browser check | 12 | a guess until the comparison is in |
-| **Total** | **172** | **148 done** |
+| **Total** | **172** | **149 done** |
 
 Changes to the plan:
 
@@ -190,6 +190,8 @@ Changes to the plan:
   points as a guess; it is sized when the comparison is in. The total
   went from 155 to 172, and 148 points are done: 86 %. Without the
   new steps 11 to 13 it would have been 148 of 156, 95 %.
+- 2026-12-06, 17:39 UTC. Step 11 is done (the audit brief):
+  149 of 172 points, 87 %. No points were added.
 
 ## Done
 
@@ -1616,14 +1618,23 @@ current tune's text exactly.
    commit, with its SHA-256. The file is handed over directly and is not
    committed.
 3. **Final report** with everything listed under "Not verified" below.
-4. **Hand-over for an outside audit** (step 11). The owner asked on
-   2026-12-06 for something to give to Codex so that it can audit the
-   program. To do: a brief in this folder (`AUDIT.md`) that says what
-   the program promises, where the code and the tests of each promise
-   are, how to build and test, what earlier reviews found, what is not
-   verified, and how a finding should be reported (a failing test).
-   The owner gets the link to the branch. No pull request is opened
-   unless the owner asks for one.
+4. **Hand-over for an outside audit** (step 11): done in commit
+   `1b85f39`. The owner asked on 2026-12-06 for something to give to
+   Codex so that it can audit the program. `AUDIT.md` in this folder
+   says what the program promises, where the code and the tests of
+   each promise are, what to go after, how to build and test, what
+   earlier reviews did and where they stopped, what is not verified,
+   and how a finding should be reported (a failing test); it ends
+   with a prompt for a coding agent. `AGENTS.md` is a short note
+   that such agents read by themselves: where the brief is, and
+   which kinds of defect count as the most serious in a review.
+   Pull request #1 is open on this branch since 2026-12-04. It was
+   opened from the owner's account, not by this work; it holds
+   everything that is pushed, and nothing about it is changed from
+   here unless the owner asks. **What an outside audit reports
+   still has to be acted on** when it comes in: reproduce each
+   finding, fix it with a test, bring the documents in line, and add
+   the work to the table.
 5. **Comparison with other tuning software** (steps 12 and 13). The
    owner asked on 2026-12-06 to look at RomRaider, FastECU and similar
    tuning software "to ensure this new program has the latest and
@@ -1703,7 +1714,9 @@ logger input and program updates. See [docs/capabilities.md](docs/capabilities.m
 
 ## Picking the work up again
 
-- Branch `claude/blissful-faraday-mdz5n1`. No pull request has been opened.
+- Branch `claude/blissful-faraday-mdz5n1`. Pull request #1 is open on it
+  (opened from the owner's account on 2026-12-04, not by this work). Nothing
+  about the pull request is changed from here unless the owner asks.
 - Before every commit: `gofmt -l .`, `go vet ./...`, `go test ./... -count=1`
   in this folder; all three were clean at the last push.
 - Try the program without a car or a file: `go run ./cmd/gc8tune`, then
