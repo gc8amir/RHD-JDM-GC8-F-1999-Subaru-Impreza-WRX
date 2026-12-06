@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 14:31 UTC.
+Last updated: 2026-12-06, 14:39 UTC.
 
 ## Progress
 
@@ -45,7 +45,7 @@ is worked out again; the change is noted under the table.
 | 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
 | 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
 | 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
-| 7l. Found while fixing 7c-5 (D): the suggestions of a result were still accepted after a log it was worked out from had been read again (its file in the log folder had grown) | 1 | done (commit `7e97743`) |
+| 7l. Found while fixing 7c-5 (D): the suggestions of a result were still accepted after a log it was worked out from had been read again (its file in the log folder had grown) | 1 | done (commit `7e97743`; a follow-up on the page in commit `f16d24b`) |
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
@@ -967,6 +967,12 @@ current tune's text exactly.
      before marks the result as well (it costs one "Run again"); a
      window is not told when another window runs an analysis (its
      accept is refused and it is then drawn again, as before).
+     Follow-up on the page, commit `f16d24b`: the screen fetches a
+     result in two steps, and news that came between the two could
+     leave the first card as it was drawn before (its button reading
+     "Run the analysis" beside a result). News now waits while a
+     result is on its way. Nothing wrong could be accepted before
+     that either. The 31 checks were run again on that tree.
    - [x] F. A reader that Disconnect gave up on while it was stuck
      inside a request keeps its port and the lock of the wire: the next
      link says "Connected" and reads nothing. (low) Fixed: every link
@@ -1491,8 +1497,21 @@ current tune's text exactly.
    written to the draft. Window 2 is not told about that run and goes
    on showing the earlier result, marked, until it is loaded again.
 
-   Still to be done in a browser: one more pass of the scripts on the
-   final commit.
+   On 2026-12-06 between 14:34 and 14:39 UTC, on a build of the tree
+   of commit `f16d24b`, the scripts of the earlier checks were run
+   again, because the Auto-tune screen is drawn in two parts since
+   line 7l: the walk through every screen in several states (183
+   maps, no text printed by mistake, no error in the console), the
+   arithmetic of the editor's tools (9,437 comparisons, none failed),
+   the write gate, the one-time tick for conflicting cells and the
+   recording in two windows (51 checks, none failed), the knock event
+   list, the findings of the four analyses on the lean drive, and the
+   carried difference on the Review screen. All passed. The
+   independent checks were running on the same machine at the time.
+
+   Still to be done in a browser: the same pass once more if the
+   independent checks lead to changes, on the commit that is then the
+   last one.
 
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
