@@ -54,10 +54,10 @@ State: **open** (not started), **fixed** (with the commit and the test), or
 
 | # | Finding | Test of the review | State |
 |---|---|---|---|
-| 1.1 | With a slow answer for the map that was just chosen, the map shown before stays on the screen and can be edited; the edit lands on the map that was chosen | `probes/browser/map_navigation.py` | **fixed** in `ITEM1HASH` |
-| 1.2 | After the current tune is opened again, the download link of an earlier written draft returns a later one | `TestAuditOldDownloadCannotReturnAnotherDraft` | **fixed** in `ITEM1HASH` |
-| 1.3 | A suggestion to restore timing is still accepted after the reference it was bounded by was replaced or closed | `TestAuditAdvanceCannotOutliveReference` | **fixed** in `ITEM1HASH` |
-| 1.4 | A file with the calibration id of this ECU and a ROM id the program does not expect can be edited and written after the confirmation | `TestAuditUnknownFirmwareCannotPublishDraft` | **fixed** in `ITEM1HASH`, further than asked |
+| 1.1 | With a slow answer for the map that was just chosen, the map shown before stays on the screen and can be edited; the edit lands on the map that was chosen | `probes/browser/map_navigation.py` | **fixed** in `30dd6da` |
+| 1.2 | After the current tune is opened again, the download link of an earlier written draft returns a later one | `TestAuditOldDownloadCannotReturnAnotherDraft` | **fixed** in `30dd6da` |
+| 1.3 | A suggestion to restore timing is still accepted after the reference it was bounded by was replaced or closed | `TestAuditAdvanceCannotOutliveReference` | **fixed** in `30dd6da` |
+| 1.4 | A file with the calibration id of this ECU and a ROM id the program does not expect can be edited and written after the confirmation | `TestAuditUnknownFirmwareCannotPublishDraft` | **fixed** in `30dd6da`, further than asked |
 
 **1.1, what was wrong and what was done.** The maps screen kept one id for
 "the map that is chosen" and sent every edit under it, with the cells of the

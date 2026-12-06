@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 22:44 UTC.
+Last updated: 2026-12-06, 23:26 UTC.
 
 ## Progress
 
-**About 71 % (estimate).** The figure is points done out of points in the
+**About 75 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -54,16 +54,16 @@ is worked out again; the change is noted under the table.
 | 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | done (commit `1b85f39`: `AUDIT.md` and `AGENTS.md` in this folder) |
 | 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | the seven surveys are in; the run (`wf_094d0aca-29b`) was ended by the usage limit at about 18:20 UTC before the list of what gc8tune lacks and its counter-check were written; those two agents still have to run |
 | 13a. A channel of the logs laid over a map: the mean, lowest or highest reading on each cell (the "histogram" of other tuning software). Found on the way: a request that named a log twice counted it twice | 2 | done (commit `1cbeedb`) |
-| 13b. Say by hand what a column of a log is, which the importer's own warning asks for: a setting goes by the name of the column, is believed within limits and is kept in the data folder | 4 | the importer part is done (commit `07c31d0`, 1 point); the server part is written and not committed; its tests, the page and the documents are open |
+| 13b. Say by hand what a column of a log is, which the importer's own warning asks for: a setting goes by the name of the column, is believed within limits and is kept in the data folder | 4 | the importer part (commit `07c31d0`, 1 point) and the server part with its tests (commit `29db64c`, 1 point) are done; the card on the Logs screen, the documents and a pass in a browser are open |
 | 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 6 | a guess until the comparison is in |
 | 14-0. Outside review by ChatGPT, passed on by the owner on 2026-12-06: 27 findings against commit `26e6b0b`, with 25 Go tests and 3 browser checks. Received, kept in `docs/reviews/2026-12-06-chatgpt/`, and its Go tests run on the reviewed commit | 1 | done: all 25 fail there as the review says |
-| 14-1. Review, work item 1: an edit that lands on a map other than the one shown; an old download link that returns a later draft; a suggestion to restore timing that outlives its reference; a file with a ROM id the program does not expect that can be edited and written | 7 | open |
+| 14-1. Review, work item 1: an edit that lands on a map other than the one shown; an old download link that returns a later draft; a suggestion to restore timing that outlives its reference; a file with a ROM id the program does not expect that can be edited and written | 7 | done (commit `30dd6da`): all four findings fixed, each with tests; browser check 37 of 37; 35 deliberate changes each noticed |
 | 14-2. Review, work item 2: evidence against a change does not hold it (duty raised beside knock retard and a lean mixture; timing restored beside a lean mixture, boost over target, or with knock learning switched off; fuel removed while the oxygen sensors disagree, or on the word of a factory sensor column; the MAF curve changed from airflow at its limit) | 10 | open |
 | 14-3. Review, work item 3: what counts as measured (a clock unit in a column name; an advance multiplier in a unit or range it cannot have; the same recording opened twice; time across a gap; throttle that moves back and forth; pressure worked out with a stand-in barometer reading; an empty boost-target column; a saved recording opened again without its warning; drives not tied to a tune) | 14 | open |
 | 14-4. Review, work item 4: the fuel-cut warning looks at the highest pressure only; the boost analysis learns from rows it calls inconsistent with the tune | 3 | open |
 | 14-5. Review, work item 5: a knock event that opens another log of the same name; a Start page that is out of date loads the demonstration over unsaved edits; a change report that cannot be written; Connect stays disabled with two ports listed; exactly 4 % lean reported as more than 4 % | 5 | open |
 | 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
-| **Total** | **216** | **153 done** |
+| **Total** | **216** | **161 done** |
 
 Changes to the plan:
 
@@ -222,6 +222,9 @@ Changes to the plan:
   (14-0 to 14-6); the last line is a guess. The total went from 172 to
   216, and 153 points are done: 71 %. Without step 14 it would have
   been 152 of 172, 88 %.
+- 2026-12-06, 23:26 UTC. The server part of 13b (commit `29db64c`,
+  1 point) and work item 1 of the review (line 14-1, commit `30dd6da`,
+  7 points) are done: 161 of 216 points, 75 %. No points were added.
 
 ## Done
 
@@ -1716,15 +1719,20 @@ current tune's text exactly.
      limits (the unit must convert, the checks of the channel apply,
      more than one reading in a hundred outside the range of the
      channel and the column is kept as written and not used); tests in
-     `internal/logdata/by_hand_test.go`. Written and **not committed**
-     (it is in the working tree only): `internal/server/columns.go`
-     and changes in `logs.go`, `server.go`, `session.go`: settings by
-     `logdata.Normalize(column name)`, kept in `<data folder>/columns.json`,
-     `GET` and `POST /api/columns`; logs opened from a file keep their
-     bytes so that they can be read again; on a change the open logs
-     with a column of that name are read again and the results made
-     from them are marked. Still to do: server tests, a "Columns" card
-     on the Logs screen, the documents, a browser check.
+     `internal/logdata/by_hand_test.go`. Done and pushed as well
+     (commit `29db64c`): `internal/server/columns.go` and changes in
+     `logs.go`, `server.go`, `session.go`: settings by
+     `logdata.Normalize(column name)` (the name as the file writes it,
+     without its unit), kept in `<data folder>/columns.json`, `GET` and
+     `POST /api/columns`; logs opened from a file keep their bytes so
+     that they can be read again; on a change the open logs with a
+     column of that name are read again and the results made from them
+     are marked, with the reason. Tests in
+     `internal/server/columns_test.go`; 32 deliberate changes were each
+     noticed. Still to do: a "Columns" card on the Logs screen
+     (`logs.js`), the documents (user guide, safety and limits,
+     capability map, README, AUDIT.md; they must also say that the
+     bytes of opened log files are kept in memory), a browser check.
    - After step 13: the independent checks (item 1) are run on the
      commit that holds the new parts as well, and the pass in a
      browser is repeated on it.
@@ -1740,8 +1748,32 @@ current tune's text exactly.
    reviewer.
 
    - Checked here on 2026-12-06: the 25 Go tests of the review, put
-     into a copy of commit `26e6b0b`, all fail as the review says. The
-     three browser checks have not been repeated yet.
+     into a copy of commit `26e6b0b`, all fail as the review says.
+   - **Work item 1 is done** (commit `30dd6da`, findings 1.1 to 1.4).
+     What was done and the tests are in the table of the review
+     folder. In short: the maps screen sends and asks by the map that
+     is drawn and takes nothing while another map is being fetched;
+     a written draft is named by its SHA-256 in links and in the
+     round-trip check; a result of the ignition analysis is tied to
+     the reference it read; a file of this calibration with another
+     ROM or car id opens for looking only. The review's three Go tests
+     for these findings are in the suite
+     (`internal/server/review_2026_12_06_test.go`, two adapted, each
+     change marked "Changed here:"). Browser checks are in
+     `docs/reviews/2026-12-06-chatgpt/checks/`: `work_item_1.cjs`
+     (37 checks; it needs the program built and a plain tune written
+     by `GC8_WRITE_PLAIN_TUNE=<file> go test ./internal/server -run
+     TestWritePlainTune`) and `map_navigation_port.cjs` (the review's
+     probe in Node; fails on `26e6b0b`, passes now). The review's
+     other two browser checks (5.1, 5.4) have not been repeated yet.
+   - One thing for the owner out of 1.4: the program now works only
+     on a tune that names ROM `1604680405` and car `subaru_gc8g_wrx`
+     or `subaru_gc8f_wrx`, which is what the vendor's published base
+     maps for this car name. Whether the tune read from the owner's
+     car names the same cannot be seen from here. If it does not, the
+     Start screen says so and names the ids, and the definitions have
+     to be checked against that ROM before it is added.
+   - Next: work item 2 (findings 2.1 to 2.7).
    - Order: work item 1 first, in a commit of its own (the review asks
      for that), then items 2 to 4 one family of failures per commit,
      then item 5. After each family an agent that did not write the
