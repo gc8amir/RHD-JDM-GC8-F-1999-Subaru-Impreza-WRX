@@ -384,13 +384,17 @@ func peEdges(l *logdata.Log, pe, known []bool) []bool {
 type sideRows struct {
 	rows, logs int
 	name       string // the first such log
+	// kept names, for the note, the readings that keep a row from being set
+	// aside in this analysis besides the engine channels.
+	kept string
 }
 
 // engine returns the log an analysis goes through, which is the log without
 // such rows, and the row of the full log each of its rows is. The rows that
-// were set aside are counted as samples that were left out.
-func (s *sideRows) engine(p *Proposal, full *logdata.Log) (*logdata.Log, []int) {
-	l, rows := full.EngineRows()
+// were set aside are counted as samples that were left out. A row that
+// holds a reading of one of the channels named in keep is not set aside.
+func (s *sideRows) engine(p *Proposal, full *logdata.Log, keep ...string) (*logdata.Log, []int) {
+	l, rows := full.EngineRows(keep...)
 	if rows == nil {
 		return l, nil
 	}
@@ -417,7 +421,11 @@ func (s *sideRows) report(p *Proposal, wideband bool) {
 	if wideband {
 		what = "A wideband reading on one of those rows is still used, at the time of its own row; nothing else on them is."
 	}
-	p.find(Info, "Rows without an engine channel", "%d row(s) in %d log(s) (%s is one) hold no reading of engine speed, load, airflow, MAF voltage or throttle. A log has such rows when a second log, a wideband controller's for example, was merged into it by time. They were set aside, and the analysis went through the rows of the engine channels as the ECU's logger wrote them. %s", s.rows, s.logs, s.name, what)
+	hold := "hold no reading of engine speed, load, airflow, MAF voltage or throttle"
+	if s.kept != "" {
+		hold += ", and none of " + s.kept
+	}
+	p.find(Info, "Rows without an engine channel", "%d row(s) in %d log(s) (%s is one) %s. A log has such rows when a second log, a wideband controller's for example, was merged into it by time. They were set aside, and the analysis went through the rows of the engine channels as the ECU's logger wrote them. %s", s.rows, s.logs, s.name, hold, what)
 }
 
 // active reports, for each sample, whether a channel is moving: its range

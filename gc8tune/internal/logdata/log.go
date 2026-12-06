@@ -200,11 +200,16 @@ func (l *Log) Rate(key string) []float64 {
 // can be worked out next to one, and nothing lasts longer than one row.
 // Without them the log is what the ECU's logger wrote.
 //
+// A row that holds a reading of one of the channels named in keep is left
+// in as well. An analysis names the channels there whose readings it must
+// not lose sight of on any row: knock retard on a row without engine speed
+// is still retard the ECU held.
+//
 // A log that has no such row is returned as it is, with a nil list. What a
 // channel shows on a row that was taken out is not in the result: read such
 // a channel from l by time (Shifted, ShiftedRange) and take the rows with
 // Pick.
-func (l *Log) EngineRows() (*Log, []int) {
+func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	n := l.Len()
 	var cols [][]float64
 	for _, k := range []string{RPM, Load, MAF, MAFVolts, TPS} {
@@ -214,6 +219,11 @@ func (l *Log) EngineRows() (*Log, []int) {
 	}
 	if len(cols) == 0 {
 		return l, nil
+	}
+	for _, k := range keep {
+		if v := l.Get(k); v != nil {
+			cols = append(cols, v)
+		}
 	}
 	rows := make([]int, 0, n)
 	for i := 0; i < n; i++ {

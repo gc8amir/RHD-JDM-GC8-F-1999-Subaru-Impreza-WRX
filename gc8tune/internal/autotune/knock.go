@@ -236,11 +236,14 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		}
 		return nil
 	}
-	var side sideRows
+	side := sideRows{kept: "knock retard, fine knock learning or the ignition advance multiplier"}
 	defer func() { side.report(p, false) }()
 	for _, full := range logs {
-		// Rows that hold no engine channel are set aside.
-		l, _ := side.engine(p, full)
+		// Rows that hold no engine channel are set aside, unless they hold
+		// a knock reading. Retard on a row is retard the ECU held, whatever
+		// else the row lacks: such a row goes through the loop below, where
+		// it counts as a row that cannot be placed.
+		l, _ := side.engine(p, full, logdata.Knock, logdata.FineKnock, logdata.IAM)
 		rpm, load := filled(l.Get(logdata.RPM)), filled(l.Get(logdata.Load))
 		kn, fine, iam := filled(l.Get(logdata.Knock)), filled(l.Get(logdata.FineKnock)), filled(l.Get(logdata.IAM))
 		ect, iat := filled(l.Get(logdata.ECT)), l.Get(logdata.IAT)
@@ -312,6 +315,14 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				p.Samples.reject("engine not running or no reading")
 				continue
 			}
+			// The multiplier is one value for the whole engine and needs no
+			// place on the map: it is read on every row on which the engine
+			// may have been running.
+			im := math.NaN()
+			if iam != nil && !nan(iam[i]) {
+				im = iam[i]
+				minIAM = math.Min(minIAM, im)
+			}
 			if nan(rpm[i], load[i]) {
 				// The engine may have been running, and knocking: where is
 				// not known. Retard on such a row is retard on a cell that
@@ -364,12 +375,8 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			if fOK {
 				f = fine[i]
 			}
-			// A multiplier that was not read is not a multiplier of 1.
-			im := math.NaN()
-			if iam != nil && !nan(iam[i]) {
-				im = iam[i]
-				minIAM = math.Min(minIAM, im)
-			}
+			// A multiplier that was not read (im is then no number) is not
+			// a multiplier of 1.
 			if !kOK && !fOK {
 				// Nothing on this row says anything about knock.
 				if up {

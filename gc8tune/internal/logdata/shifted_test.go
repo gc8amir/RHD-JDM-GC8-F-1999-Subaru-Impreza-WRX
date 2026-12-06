@@ -1,6 +1,7 @@
 package logdata
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -270,3 +271,66 @@ func TestEngineRows(t *testing.T) {
 }
 
 func same(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
+
+// A row that holds a reading of a channel the caller names is left in: an
+// analysis names the channels whose readings it must not lose sight of. Only
+// the channels that are named keep a row, and a log without any engine
+// column is still returned whole.
+func TestEngineRowsKeepsARowThatHoldsANamedReading(t *testing.T) {
+	const n = 12
+	nan := math.NaN()
+	l := &Log{Name: "drive"}
+	l.Time = make([]float64, n)
+	l.Gap = make([]bool, n)
+	rpm, knock, fine, lam := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := 0; i < n; i++ {
+		l.Time[i] = float64(i) * 0.1
+		rpm[i], knock[i], fine[i], lam[i] = 3000, 0, nan, nan
+	}
+	// Rows 3 to 6 hold no engine speed. Row 3 holds a knock retard reading,
+	// row 4 a fine learning reading, row 5 a wideband reading, row 6 nothing.
+	for i := 3; i <= 6; i++ {
+		rpm[i], knock[i] = nan, nan
+	}
+	knock[3], fine[4], lam[5] = -2.1, -1.4, 0.8
+	l.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: rpm})
+	l.Add(&Channel{Name: "Knock Correction", Key: Knock, Data: knock})
+	l.Add(&Channel{Name: "Fine Learning Knock Correction", Key: FineKnock, Data: fine})
+	l.Add(&Channel{Name: "Lambda", Key: Lambda, Data: lam})
+
+	list := func(rows []int) string { return fmt.Sprint(rows) }
+	for _, tc := range []struct {
+		what string
+		keep []string
+		want string // the rows that are left
+	}{
+		{"no channel named", nil, "[0 1 2 7 8 9 10 11]"},
+		{"the knock retard named", []string{Knock}, "[0 1 2 3 7 8 9 10 11]"},
+		{"the fine learning named", []string{FineKnock}, "[0 1 2 4 7 8 9 10 11]"},
+		{"both named", []string{Knock, FineKnock}, "[0 1 2 3 4 7 8 9 10 11]"},
+		{"a channel named that the log does not hold", []string{IAM}, "[0 1 2 7 8 9 10 11]"},
+	} {
+		e, rows := l.EngineRows(tc.keep...)
+		if list(rows) != tc.want || e.Len() != len(rows) {
+			t.Errorf("%s: rows %v are left (%d in the log that is returned), wanted %s", tc.what, rows, e.Len(), tc.want)
+			continue
+		}
+		for k, i := range rows {
+			if !same(e.Get(Knock)[k], knock[i]) || !same(e.Get(FineKnock)[k], fine[i]) || e.Time[k] != l.Time[i] {
+				t.Errorf("%s: row %d of the result is not row %d of the log", tc.what, k, i)
+			}
+		}
+	}
+	// With the wideband named as well, only the row that holds nothing at
+	// all is taken out.
+	if e, rows := l.EngineRows(Knock, FineKnock, Lambda); e.Len() != n-1 || len(rows) != n-1 {
+		t.Errorf("with the wideband named as well, %d rows are left; wanted all but the empty one", e.Len())
+	}
+	// No engine column at all: nothing says which rows are the ECU's, and
+	// the log is returned whole whatever is named.
+	bare := &Log{Name: "bare", Time: l.Time, Gap: l.Gap}
+	bare.Add(&Channel{Name: "Knock Correction", Key: Knock, Data: knock})
+	if e, rows := bare.EngineRows(Knock); e != bare || rows != nil {
+		t.Errorf("a log without an engine column was not returned as it is: %d rows left of %d", e.Len(), n)
+	}
+}
