@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-05, 21:44 UTC.
+Last updated: 2026-12-06, 03:37 UTC.
 
 ## Progress
 
-**About 84 % (estimate).** The figure is points done out of points in the
+**About 92 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -28,21 +28,22 @@ is worked out again; the change is noted under the table.
 | 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
 | 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done |
 | 7c-6. Found while fixing 7c-1: a log merged from two sources by time (rows that hold only the wideband between the rows of the ECU) lost every wideband protection and changed what the ignition and boost analyses suggest | 2 | done |
-| 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | open |
-| 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | open |
-| 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | open |
-| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | open |
+| 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | done (merged in `a862b60`) |
+| 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | done (merged in `a862b60`) |
+| 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | done (merged in `7bb5d0d`) |
+| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | A and F done (merged in `7bb5d0d`), 2 of the 4 points; D and E are being fixed |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
-| 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | open |
+| 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | done (merged in `7bb5d0d`) |
 | 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | done (commit `a728966`) |
-| 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | open |
-| 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | the first two done (commit `f606812`); the event list is with the fixer of the ignition analysis |
+| 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | done (merged in `a862b60`) |
+| 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | done (commit `f606812`; the event list merged in `a862b60`) |
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
 | 7f. What the third part of the review reports | 3 | a guess until it has run |
+| 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | open |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **137** | **115 done** |
+| **Total** | **138** | **127 done** |
 
 Changes to the plan:
 
@@ -94,6 +95,18 @@ Changes to the plan:
   it showed that the projection, too, shows a tune with a limit of 0 as
   working with no air at all; it now says so in a note. That was small
   enough to go with 7e-2.
+- 2026-12-06, 03:37 UTC. The fixes made by two agents in clones of the
+  repository are merged: the knock step in a slow log, the clock that is
+  coarse for part of a file, the ticked log without knock data and the
+  event list (commit `a862b60`); the window drawn before the
+  demonstration, the ROM check, the recording shown in every window, the
+  reader stuck inside a request and the folder that stopped answering
+  (commit `7bb5d0d`). That is 12 points: 127 done. The agent that fixed
+  the knock analysis named three things it saw and left as they were; they
+  are a new line 7g of 1 point, so the total went from 137 to 138 and the
+  figure is 92 %. Without the new line it would have been 93 %. Still
+  open: findings D and E of the log folder (being fixed), the second
+  agents' checks of all these fixes (6b, 7f), 7g, and steps 8 to 10.
 
 ## Done
 
@@ -574,19 +587,37 @@ current tune's text exactly.
    finding.
 
    **Fixing, from 2026-12-05, 21:10 UTC**: a workflow (run `wf_bd7bc05f-c8d`)
-   has two agents fix findings in clones of commit `b0c081e`, each
-   followed by a second agent that checks the fixes and tries to break
-   them: the live link, recordings and log folder (A to F of the first
-   part, and the window drawn before the demonstration) in
+   had two agents fix findings in clones of commit `b0c081e`: the live
+   link, recordings and log folder (A to F of the first part, and the
+   window drawn before the demonstration) in
    `scratchpad/fix7/server/repo`, branch `fix7-server`; the knock event
    placement, the coarse clock, the restore with a log without knock
-   data and the event list (4 and 5 of the first part, 4 and 5 of the
-   documents) in `scratchpad/fix7/knock-clock/repo`, branch
-   `fix7-knock-clock`. Each writes `REPORT.md` as it goes; the checks are
-   in `scratchpad/fix7/<area>-verify/VERDICTS.md`. Nothing of theirs is
-   in the repository until it has been read and merged here. The draft
-   checks and the other documents (7e-2, 7e-4 except the event list,
-   7e-5) are fixed here at the same time.
+   data and the event list (4 and 5 of the first part, 8 and 9 of the
+   second) in `scratchpad/fix7/knock-clock/repo`, branch
+   `fix7-knock-clock`. The draft checks and the other documents (7e-2,
+   7e-4 except the event list, 7e-5) were fixed here at the same time.
+   The account's five-hour usage limit cut that run off: the knock and
+   clock fixes were complete (four commits), the server fixes were
+   complete for five of seven findings (five commits; D and E not
+   begun), and neither of the second agents that were to check the
+   fixes had run.
+
+   **Merged on 2026-12-06 at 03:37 UTC**, after the changes were read
+   here and the whole suite was run on the result (also with the race
+   detector for the server): the four knock and clock commits as merge
+   `a862b60`, the five server commits as merge `7bb5d0d`.
+
+   **Checking, from 2026-12-06, about 03:25 UTC**: a second workflow (run
+   `wf_7c6b262e-572`) has one agent finish D and E in
+   `scratchpad/fix7/server/repo`, and four agents that had no part in
+   the fixes check them, each followed by an agent that tries to refute
+   what the checker reports: the server fixes (after D and E are in),
+   the knock and clock fixes, the draft-check fixes of commit `a728966`
+   and the wideband rules of commits `bc39b5a`, `608578e` and `b0c081e`.
+   This stands in for the third part of the fifth run (6b); what it
+   confirms is line 7f. Until it reports, the merged fixes rest on the
+   fixers' own tests (each fails on commit `b0c081e`) and on being read
+   here.
 
    How findings are checked, since no second agent has run in any of the
    five runs: every finding is reproduced here with the reviewer's own
@@ -718,14 +749,27 @@ current tune's text exactly.
      order of tests dropped a pull on an engine a few degrees short of
      warm; such samples still size nothing, but a lean wideband on them
      counts by the same rules, with a note.
-   - [ ] 4. A whole-second clock that is too coarse only for the last
+   - [x] 4. A whole-second clock that is too coarse only for the last
      seconds of a file: the log is not marked, ten rows written in one
      second count as ten seconds, and timing is restored on them. (low)
-   - [ ] 5. In a log of four rows a second or fewer, a knock step on
+     Fixed (merge `a862b60`): the clock is judged for each stretch of
+     the log, not for the file as a whole. The rows on the first and on
+     the last time of a stretch are laid out at the pace of the nearest
+     complete steps (up to three) and kept inside one step of the clock,
+     and three or more rows on such a time mark the log as having
+     estimated times, so nothing is restored from it. Two rows that
+     share a time now and then (a fine clock with some jitter) do not
+     mark a log.
+   - [x] 5. In a log of four rows a second or fewer, a knock step on
      tip-in is placed half way between the last cruise row and the boost
      row: timing comes out of a cell the log holds no row of, the cells
      the retard was read on keep theirs, and "Ignore below load"
-     dismisses the event as light load. (medium)
+     dismisses the event as light load. (medium) Fixed (merge
+     `a862b60`): a step is placed midway only when the two readings lie
+     on the same or on neighbouring cells of the map; when they lie
+     further apart it is placed where the retard was read, and whether
+     it is light load is judged there too. The result counts such
+     events.
    - [x] 6. A wideband logged without the commanded mixture was dropped
      without a word on boost at part throttle, where the program cannot
      tell closed loop from power mode, and the point lost airflow.
@@ -745,22 +789,39 @@ current tune's text exactly.
      the default wideband delay, pooled with the rich readings and not
      reported. (low) Fixed with the rule under 1.
 
-   Live link, recordings, log folder (none fixed yet):
+   Live link, recordings, log folder (A, B, C and F fixed in merge
+   `7bb5d0d`; D and E are being fixed):
 
-   - [ ] A. A folder that stopped answering blocks reads of the next
-     folder that is chosen. (low)
-   - [ ] B. The ROM id of the ECU is compared with the open tune once,
+   - [x] A. A folder that stopped answering blocks reads of the next
+     folder that is chosen. (low) Fixed: the reads that have not come
+     back are counted for each folder, the message names the folder,
+     and another folder is read as usual.
+   - [x] B. The ROM id of the ECU is compared with the open tune once,
      at Connect; a tune opened afterwards is not compared. (medium)
-   - [ ] C. The Live screen keeps saying "Recording" after the recording
+     Fixed: the comparison is made with the tune that is open whenever
+     the status of the link is read, and every window is told when
+     another tune is opened or the demonstration is loaded while the
+     link is up.
+   - [x] C. The Live screen keeps saying "Recording" after the recording
      has ended in another way than by its own Stop button. (medium)
+     Fixed: every window is told when a recording starts and when it
+     ends; a Stop that comes before two readings have arrived ends the
+     recording and says that there was nothing to keep; and when a
+     request to start or stop fails, the page asks what the link is
+     doing instead of assuming it.
    - [ ] D. What the folder watcher does is not shown: a log it opens
      does not appear on the page, and its word about a new file it did
      not open lasts one look at the folder. (low)
    - [ ] E. Choosing another folder while "Open new logs as they appear"
      is on opens the logs already lying in it. (low)
-   - [ ] F. A reader that Disconnect gave up on while it was stuck
+   - [x] F. A reader that Disconnect gave up on while it was stuck
      inside a request keeps its port and the lock of the wire: the next
-     link says "Connected" and reads nothing. (low)
+     link says "Connected" and reads nothing. (low) Fixed: every link
+     has a lock of its own, Disconnect closes the port of a reader it
+     stops waiting for, and reading the trouble codes waits no longer
+     than Disconnect does (5 s) and then says that the request before
+     it has not come back. What a real port does with a request that is
+     stuck when the port is closed was not checked on hardware.
 
    The reviewers also noted, without making findings of them: a clock
    that steps back (a 12-hour clock without AM/PM passing one o'clock,
@@ -832,11 +893,14 @@ current tune's text exactly.
    saved in `scratchpad/review5b/<reviewer>/FINDINGS.md` with a failing
    test for each under `repro/`):
 
-   - [ ] 1. A window drawn before "Try it with demonstration data" is not
+   - [x] 1. A window drawn before "Try it with demonstration data" is not
      refused as out of date: the demonstration starts the revision
      numbers again, so a write or an edit from that window goes through
      against another tune's draft, and the file written holds changes
-     its screen never listed. (both reviewers; high and medium)
+     its screen never listed. (both reviewers; high and medium) Fixed
+     (merge `7bb5d0d`): the numbers of the draft and of the analysis
+     results go on for as long as the program runs, so no number is used
+     twice.
    - [x] 2. A lowered load limit, judged with a reference that lacks one
      of the maps read at the limit, is a warning where no reference and
      a complete one both make it serious, and the text gives a
@@ -881,11 +945,28 @@ current tune's text exactly.
      load the mixture swings either side of stoichiometric, and every
      lean reading clears the same 4 %. The documents and both warnings
      now give the margin; a test asks that the warnings say it.
-   - [ ] 8. A ticked log with no knock data at all is skipped, and timing
+   - [x] 8. A ticked log with no knock data at all is skipped, and timing
      is restored from the other log, although the documents say nothing
      is restored unless every log holds the knock channels. (medium)
-   - [ ] 9. The guide says the event list shows every knock event; it
-     shows the 40 deepest. (low)
+     Fixed (merge `a862b60`): a ticked log that cannot be used at all
+     (no knock channels, or engine speed or load missing or empty on
+     every row) rules out restoring, and the result says which log.
+   - [x] 9. The guide says the event list shows every knock event; it
+     shows the 40 deepest. (low) Fixed in the documents (merge
+     `a862b60`).
+
+   Seen by the agent that fixed the knock analysis and left as it was
+   (line 7g):
+
+   - [ ] With restoring switched off, a quiet log ticked together with a
+     log that holds no knock channels gives "No knock activity" and "The
+     feedback retard never stepped back in these logs"; that one of the
+     logs was skipped is said in a separate warning only.
+   - [ ] The last row of a log stands for the typical row interval of
+     the whole file (1.0 s instead of 0.1 s in the file of finding 4).
+   - [ ] The event list words a step that was placed where the retard
+     was read, because the two readings lay far apart on the map, in the
+     same way as a step placed midway.
    - [x] 10. The boundaries of the power-mode delay bands
      (`pe_delay_index`) are an axis in the vendor's definitions but not
      in this program's: they can be edited without expert mode, put out
