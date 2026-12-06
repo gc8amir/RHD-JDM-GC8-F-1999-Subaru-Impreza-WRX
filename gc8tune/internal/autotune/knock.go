@@ -49,9 +49,9 @@ type KnockEvent struct {
 	// read; where the knock began is not known.
 	InPlace bool `json:"inPlace,omitempty"`
 	// Apart is set when the step was seen between two fresh readings that
-	// lay more than one cell of the spark map apart. The event is placed
-	// where the retard was read; the knock may have begun on a cell
-	// between the two.
+	// lay more than one row or one column of the spark map apart. The event
+	// is placed where the retard was read; the knock may have begun on a
+	// cell between the two, and no timing is restored there.
 	Apart bool `json:"apart,omitempty"`
 }
 
@@ -65,8 +65,8 @@ const knockMemory = 5.0
 // which a step between them is placed midway between the two. It leaves
 // room for a log written once a second. A step found against an older
 // reading is placed where the retard was read and marked as such. So is a
-// step between two readings whose cells of the spark map are not the same or
-// next to each other: see nextTo.
+// step between two readings that lie more than one row or one column of the
+// spark map apart: see nextTo.
 const knockNear = 1.5
 
 // nearestCell returns the cell of a lookup with the largest share: the cell
@@ -81,16 +81,66 @@ func nearestCell(cells []grid.Cell) grid.Cell {
 	return n
 }
 
-// nextTo reports whether two cells of a map are the same cell or touch, also
-// across a corner. A knock step between two readings is placed midway only
-// when the cells the engine ran nearest to at the two readings are next to
-// each other in this sense. Further apart, the midpoint can lie on cells the
-// engine passed in an instant or not at all (a tip-in logged four times a
-// second goes from cruise to boost between two rows), and the cells on which
-// the retard was read would keep their timing. The event is then placed where
-// the retard was read.
-func nextTo(a, b grid.Cell) bool {
-	return a.Row-b.Row <= 1 && b.Row-a.Row <= 1 && a.Col-b.Col <= 1 && b.Col-a.Col <= 1
+// spot is where a reading lies on a map, counted in cells along each axis:
+// row 7.25 is a quarter of the way from the eighth breakpoint of the row
+// axis to the ninth. Past the ends of an axis the count goes on, a cell
+// there taken to be as wide as the cell at that end: on a map that ends at
+// 6800 rpm in rows of 400 rpm, a reading at 7600 rpm lies two rows past the
+// last row. Its nearest cell is in the last row all the same, which says
+// nothing of how far away it is.
+type spot struct{ row, col float64 }
+
+// spotOf returns the spot of a reading at engine speed rpm and load, which
+// was located on the axes of the map at pr and pc.
+func spotOf(t *model.Table, pr, pc grid.Position, rpm, load float64) spot {
+	return spot{along(t.Y, pr, rpm), along(t.X, pc, load)}
+}
+
+// along returns how far along an axis, in cells, the value v lies, which was
+// located on that axis at p. The axis may run upwards or downwards.
+func along(axis []float64, p grid.Position, v float64) float64 {
+	at := float64(p.Index) + p.Frac
+	n := len(axis)
+	if n < 2 || p.Clamped == 0 {
+		return at
+	}
+	end, next := axis[0], axis[1]
+	if p.Clamped > 0 {
+		end, next = axis[n-1], axis[n-2]
+	}
+	w := math.Abs(end - next)
+	if w <= 0 {
+		return at
+	}
+	return at + float64(p.Clamped)*math.Abs(v-end)/w
+}
+
+// nextTo reports whether two readings lie no more than one row and no more
+// than one column of a map apart. A knock step between two readings is
+// placed midway only then: half way is at most half a cell from both.
+// Further apart, the midpoint can lie on cells the engine passed in an
+// instant or not at all (a tip-in logged four times a second goes from
+// cruise to boost between two rows), and the cells on which the retard was
+// read would keep their timing. The event is then placed where the retard
+// was read.
+//
+// The distance is what counts, not the cells the two readings are nearest
+// to: two readings 20 rpm apart can be nearest to different cells, and two
+// readings nearest to cells that touch can lie almost two cells apart.
+func nextTo(a, b spot) bool {
+	const one = 1 + 1e-6 // from one breakpoint to the next is one cell, whatever the rounding
+	return math.Abs(a.row-b.row) <= one && math.Abs(a.col-b.col) <= one
+}
+
+// onCell reports whether a lookup, given as its cells, has a share on the
+// cell c.
+func onCell(cells []grid.Cell, c grid.Cell) bool {
+	for _, x := range cells {
+		if x.Row == c.Row && x.Col == c.Col && x.Weight > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Knock suggests ignition timing changes from the knock corrections the ECU
@@ -155,7 +205,26 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	// the engine knocked on a cell another log shows as quiet, so they rule
 	// out restoring timing too.
 	var skipped []string
+	// Logs in which engine speed or load is missing on more than one row in
+	// ten, and logs that show knock retard on a row that cannot be placed for
+	// lack of them. Where the engine was on those rows is not known, so
+	// neither is where it knocked or ran quietly: both rule out restoring.
+	var thin, blind []string
+	// Logs with knock retard that was already in place when it was first
+	// read: at the start of a recording, after a pause, after a reading too
+	// old to compare with. Where that knock began is not in the log. It may
+	// have been a cell the logs show as quiet, so it rules out restoring
+	// too.
+	var adrift []string
 	iamUnknown := mk() // weight of knock events on a cell for which the multiplier is not known
+	// between marks the cells that lie between the two readings of a knock
+	// step placed where the retard was read, the cells of the two readings
+	// included. The knock may have begun on any of them, so none of them, and
+	// no cell beside one, is given timing back.
+	between := make([][]bool, rows)
+	for r := range between {
+		between[r] = make([]bool, cols)
+	}
 
 	// filled returns a channel that holds at least one reading. A column that
 	// is in the file but empty says as little as a column that is not there.
@@ -211,6 +280,11 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		// rowsKnock those of them with a knock retard reading (understood or
 		// not), rowsAbove those whose reading is above zero.
 		rowsPlaced, rowsKnock, rowsAbove, maxAbove := 0, 0, 0, 0.0
+		// rowsNoPlace counts the rows without a reading of engine speed or
+		// load, rowsBlind those of them on which the knock retard or the
+		// fine knock learning reads below zero.
+		rowsNoPlace, rowsBlind, deepestBlind := 0, 0, 0.0
+		lateHere := false // an event of this log whose retard was already in place
 		// The last knock reading that was understood, its row, the cell the
 		// engine ran nearest to there, and whether the recording paused
 		// since. A knock event is a step back from that reading, also when
@@ -221,6 +295,8 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		// is not known.
 		lastK, lastAt, paused := math.NaN(), -1, false
 		var lastNear grid.Cell
+		var lastSpot spot
+		var lastCells []grid.Cell
 		for i := 0; i < l.Len(); i++ {
 			p.Samples.Total++
 			if l.Gap[i] {
@@ -229,23 +305,46 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			if l.Restarts(i) {
 				lastK, lastAt = math.NaN(), -1
 			}
-			if nan(rpm[i], load[i]) || rpm[i] < 400 {
+			if !nan(rpm[i]) && rpm[i] < 400 {
+				// The engine was not running. A load worked out from the
+				// airflow and the engine speed has no value on such a row;
+				// nothing is missing on it.
 				p.Samples.reject("engine not running or no reading")
 				continue
 			}
-			cells, _, _, err := grid.Weights2(base.Y, base.X, rpm[i], load[i])
+			if nan(rpm[i], load[i]) {
+				// The engine may have been running, and knocking: where is
+				// not known. Retard on such a row is retard on a cell that
+				// cannot be named.
+				rowsNoPlace++
+				held := 0.0
+				if kn != nil && !nan(kn[i]) {
+					held += math.Min(0, kn[i])
+				}
+				if fine != nil && !nan(fine[i]) {
+					held += math.Min(0, fine[i])
+				}
+				if held < 0 {
+					rowsBlind++
+					deepestBlind = math.Min(deepestBlind, held)
+				}
+				p.Samples.reject("engine not running or no reading")
+				continue
+			}
+			cells, posR, posC, err := grid.Weights2(base.Y, base.X, rpm[i], load[i])
 			if err != nil {
 				p.Samples.reject("outside the spark map")
 				continue
 			}
 			rowsPlaced++
 			near := nearestCell(cells)
+			here := spotOf(base, posR, posC, rpm[i], load[i])
 			// A reading above zero is not knock retard as this module
 			// understands it: retard is zero or negative. It is neither
 			// knock nor knock-free running.
 			kOK := kn != nil && !nan(kn[i])
 			up := kOK && kn[i] > knockAboveZero
-			prevK, prevAt, prevNear, prevPaused := lastK, lastAt, lastNear, paused
+			prevK, prevAt, prevNear, prevSpot, prevCells, prevPaused := lastK, lastAt, lastNear, lastSpot, lastCells, paused
 			switch {
 			case up:
 				rowsKnock++
@@ -254,7 +353,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				kOK = false
 			case kOK:
 				rowsKnock++
-				lastK, lastAt, lastNear, paused = math.Min(0, kn[i]), i, near, false
+				lastK, lastAt, lastNear, lastSpot, lastCells, paused = math.Min(0, kn[i]), i, near, here, cells, false
 			}
 			k := 0.0
 			if kOK {
@@ -322,25 +421,34 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				// knockNear old and the recording did not pause in between.
 				// The knock then happened between the two readings, and the
 				// event is placed midway between them, as long as the two
-				// lie on the same cell of the spark map or on cells next to
-				// each other. Otherwise it is placed where the retard was
-				// read. It was in effect there; where it began the log does
-				// not say.
+				// lie no more than one row and one column of the spark map
+				// apart. Otherwise it is placed where the retard was read.
+				// It was in effect there; where it began the log does not
+				// say. It may have been any cell between the two readings:
+				// those are marked, so that none of them is given timing
+				// back, whatever the event itself is used for.
 				late := prevPaused || age > knockNear
-				far := false
+				far, midway := false, false
 				er, el := rpm[i], load[i]
 				switch {
 				case late:
-				case nextTo(prevNear, near):
+				case nextTo(prevSpot, here):
+					midway = true
 					er, el = (rpm[i]+rpm[prevAt])/2, (load[i]+load[prevAt])/2
 				default:
 					far = true
 					apart++
+					for r := min(prevNear.Row, near.Row); r <= max(prevNear.Row, near.Row); r++ {
+						for c := min(prevNear.Col, near.Col); c <= max(prevNear.Col, near.Col); c++ {
+							between[r][c] = true
+						}
+					}
 				}
 				depth := math.Abs(k + math.Min(0, f))
 				ev := KnockEvent{Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i), InPlace: late, Apart: far}
 				if late {
 					inPlace++
+					lateHere = true
 				}
 				events = append(events, ev)
 				// Light load is judged by the load at which the retard
@@ -354,6 +462,17 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 					continue
 				}
 				for _, c := range ecells {
+					// Half way between two readings can lie, with a share
+					// of up to a quarter, on a cell that neither of the two
+					// lay on: from one breakpoint to the next one up and
+					// across, half way is the middle of four cells. No
+					// timing is taken out of a cell on such grounds, since
+					// the log holds no row that says the engine ran there.
+					// The cell with the largest share half way is always
+					// one that a reading lay on.
+					if midway && !onCell(cells, c) && !onCell(prevCells, c) {
+						continue
+					}
 					evW[c.Row][c.Col] += c.Weight
 					if nan(im) {
 						iamUnknown[c.Row][c.Col] += c.Weight
@@ -380,6 +499,19 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		if kn != nil && rowsPlaced > 0 && float64(rowsKnock) < 0.9*float64(rowsPlaced) {
 			sparse = append(sparse, l.Name)
 			p.find(Warn, "Knock retard missing on many rows", "In %s only %d of %d rows hold a knock retard reading. Knock between two readings can go unseen, and a row without a reading does not count as knock-free running.", l.Name, rowsKnock, rowsPlaced)
+		}
+		// Rows on which the engine was not running do not count here: they
+		// hold a reading, and nothing is missing on them.
+		if rowsNoPlace*10 > rowsNoPlace+rowsPlaced {
+			thin = append(thin, l.Name)
+			p.find(Warn, "Engine speed or load missing on many rows", "In %s %d row(s) hold no reading of engine speed or of load, against %d that hold both. A row without them cannot be placed on the spark maps: knock on it cannot be acted on, and it does not count as knock-free running.", l.Name, rowsNoPlace, rowsPlaced)
+		}
+		if lateHere {
+			adrift = append(adrift, l.Name)
+		}
+		if rowsBlind > 0 {
+			blind = append(blind, l.Name)
+			p.find(Warn, "Knock retard on rows that cannot be placed", "In %s the knock retard or the fine knock learning reads below zero, down to %.1f°, on %d row(s) that hold no engine speed or no load. The ECU was holding timing back there, and the log does not say on which cells: no timing is taken out for it.", l.Name, deepestBlind, rowsBlind)
 		}
 	}
 	if usedLogs == 0 {
@@ -437,6 +569,12 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log shows the ignition advance multiplier at its maximum throughout; that is not the case here.")
 		case len(skipped) > 0:
 			p.find(Warn, "Nothing restored", "Timing is not restored while a ticked log could not be used at all (%s; see \"Log skipped\"). A log without engine speed or load cannot be placed on the spark maps, and one without a knock reading does not say whether the engine knocked. Either way, that drive may have knocked on a cell the other logs show as quiet.", nameList(skipped, 4))
+		case len(blind) > 0:
+			p.find(Warn, "Nothing restored", "Timing is not restored while a log shows retard on rows that cannot be placed on the spark maps (%s; see \"Knock retard on rows that cannot be placed\"): the ECU was holding timing back, and it may have been on a cell the logs show as quiet elsewhere.", nameList(blind, 4))
+		case len(adrift) > 0:
+			p.find(Warn, "Nothing restored", "Timing is not restored while a log shows knock retard that was already in place when it was first read (%s; see \"Knock events\"). Where that knock began is not in the log, so it may have been on a cell the logs show as quiet.", nameList(adrift, 4))
+		case len(thin) > 0:
+			p.find(Warn, "Nothing restored", "Timing is not restored while more than one row in ten of a log holds no engine speed or no load (%s; see \"Engine speed or load missing on many rows\"): where the engine was on those rows is not known, and it may have knocked on a cell the logs show as quiet elsewhere.", nameList(thin, 4))
 		case noKnock > 0:
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log holds the knock retard channel; %d log(s) hold the fine knock learning only. Knock that the ECU answered with feedback retard cannot be seen in those.", noKnock)
 		case noFine > 0:
@@ -469,11 +607,12 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 								continue
 							}
 							// A neighbour that knocked, shows retard or loses
-							// timing rules the cell out. A neighbour that is
-							// restored on its own evidence does not: counting
-							// it would let the cell that comes first in the
-							// map shut out the one beside it.
-							if evW[rr][cc] > 0 || minCorr[rr][cc] < 0 || delta[rr][cc] < 0 {
+							// timing rules the cell out, and so does one on
+							// which a knock step may have begun. A neighbour
+							// that is restored on its own evidence does not:
+							// counting it would let the cell that comes first
+							// in the map shut out the one beside it.
+							if evW[rr][cc] > 0 || minCorr[rr][cc] < 0 || delta[rr][cc] < 0 || between[rr][cc] {
 								quiet = false
 								break
 							}
@@ -658,10 +797,10 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		}
 		late := ""
 		if inPlace > 0 {
-			late = fmt.Sprintf(" In %d of them the retard was already in place when it was first read (the start of a recording, a pause, or rows without a reading before it). Those are placed where the retard was read; where the knock began is not known.", inPlace)
+			late = fmt.Sprintf(" In %d of them the retard was already in place when it was first read (the start of a recording, a pause, or rows without a reading before it). Those are placed where the retard was read; where the knock began is not known, so no timing is restored while such an event is in the logs.", inPlace)
 		}
 		if apart > 0 {
-			late += fmt.Sprintf(" In %d of them the reading before the step lay more than one cell of the spark map away (a quick change of load or engine speed, or a slow log). Those are placed where the retard was read; the knock may have begun on a cell between the two.", apart)
+			late += fmt.Sprintf(" In %d of them the reading before the step lay more than one row or one column of the spark map away (a quick change of load or engine speed, or a slow log). Those are placed where the retard was read. The knock may have begun on a cell between the two readings, so no timing is restored on those cells or on the ones next to them.", apart)
 		}
 		p.find(sev, "Knock events", "%d knock event(s) in the logs. The deepest left %.1f° of correction at %.0f rpm and %.2f g/rev (%s, %.1f s).%s", len(events), math.Abs(w.Depth), w.RPM, w.Load, w.Log, w.Time, late)
 		if hotN > 0 && hot/float64(hotN) >= 50 {
@@ -674,6 +813,16 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			seen = "None of these logs holds the knock retard channel, so knock events cannot be found in them. Only the fine knock learning was read."
 		case len(above) > 0 || len(sparse) > 0 || noKnock > 0:
 			seen = "No step back of the feedback retard was found in these logs. Rows without a knock reading, or with one above zero, were left out, so this covers less than the whole drive; see the warnings."
+		case len(thin) > 0 || len(blind) > 0:
+			seen = "No step back of the feedback retard was found in these logs on the rows that can be placed on the spark maps."
+		}
+		// Rows without engine speed or load are no part of "no knock":
+		// they may hold a drive, and with retard on them they do.
+		switch {
+		case len(blind) > 0:
+			seen += " On rows that hold no engine speed or no load the knock retard or the fine knock learning reads below zero: the ECU was holding timing back there, and where is not known; see \"Knock retard on rows that cannot be placed\"."
+		case len(thin) > 0:
+			seen += " More than one row in ten holds no engine speed or no load and was left out, so this covers less than the whole drive; see \"Engine speed or load missing on many rows\"."
 		}
 		if len(skipped) > 0 {
 			// "These logs" are the ones that were read. A ticked log that
@@ -729,17 +878,25 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.Summary = fmt.Sprintf("Knock calls for less timing on %d cell(s), but nothing is removed: the base spark map already holds the lowest value it can there.", atFloor)
 	case len(events) > 0:
 		p.Summary = "Knock events were logged but none repeated enough to act on."
-	case len(above) > 0 || len(sparse) > 0 || noKnock > 0 || len(skipped) > 0:
+	case len(above) > 0 || len(sparse) > 0 || noKnock > 0 || len(skipped) > 0 || len(thin) > 0 || len(blind) > 0:
 		// Not "no knock activity": part of the drive could not be judged,
-		// or a ticked log could not be used at all.
+		// retard was read on rows that cannot be placed, or a ticked log
+		// could not be used at all.
 		var out []string
-		if len(above) > 0 || len(sparse) > 0 || noKnock > 0 {
+		if len(above) > 0 || len(sparse) > 0 || noKnock > 0 || len(thin) > 0 {
 			out = append(out, "rows were left out")
+		}
+		if len(blind) > 0 {
+			out = append(out, "knock retard was read on rows that cannot be placed")
 		}
 		if len(skipped) > 0 {
 			out = append(out, fmt.Sprintf("%d ticked log(s) could not be used at all", len(skipped)))
 		}
-		p.Summary = "No knock found in the readings that could be used; " + strings.Join(out, " and ") + ", see the warnings. No change suggested."
+		gaps := out[0]
+		if n := len(out); n > 1 {
+			gaps = strings.Join(out[:n-1], ", ") + " and " + out[n-1]
+		}
+		p.Summary = "No knock found in the readings that could be used; " + gaps + ", see the warnings. No change suggested."
 	default:
 		p.Summary = "No knock activity; no change suggested."
 	}

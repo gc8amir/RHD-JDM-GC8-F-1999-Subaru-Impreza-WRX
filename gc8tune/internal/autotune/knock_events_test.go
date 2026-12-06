@@ -395,7 +395,7 @@ func TestKnockStepBetweenReadingsFarApartOnTheMapIsPlacedWhereTheRetardWasRead(t
 			if e := ev[0]; e.RPM != rpm[first] || e.Load != load[first] || e.InPlace {
 				t.Errorf("%s: the event is placed at %.0f rpm and %.2f g/rev (retard already in place: %v), want where the retard was read and a step that was seen", at, e.RPM, e.Load, e.InPlace)
 			}
-			if text := findingText(p, "Knock events"); !strings.Contains(text, "more than one cell of the spark map away") {
+			if text := findingText(p, "Knock events"); !strings.Contains(text, "In 1 of them the reading before the step lay more than one row or one column of the spark map away") {
 				t.Errorf("%s: the finding on the knock events does not say that the reading before the step lay further away: %s", at, text)
 			}
 			if text := findingText(p, "Light-load events ignored"); text != "" {

@@ -478,14 +478,14 @@ export default {
         // Retard that was already there when it was first read: the log shows
         // that it was in effect, not where the knock began.
         const inPlace = ex.events.some((e) => e.inPlace);
-        // A step seen between two readings that lay more than one cell of
-        // the spark map apart: listed where the retard was read as well, for
-        // another reason.
+        // A step seen between two readings that lay more than one row or one
+        // column of the spark map apart: listed where the retard was read as
+        // well, for another reason.
         const apart = ex.events.some((e) => e.apart && !e.inPlace);
         out.push(h('div', { class: 'card' }, h('h3', { text: 'Knock events' }),
           h('p', { class: 'small muted', text: `${plural(ex.eventsTotal || ex.events.length, 'event')} in the analysed logs` + ((ex.eventsTotal || 0) > ex.events.length ? `; the ${ex.events.length} deepest are listed.` : ', deepest first.') }),
-          inPlace ? h('p', { class: 'small muted', text: '“Already in place” means the retard was there when it was first read: at the start of a recording, after a pause, or after rows without a reading. Such an event is listed where the retard was read. Where the knock began is not known.' }) : null,
-          apart ? h('p', { class: 'small muted', text: '“A step back, listed where it was read” means the reading before the step lay more than one cell of the spark map away: a quick change of load or engine speed, or a slow log. Such an event is not placed between the two readings but where the retard was read. The knock may have begun on a cell between the two.' }) : null,
+          inPlace ? h('p', { class: 'small muted', text: '“Already in place” means the retard was there when it was first read: at the start of a recording, after a pause, or after rows without a reading. Such an event is listed where the retard was read. Where the knock began is not known, so no timing is restored while such an event is in the logs.' }) : null,
+          apart ? h('p', { class: 'small muted', text: '“A step back, listed where it was read” means the reading before the step lay more than one row or one column of the spark map away: a quick change of load or engine speed, or a slow log. Such an event is not placed between the two readings but where the retard was read. The knock may have begun on a cell between the two, so no timing is restored on those cells or on the ones next to them.' }) : null,
           h('div', { style: { maxHeight: '300px', overflow: 'auto' } }, h('table', { class: 'data' },
             h('thead', null, h('tr', null, h('th', { text: 'Log' }), h('th', { text: 'Time' }), h('th', { text: 'Engine speed' }), h('th', { text: 'Load' }), h('th', { text: 'Correction' }), h('th', { text: 'Seen as' }), h('th', { text: 'Advance multiplier' }), h('th', { text: 'Intake temperature' }), h('th'))),
             h('tbody', null, ex.events.map((e) => {
