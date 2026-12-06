@@ -95,6 +95,8 @@ export default {
     let dead = false;
     let shownRev = -1;
     let logRow = null;        // the row "Logs to analyse" as it is on the screen
+    let head = null;          // the card with the logs, the settings and the Run button
+    let asked = 0;            // counts the times the result was asked for
     // "Overwrite conflicting cells too" is asked for one accept at a time. It
     // counts for the result on screen only: it is dropped after every accept,
     // when the result is drawn again, when the analysis is run again, and
@@ -115,17 +117,45 @@ export default {
     };
 
     async function loadProposal() {
+      // The answer to a request counts only while no later one was sent:
+      // of two answers, the one asked for last is the one that is drawn.
+      const mine = ++asked;
       view = null;
       mapViews = {};
       force = false;
       try {
         const r = await api.get('/api/autotune/proposal?module=' + mem.module);
-        if (dead) return;
+        if (dead || mine !== asked) return;
         view = r.view;
         if (view) await loadMaps();
+        if (dead || mine !== asked) return;
       } catch (e) { app.toast('danger', e.message); }
       shownRev = app.state.draft ? app.state.draft.rev : -1;
       drawMain();
+      // The state this page holds is newer than the answer: it says that a
+      // log of this result was read again, and the answer does not yet.
+      const p = (app.state.proposals || {})[mem.module];
+      if (view && p && p.outdated && !view.outdated) refreshResult();
+    }
+
+    // The program marked the result on this screen: a log it was worked out
+    // from was read again, and its suggestions are no longer accepted. The
+    // result is fetched and drawn again with that said. The card above it is
+    // left as it is, so a setting that is being typed stays.
+    async function refreshResult() {
+      const mine = ++asked;
+      const module = mem.module;
+      const was = view;
+      let r = null;
+      try { r = await api.get('/api/autotune/proposal?module=' + module); } catch (e) { /* the next news asks again */ }
+      if (dead || mine !== asked || module !== mem.module) return;
+      // Anything else than the same result with news about it (the analysis
+      // was run again in another window, or this screen went on meanwhile)
+      // is drawn the long way.
+      if (!r || !r.view || !was || view !== was || r.view.run !== was.run) { loadProposal(); return; }
+      view = r.view;
+      force = false;
+      drawResult();
     }
 
     async function loadMaps() {
@@ -197,6 +227,8 @@ export default {
           if (p.conflict) bits.push(`${p.conflict} in conflict`);
           if (!bits.length) bits.push('nothing to change');
           status = h('span', { class: 's' }, p.danger ? [icon('danger'), ' '] : p.warn ? [icon('warn'), ' '] : null, bits.join(', '));
+          // A log this result was worked out from was read again since.
+          if (p.outdated) status = h('span', { class: 's' }, icon('warn'), ' a log was read again since: run it again');
         }
         side.append(h('button', { class: 'modcard', 'aria-current': String(m.id === mem.module), on: { click: () => app.go('auto', m.id) } },
           h('span', { class: 't', text: m.title }), h('span', { class: 's', text: m.short }), status));
@@ -434,15 +466,18 @@ export default {
       // The draft moved an axis of this map: the suggestions were worked out
       // for the old breakpoints and the program will not apply them.
       const blocked = (view.blocked || {})[mc.mapId];
+      // A log this result was worked out from was read again since: nothing
+      // of it is accepted. The Result card says why.
+      const old = !!view.outdated;
       const card = h('div', { class: 'card' },
         h('div', { class: 'row' }, h('h3', { text: name }),
           h('span', { class: 'chip', text: [pending.length ? `${pending.length} waiting` : '', applied ? `${applied} accepted` : '', conflict ? `${conflict} in conflict` : ''].filter(Boolean).join(' · ') || 'no suggestions' }),
           h('span', { class: 'spacer' }),
-          mine.length && !blocked ? h('button', { class: 'primary', text: `Accept the ${plural(mine.length, 'picked cell')}`, on: { click: () => accept(withMirrors(mc, mine)) } }) : null,
-          pending.length && !blocked ? h('button', { text: `Accept all ${pending.length} in this map`, on: { click: () => accept(withMirrors(mc, pending)) } }) : null,
+          mine.length && !blocked && !old ? h('button', { class: 'primary', text: `Accept the ${plural(mine.length, 'picked cell')}`, on: { click: () => accept(withMirrors(mc, mine)) } }) : null,
+          pending.length && !blocked && !old ? h('button', { text: `Accept all ${pending.length} in this map`, on: { click: () => accept(withMirrors(mc, pending)) } }) : null,
           h('button', { class: 'quiet', text: 'Open the map', on: { click: () => app.go('maps', mc.mapId) } })),
         blocked ? h('div', { class: 'notice' }, icon('warn'), h('div', { text: blocked })) : null,
-        mirrors.length && !blocked ? h('p', { class: 'small muted', text: `Accepting a cell here also changes the same cell in ${mirrors.map((m) => view.names[m.mapId] || m.mapId).join(' and ')}, where the copy held the same value.` }) : null);
+        mirrors.length && !blocked && !old ? h('p', { class: 'small muted', text: `Accepting a cell here also changes the same cell in ${mirrors.map((m) => view.names[m.mapId] || m.mapId).join(' and ')}, where the copy held the same value.` }) : null);
       if (!mc.cells.length) {
         // Nothing suggested here: show the evidence once, not again for a
         // map that shares it with one that does have suggestions.
@@ -509,30 +544,47 @@ export default {
     }
 
     function drawMain() {
+      const keepScroll = main.scrollTop;
       for (const c of charts) c.destroy();
       charts = [];
       hideTip();
-      const keepScroll = main.scrollTop;
       clear(main);
       const mod = MODULES.find((m) => m.id === mem.module);
-      main.append(h('div', { class: 'card' },
+      head = h('div', { class: 'card' },
         h('h2', { text: mod.title }),
         h('p', { class: 'muted', style: { maxWidth: '900px' }, text: mod.about }),
         logChoice(),
         settings(),
         h('div', { class: 'row', style: { marginTop: '10px' } },
           h('button', { class: 'primary', disabled: busy, text: busy ? 'Analysing…' : view ? 'Run again' : 'Run the analysis', on: { click: run } }),
-          view ? h('span', { class: 'small muted', text: 'Results below are from the last run. Change a setting or the logs and run again to replace them.' }) : null)));
+          view ? h('span', { class: 'small muted', text: 'Results below are from the last run. Change a setting or the logs and run again to replace them.' }) : null));
+      main.append(head);
+      drawResult();
+      main.scrollTop = keepScroll;
+    }
+
+    // Everything below the first card: the result, its maps and its charts.
+    function drawResult() {
+      const keepScroll = main.scrollTop;
+      for (const c of charts) c.destroy();
+      charts = [];
+      hideTip();
+      while (head && head.nextSibling) head.nextSibling.remove();
       if (view) {
         const p = view.proposal;
         const pk = picked();
+        // A log this result was worked out from was read again since. The
+        // program accepts nothing of it any more, so nothing is offered.
+        const old = !!view.outdated;
         const result = h('div', { class: 'card' },
           h('div', { class: 'row' }, h('h3', { text: 'Result' }),
             h('span', { class: 'chip strong', text: `${view.pending} waiting · ${view.applied} accepted · ${view.conflict} in conflict` }),
             h('span', { class: 'spacer' }),
-            view.conflict ? h('label', { class: 'check small', title: 'A conflict is a cell the draft has already changed to something other than the suggestion.' }, h('input', { type: 'checkbox', checked: force, on: { change: (e) => { force = e.target.checked; drawMain(); } } }), 'Overwrite conflicting cells too, this once') : null,
+            view.conflict && !old ? h('label', { class: 'check small', title: 'A conflict is a cell the draft has already changed to something other than the suggestion.' }, h('input', { type: 'checkbox', checked: force, on: { change: (e) => { force = e.target.checked; drawMain(); } } }), 'Overwrite conflicting cells too, this once') : null,
             pk.size ? h('button', { class: 'quiet', text: `Clear the ${plural(pk.size, 'pick')}`, on: { click: () => { pk.clear(); drawMain(); } } }) : null,
-            (view.pending || (view.conflict && force)) && !Object.keys(view.blocked || {}).length ? h('button', { class: 'primary', text: force ? 'Accept everything, conflicts too' : 'Accept everything', on: { click: () => accept(null) } }) : null),
+            (view.pending || (view.conflict && force)) && !old && !Object.keys(view.blocked || {}).length ? h('button', { class: 'primary', text: force ? 'Accept everything, conflicts too' : 'Accept everything', on: { click: () => accept(null) } }) : null,
+            old ? h('button', { class: 'primary', disabled: busy, text: 'Run again', on: { click: run } }) : null),
+          old ? h('div', { class: 'notice', style: { margin: '8px 0' } }, icon('warn'), h('div', { text: view.outdated })) : null,
           h('p', { text: p.summary || '' }),
           sampleLine(p.samples),
           (p.findings || []).length ? h('div', { style: { marginTop: '6px' } }, p.findings.map(findingRow)) : null);
@@ -584,8 +636,13 @@ export default {
         // work from are listed again, with their ticks. Only that row is
         // drawn again, so a setting that is being typed stays as it is.
         const ids = (s) => s.logs.map((l) => l.id).join();
-        if (st.draft.rev !== shownRev) loadProposal();
-        else if (prev && ids(prev) !== ids(st) && logRow && logRow.isConnected) logRow.replaceWith(logChoice());
+        if (st.draft.rev !== shownRev) { loadProposal(); return; }
+        if (prev && ids(prev) !== ids(st) && logRow && logRow.isConnected) logRow.replaceWith(logChoice());
+        // The program marked the result that is on this screen, without this
+        // screen asking: a log it was worked out from was read again. Only
+        // the result is drawn again, for the same reason as above.
+        const p = (st.proposals || {})[mem.module];
+        if (view && p && !!p.outdated !== !!view.outdated) refreshResult();
       },
       // The program refused a step because this screen was out of date. The
       // result may be another one although the draft is the same (the

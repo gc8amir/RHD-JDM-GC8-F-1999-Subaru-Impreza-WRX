@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gc8tune/internal/autotune"
@@ -28,10 +29,14 @@ type proposalView struct {
 	// both back, so that it counts only for what this view showed.
 	Run int `json:"run"`
 	Rev int `json:"rev"`
+	// Outdated says why the suggestions of this result are no longer
+	// accepted: a log it was worked out from has been read again since.
+	// Empty for a result that stands.
+	Outdated string `json:"outdated,omitempty"`
 }
 
 func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
-	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}, Run: s.runs[p], Rev: s.rev}
+	v := &proposalView{Proposal: p, Names: map[string]string{}, State: map[string]map[string]string{}, Blocked: map[string]string{}, Run: s.runs[p], Rev: s.rev, Outdated: s.outdated(p)}
 	inProposal := map[string]bool{}
 	for _, mc := range p.Maps {
 		inProposal[mc.MapID] = true
@@ -135,11 +140,66 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	if err != nil {
 		return nil, err
 	}
-	delete(s.runs, s.proposals[module])
+	before := s.proposals[module]
+	delete(s.runs, before)
+	delete(s.madeFrom, before)
+	delete(s.readAgain, before)
 	s.nextRun++
 	s.runs[p] = s.nextRun
+	s.madeFrom[p] = s.entriesOf(logs)
 	s.proposals[module] = p
 	return p, nil
+}
+
+// entriesOf lists the entries the given logs are open under.
+func (s *session) entriesOf(logs []*logdata.Log) []int {
+	var ids []int
+	for _, l := range logs {
+		for _, e := range s.logs {
+			if e.Log == l {
+				ids = append(ids, e.ID)
+				break
+			}
+		}
+	}
+	return ids
+}
+
+// noteReadAgain is called when the log of an entry is about to be replaced
+// by what its file holds now. It marks every result that was worked out from
+// the log as it was.
+func (s *session) noteReadAgain(e *logEntry) {
+	for p, ids := range s.madeFrom {
+		for _, id := range ids {
+			if id == e.ID && !slices.Contains(s.readAgain[p], e.Name) {
+				s.readAgain[p] = append(s.readAgain[p], e.Name)
+			}
+		}
+	}
+}
+
+// outdated says, as sentences for the page, why the suggestions of a result
+// are no longer accepted, and is empty for a result that stands.
+//
+// A log file in the watched folder that changes (the program that writes it
+// went on logging, or wrote the file anew) is read again under the same
+// entry, and the screens then show the log as it is now. A result made
+// before that was worked out from the log as it was: knock or a lean mixture
+// in what was added is no part of it, while the list of logs beside it shows
+// the longer drive. Such a result stays marked until the analysis is run
+// again, also when the log is closed afterwards.
+//
+// A log that was closed without having been read again does not mark a
+// result: the result says what was in the logs it names.
+func (s *session) outdated(p *autotune.Proposal) string {
+	names := s.readAgain[p]
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0] + " was read again from the log folder after this result was worked out. The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted. Run the analysis again."
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " were read again from the log folder after this result was worked out. The result was worked out from the logs as they were before, not as they are now, so its suggestions are no longer accepted. Run the analysis again."
 }
 
 func defaultOptions() map[string]any {

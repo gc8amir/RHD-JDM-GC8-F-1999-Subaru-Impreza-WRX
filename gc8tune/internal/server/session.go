@@ -100,7 +100,14 @@ type session struct {
 	// is never used twice.
 	runs    map[*autotune.Proposal]int
 	nextRun int
-	written []writtenDraft
+	// madeFrom keeps, for each result, the entries of the logs it was worked
+	// out from, and readAgain the names of those that were read again since.
+	// A log whose file changes in the watched folder is read again under the
+	// same entry; a result made before that was worked out from the log as
+	// it was, not as it is (see outdated).
+	madeFrom  map[*autotune.Proposal][]int
+	readAgain map[*autotune.Proposal][]string
+	written   []writtenDraft
 }
 
 // newSession starts an empty session. The revision of the draft and the
@@ -111,7 +118,8 @@ type session struct {
 // holds, and its step would be taken for one from a screen that shows the
 // draft as it is. So no number is used twice in one run of the program.
 func newSession(before *session) *session {
-	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{}}
+	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{},
+		madeFrom: map[*autotune.Proposal][]int{}, readAgain: map[*autotune.Proposal][]string{}}
 	if before != nil {
 		s.rev, s.nextRun = before.rev, before.nextRun
 	}
@@ -169,6 +177,8 @@ func (s *session) loadTune(which, name string, data []byte) error {
 		s.undo, s.redo = nil, nil
 		s.proposals = map[string]*autotune.Proposal{}
 		s.runs = map[*autotune.Proposal]int{}
+		s.madeFrom = map[*autotune.Proposal][]int{}
+		s.readAgain = map[*autotune.Proposal][]string{}
 		s.written = nil
 	case "reference":
 		if s.current != nil {

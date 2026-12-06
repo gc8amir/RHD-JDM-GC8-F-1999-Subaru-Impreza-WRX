@@ -111,7 +111,9 @@ function renderTop() {
       if (v.id === 'logs' && st.logs.length) count = st.logs.length;
       if (v.id === 'review' && st.draft && st.draft.changes) count = st.draft.changes;
       if (v.id === 'auto') {
-        const pending = Object.values(st.proposals || {}).reduce((a, p) => a + p.pending, 0);
+        // Suggestions that can still be accepted: not those of a result
+        // made before one of its logs was read again.
+        const pending = Object.values(st.proposals || {}).reduce((a, p) => a + (p.outdated ? 0 : p.pending), 0);
         if (pending) count = pending;
       }
     }

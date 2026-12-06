@@ -404,6 +404,9 @@ type proposalSummary struct {
 	Conflict int    `json:"conflict"`
 	Danger   int    `json:"danger"`
 	Warn     int    `json:"warn"`
+	// Outdated: a log this result was worked out from was read again
+	// since, and its suggestions are no longer accepted.
+	Outdated bool `json:"outdated,omitempty"`
 }
 
 type stateView struct {
@@ -453,7 +456,7 @@ func (sv *Server) state() *stateView {
 		st.Draft = d
 		for k, p := range s.proposals {
 			pv := s.viewProposal(p)
-			ps := proposalSummary{Title: p.Title, Summary: p.Summary, Pending: pv.Pending, Applied: pv.Applied, Conflict: pv.Conflict}
+			ps := proposalSummary{Title: p.Title, Summary: p.Summary, Pending: pv.Pending, Applied: pv.Applied, Conflict: pv.Conflict, Outdated: pv.Outdated != ""}
 			for _, f := range p.Findings {
 				switch f.Severity {
 				case autotune.Danger:
@@ -906,6 +909,15 @@ func (sv *Server) hApply(w http.ResponseWriter, r *http.Request) {
 	// screen showed: an analysis that was run again since (from another
 	// window, or with other logs or settings) holds other values in the
 	// same cells.
+	if p := sv.s.proposals[req.Module]; p != nil {
+		// A log this result was worked out from was read again since. The
+		// result is not one for the logs as they are open now, whatever the
+		// screen that asks shows.
+		if why := sv.s.outdated(p); why != "" {
+			sv.staleAnswer(w, why+" Nothing was changed.")
+			return
+		}
+	}
 	if p := sv.s.proposals[req.Module]; p != nil && (req.Run == nil || *req.Run != sv.s.runs[p]) {
 		sv.staleAnswer(w, "This analysis was run again since this screen was drawn, so the suggestions on it are no longer the ones the program holds. Nothing was changed. The screen now shows the suggestions as they are: look at them, and accept again if they are still what you want.")
 		return

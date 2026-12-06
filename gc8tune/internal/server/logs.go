@@ -193,6 +193,7 @@ func (s *session) putLog(name, source, key string, l *logdata.Log) *logEntry {
 	if key != "" {
 		for _, e := range s.logs {
 			if e.Key == key {
+				s.noteReadAgain(e)
 				e.Log, e.Added = l, time.Now()
 				return e
 			}
