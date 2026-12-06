@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 03:37 UTC.
+Last updated: 2026-12-06, 03:45 UTC.
 
 ## Progress
 
-**About 92 % (estimate).** The figure is points done out of points in the
+**About 93 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -39,11 +39,11 @@ is worked out again; the change is noted under the table.
 | 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | done (commit `f606812`; the event list merged in `a862b60`) |
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
 | 7f. What the third part of the review reports | 3 | a guess until it has run |
-| 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | open |
+| 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
 | 8. Browser check of the final page | 1 | open |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **138** | **127 done** |
+| **Total** | **138** | **128 done** |
 
 Changes to the plan:
 
@@ -107,6 +107,8 @@ Changes to the plan:
   figure is 92 %. Without the new line it would have been 93 %. Still
   open: findings D and E of the log folder (being fixed), the second
   agents' checks of all these fixes (6b, 7f), 7g, and steps 8 to 10.
+- 2026-12-06, 03:45 UTC. 7g done (the three things the fixer of the knock analysis
+  left as they were): 128 of 138 points, 93 %. No work was added by it.
 
 ## Done
 
@@ -956,17 +958,30 @@ current tune's text exactly.
      `a862b60`).
 
    Seen by the agent that fixed the knock analysis and left as it was
-   (line 7g):
+   (line 7g), fixed in commit `3059f17`, each with a test that fails on
+   the commit before:
 
-   - [ ] With restoring switched off, a quiet log ticked together with a
+   - [x] With restoring switched off, a quiet log ticked together with a
      log that holds no knock channels gives "No knock activity" and "The
      feedback retard never stepped back in these logs"; that one of the
-     logs was skipped is said in a separate warning only.
-   - [ ] The last row of a log stands for the typical row interval of
+     logs was skipped is said in a separate warning only. Fixed: the
+     summary says how many ticked logs could not be used at all, and the
+     finding names them and speaks of "the logs that could be used".
+   - [x] The last row of a log stands for the typical row interval of
      the whole file (1.0 s instead of 0.1 s in the file of finding 4).
-   - [ ] The event list words a step that was placed where the retard
+     Fixed: a row with no row after it (the last of a log or of a
+     recording in it, or the last before a pause) stands for the time of
+     the row before it, and for no more than the typical row of the
+     file. The shorter of the two is taken because time on a cell is
+     evidence. This is in the step all four analyses share.
+   - [x] The event list words a step that was placed where the retard
      was read, because the two readings lay far apart on the map, in the
-     same way as a step placed midway.
+     same way as a step placed midway. Fixed: the result marks such an
+     event, and the list says "a step back, listed where it was read"
+     with a note under the heading. Looked at in a browser with three
+     hand-made logs (one event of each kind), together with the quiet
+     result that leaves a log out: the texts are there, nothing is
+     printed by mistake, no errors in the console.
    - [x] 10. The boundaries of the power-mode delay bands
      (`pe_delay_index`) are an axis in the vendor's definitions but not
      in this program's: they can be edited without expert mode, put out
