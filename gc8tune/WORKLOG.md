@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 17:39 UTC.
+Last updated: 2026-12-06, 18:04 UTC.
 
 ## Progress
 
-**About 87 % (estimate).** The figure is points done out of points in the
+**About 88 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -53,8 +53,9 @@ is worked out again; the change is noted under the table.
 | 10. Final report | 2 | open |
 | 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | done (commit `1b85f39`: `AUDIT.md` and `AGENTS.md` in this folder) |
 | 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | running (run `wf_094d0aca-29b`, started at 17:26 UTC) |
-| 13. Build what the comparison shows to be worth having, each part with tests, documents and a browser check | 12 | a guess until the comparison is in |
-| **Total** | **172** | **149 done** |
+| 13a. A channel of the logs laid over a map: the mean, lowest or highest reading on each cell (the "histogram" of other tuning software). Found on the way: a request that named a log twice counted it twice | 2 | done (commit `1cbeedb`) |
+| 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 10 | a guess until the comparison is in |
+| **Total** | **172** | **151 done** |
 
 Changes to the plan:
 
@@ -192,6 +193,12 @@ Changes to the plan:
   new steps 11 to 13 it would have been 148 of 156, 95 %.
 - 2026-12-06, 17:39 UTC. Step 11 is done (the audit brief):
   149 of 172 points, 87 %. No points were added.
+- 2026-12-06, 18:04 UTC. The first part of step 13 is built while
+  the comparison still runs: the survey notes that were in by then
+  showed that a per-cell view of a logged channel is what the other
+  tools have and this program lacked. It is line 13a, 2 of the 12
+  points of step 13; the rest stays a guess of 10. 151 of 172 points,
+  88 %. No points were added.
 
 ## Done
 
@@ -1655,8 +1662,20 @@ current tune's text exactly.
      cut off leaves them behind. If it is cut off: start the same
      script again with the run id (the surveys that finished are
      reused), or read the notes.
-   - Step 13, not started: build what the comparison shows to be
-     worth having for this one car. The limits stay: the program
+   - Step 13a, done (commit `1cbeedb`): the choice **Logged** on the
+     Maps screen. `/api/trace` takes `channel=k:<key>` or
+     `n:<column name>` and answers with the mean (weighted by time),
+     the lowest and the highest reading of the rows nearest to each
+     cell, their number and time, the logs that lack the channel and
+     the logs left out for another unit. Tests in
+     `internal/server/logged_view_test.go`; 23 deliberate changes were
+     each noticed; browser check 19 of 19 (script in the scratchpad,
+     `feat/pw-logged.js`, not committed). The logs of a request are
+     now taken once each, in the order in which they were opened
+     (`logsByID` in `session.go`): a log named twice used to count
+     twice in an analysis and in the shading.
+   - Step 13, the rest, not started: build what the comparison shows
+     to be worth having for this one car. The limits stay: the program
      never writes to the ECU, nothing is copied from other tools or
      from the vendor's files, every suggestion shows its evidence
      and is accepted by hand. Each part gets tests, its place in the
