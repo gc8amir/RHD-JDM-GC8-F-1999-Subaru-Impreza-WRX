@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -218,19 +219,70 @@ type watcher struct {
 	// came last.
 	Since    time.Time `json:"since"`
 	Imported int       `json:"imported"`
-	Error    string    `json:"error,omitempty"`
-	Exists   bool      `json:"exists"`
+	// Error is trouble with the folder itself, or with reading a file of it
+	// that is tried again at the next look.
+	Error  string `json:"error,omitempty"`
+	Exists bool   `json:"exists"`
+	// NotOpened names the new files that were not opened, each with the
+	// reason, the latest first; NotOpenedMore counts those it leaves out.
+	// A file stays named for as long as it stays as it was. Choosing a
+	// folder or turning the switch starts the list again.
+	NotOpened     []notOpened `json:"notOpened,omitempty"`
+	NotOpenedMore int         `json:"notOpenedMore,omitempty"`
 
 	stamps map[string]fileStamp
 	done   map[string]fileStamp
+	// passed holds every new file that was not opened, the latest first.
+	passed []notOpened
 	// gen counts the changes to the folder and to the switch. A look at
 	// the folder that began before the last change is thrown away.
 	gen int
+	// told is the status as the windows were last told it (see tellWatch).
+	told string
 }
 
 type fileStamp struct {
 	size int64
 	mod  time.Time
+}
+
+// notOpened is a new file of the watched folder that was not opened by
+// itself: it is not a log, it is empty or it is too large.
+type notOpened struct {
+	Name   string    `json:"name"`
+	Reason string    `json:"reason"` // a sentence that names the file
+	st     fileStamp // the file as it was when it was looked at
+}
+
+// maxNotOpenedShown is how many of these files the status names. The status
+// goes out with most answers, so it stays small whatever lands in the folder.
+const maxNotOpenedShown = 10
+
+// setNotOpened takes the new files that were not opened, the latest first,
+// and puts the first of them into the status.
+func (w *watcher) setNotOpened(all []notOpened) {
+	w.passed, w.NotOpened, w.NotOpenedMore = all, nil, 0
+	switch {
+	case len(all) > maxNotOpenedShown:
+		w.NotOpened, w.NotOpenedMore = all[:maxNotOpenedShown:maxNotOpenedShown], len(all)-maxNotOpenedShown
+	case len(all) > 0:
+		w.NotOpened = all
+	}
+}
+
+// tellWatch sends the status of the watcher to every window, over the stream
+// that carries the status of the live link, whenever it says something else
+// than it did when it was last sent: a log was opened, a new file was not
+// opened, the folder cannot be read, the folder or the switch was changed.
+// No page asks for any of that; a page that is told asks for the state and
+// draws it. It is called with the session lock held.
+func (sv *Server) tellWatch() {
+	b, err := json.Marshal(plain(reflectValue(sv.watch)))
+	if err != nil || string(b) == sv.watch.told {
+		return
+	}
+	sv.watch.told = string(b)
+	sv.live.publish("watch", sv.watch)
 }
 
 type folderFile struct {
@@ -265,7 +317,9 @@ func listFolder(dir string) ([]folderFile, error) {
 
 // scan imports files that are new since watching began, or since the folder
 // was chosen if that came later, and whose size has stopped changing, which
-// is how a finished recording looks from outside.
+// is how a finished recording looks from outside. A new file that is not
+// opened (it is not a log, it is empty, it is too large) is named in the
+// status with the reason, and stays named until it changes.
 //
 // The folder is looked at and its files are read without the session lock:
 // a folder that does not answer must not stop the program from answering,
@@ -286,7 +340,7 @@ func (sv *Server) scan() {
 		st         fileStamp
 		log        *logdata.Log
 		readErr    error // the file could not be read: tried again at the next look
-		logErr     error // the file is not a log: not tried again while it stays as it is
+		logErr     error // the file is not a log, is empty or is too large: not tried again while it stays as it is
 	}
 	var (
 		listErr error
@@ -300,16 +354,23 @@ func (sv *Server) scan() {
 			for _, f := range files {
 				st := fileStamp{f.Size, f.Modified}
 				next[f.Name] = st
-				if f.Modified.Before(since) || f.Size == 0 || f.Size > maxLogBytes {
+				if f.Modified.Before(since) {
 					continue
 				}
 				if prev, ok := stamps[f.Name]; !ok || prev != st || done[f.Name] == st {
 					continue
 				}
 				it := found{name: f.Name, path: filepath.Join(dir, f.Name), st: st}
-				var data []byte
-				if data, it.readErr = sv.readFolderFile(it.path); it.readErr == nil {
-					it.log, it.logErr = readNamedLog(it.name, data)
+				switch {
+				case f.Size == 0:
+					it.logErr = fmt.Errorf("%s is empty", f.Name)
+				case f.Size > maxLogBytes:
+					it.logErr = fmt.Errorf("%s is larger than %d MB", f.Name, maxLogBytes>>20)
+				default:
+					var data []byte
+					if data, it.readErr = sv.readFolderFile(it.path); it.readErr == nil {
+						it.log, it.logErr = readNamedLog(it.name, data)
+					}
 				}
 				got = append(got, it)
 			}
@@ -321,6 +382,8 @@ func (sv *Server) scan() {
 	if w.gen != gen {
 		return
 	}
+	// What this look changes in the status is sent to the windows.
+	defer sv.tellWatch()
 	w.Exists = exists
 	if !on {
 		return
@@ -330,19 +393,35 @@ func (sv *Server) scan() {
 		return
 	}
 	w.Error = ""
+	var passed []notOpened
+	named := map[string]bool{}
 	for _, it := range got {
 		switch {
 		case it.readErr != nil:
 			w.Error = it.readErr.Error()
 		case it.logErr != nil:
+			// The file is not looked at again while it stays as it is, so
+			// the reason is kept for as long: in the status, and in the
+			// program's own output.
 			w.done[it.name] = it.st
-			w.Error = it.logErr.Error()
+			passed = append(passed, notOpened{Name: it.name, Reason: it.logErr.Error(), st: it.st})
+			named[it.name] = true
+			log.Printf("log folder: a new file was not opened: %v", it.logErr)
 		default:
 			w.done[it.name] = it.st
 			sv.s.putLog(it.name, "folder", it.path, it.log)
 			w.Imported++
 		}
 	}
+	// A file named at an earlier look stays named while it is as it was
+	// then. One that changed is looked at afresh; one that is gone is not
+	// spoken of any more.
+	for _, p := range w.passed {
+		if next[p.Name] == p.st && !named[p.Name] {
+			passed = append(passed, p)
+		}
+	}
+	w.setNotOpened(passed)
 	w.stamps = next
 }
 

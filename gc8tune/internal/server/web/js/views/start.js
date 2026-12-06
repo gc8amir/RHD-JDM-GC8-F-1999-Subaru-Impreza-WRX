@@ -47,6 +47,11 @@ export default {
     const page = h('div', { class: 'page' });
     host.append(page);
     let watchInfo = null;
+    // The folder field, and what was typed into it and not used yet. The
+    // screen is drawn again whenever the program says something new, which
+    // can be while a folder is being typed.
+    let dirField = null;
+    let dirTyped = null;
 
     const openTune = async (slot, file) => {
       const st = app.state;
@@ -105,11 +110,13 @@ export default {
     function logCard() {
       const st = app.state;
       const w = st.watch || {};
-      const dirInput = h('input', { type: 'text', value: w.dir || '', style: { flex: 1, minWidth: '240px' }, 'aria-label': 'Folder with data logs' });
+      const dirInput = h('input', { type: 'text', value: dirTyped !== null ? dirTyped : (w.dir || ''), style: { flex: 1, minWidth: '240px' }, 'aria-label': 'Folder with data logs', on: { input: (e) => { dirTyped = e.target.value; } } });
+      dirField = dirInput;
       const setWatch = async (body) => {
         const n = await app.run(() => api.post('/api/watch', body));
-        if (n) { app.setState(n); loadWatch(); }
+        if (n) { if ('dir' in body) dirTyped = null; app.setState(n); loadWatch(); }
       };
+      const notOpened = w.notOpened || [];
       const files = watchInfo && watchInfo.files ? watchInfo.files : [];
       return h('div', { class: 'card' },
         h('h2', { text: 'Data logs' }),
@@ -132,6 +139,11 @@ export default {
           !w.dir ? 'No folder chosen.' : !w.exists ? [icon('warn'), ' This folder does not exist (yet). projectLAMBDA creates it the first time it saves a log.'] :
             w.on ? `Watching. ${plural(w.imported || 0, 'log')} opened automatically so far. A file is opened once it has stopped growing.` : 'Not watching. You can still open single files from the list.',
           w.error ? [' ', icon('warn'), ' ', w.error] : null),
+        // New files the program did not open by itself, each with the
+        // reason. A file stays here for as long as it stays as it is.
+        notOpened.length ? h('ul', { class: 'plain small', style: { marginTop: '4px' } },
+          notOpened.map((f) => h('li', { style: { margin: '2px 0' } }, icon('warn'), ' Not opened: ', f.reason)),
+          w.notOpenedMore ? h('li', { class: 'muted', style: { margin: '2px 0' }, text: `…and ${plural(w.notOpenedMore, 'more new file')} that ${w.notOpenedMore === 1 ? 'was' : 'were'} not opened.` }) : null) : null,
         files.length ? h('div', { style: { maxHeight: '220px', overflow: 'auto', marginTop: '8px' } }, h('table', { class: 'data left' },
           h('tbody', null, files.slice(0, 60).map((f) => h('tr', null,
             h('td', { text: f.name }), h('td', { text: fmtBytes(f.size) }), h('td', { text: new Date(f.modified).toLocaleString() }),
@@ -157,12 +169,23 @@ export default {
     }
 
     function draw() {
+      // A folder that is being typed keeps the keyboard and the caret.
+      const typing = dirField && document.activeElement === dirField ? [dirField.selectionStart, dirField.selectionEnd] : null;
       clear(page);
       add(page, [tuneCard(), logCard(), guideCard()]);
+      if (typing) {
+        dirField.focus();
+        try { dirField.setSelectionRange(typing[0], typing[1]); } catch (e) { /* the caret goes to the end */ }
+      }
     }
 
     draw();
     loadWatch();
-    return { update: () => draw() };
+    return {
+      update: () => draw(),
+      // The watcher opened a log or has something new to say: the list of
+      // the folder (which files there are, which are open) is asked for again.
+      folderChanged: () => loadWatch(),
+    };
   },
 };

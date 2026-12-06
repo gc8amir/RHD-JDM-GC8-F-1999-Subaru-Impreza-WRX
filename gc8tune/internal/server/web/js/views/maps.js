@@ -48,6 +48,9 @@ export default {
     let focus = { r: 0, c: 0 };
     let cells = [];
     let editor = null;
+    // The shading by where the logs ran has new numbers, and the table has
+    // not been drawn with them because a cell was being typed (see loadTrace).
+    let shadeDue = false;
     let dragging = false;
     let chart = null;
     let liveTd = null;
@@ -107,7 +110,10 @@ export default {
         if (dead || key !== traceKey) return;
         trace = t;
       } catch (e) { trace = null; }
-      if (mem.shade === 'logs') drawTable();
+      // A log can be opened without this screen asking (the folder watcher,
+      // a recording that ends). Drawing the table again would throw away a
+      // value that is being typed into a cell, so the table waits for it.
+      if (mem.shade === 'logs') { if (editor) shadeDue = true; else drawTable(); }
       drawDetails();
     }
 
@@ -335,6 +341,8 @@ export default {
       editor = null;
       const text = input.value.trim();
       input.remove();
+      if (shadeDue && mem.shade === 'logs') drawTable();
+      shadeDue = false;
       if (!commit || text === '') return;
       const n = readNumber(text);
       if (n.v === undefined) { app.toast('danger', `${n.why}. Nothing was changed.`); return; }
@@ -553,6 +561,7 @@ export default {
       if (!mv) return;
       hideTip();
       editor = null;
+      shadeDue = false;
       liveTd = null;
       const sh = shader();
       const keepScroll = { x: gridWrap.scrollLeft, y: gridWrap.scrollTop };

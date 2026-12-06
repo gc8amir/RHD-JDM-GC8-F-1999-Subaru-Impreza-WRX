@@ -1090,8 +1090,11 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 		sv.watch.stamps, sv.watch.done = map[string]fileStamp{}, map[string]fileStamp{}
 		sv.watch.Since = time.Now()
 		sv.watch.Imported, sv.watch.Error = 0, ""
+		sv.watch.setNotOpened(nil)
 		sv.watch.gen++
 	}
+	// The other windows are told what was changed here, whichever way out.
+	defer sv.tellWatch()
 	if req.On != nil {
 		if *req.On && sv.watch.Dir == "" {
 			fail(w, 422, "choose a folder first")
@@ -1101,6 +1104,10 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 			sv.watch.Since = time.Now()
 		}
 		if *req.On != sv.watch.On {
+			// The files that were not opened are named for the time the
+			// folder is watched. Nobody looks at them while the switch is
+			// off, and after it is turned on again they are not new.
+			sv.watch.setNotOpened(nil)
 			sv.watch.gen++
 		}
 		sv.watch.On = *req.On
@@ -1194,6 +1201,13 @@ func (sv *Server) hStream(w http.ResponseWriter, r *http.Request) {
 	defer sv.live.unsubscribe(ch)
 	first, _ := json.Marshal(plain(reflectValue(sv.live.status())))
 	fmt.Fprintf(w, "event: status\ndata: %s\n\n", first)
+	// What the folder watcher says, for a page that was not listening when
+	// it last changed: one that is just loading, or one that lost the
+	// stream for a while.
+	sv.mu.Lock()
+	watch, _ := json.Marshal(plain(reflectValue(sv.watch)))
+	sv.mu.Unlock()
+	fmt.Fprintf(w, "event: watch\ndata: %s\n\n", watch)
 	fl.Flush()
 	keep := time.NewTicker(15 * time.Second)
 	defer keep.Stop()

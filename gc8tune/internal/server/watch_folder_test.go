@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -379,6 +382,314 @@ func TestLogsLyingInAFolderWhenItIsChosenAreNotOpenedByThemselves(t *testing.T) 
 	a.must("POST", "/api/watch/import", map[string]any{"name": "earlier-1.csv"}, nil)
 	if got := openLogs(a); len(got) != 3 {
 		t.Errorf("open logs after \"Open\" on a log that lay in the folder: %v", got)
+	}
+}
+
+// watchSaid is what the status of the watcher says: in the answers that
+// carry it, and in the events of the stream.
+type watchSaid struct {
+	On        bool   `json:"on"`
+	Imported  int    `json:"imported"`
+	Error     string `json:"error"`
+	NotOpened []struct {
+		Name   string `json:"name"`
+		Reason string `json:"reason"`
+	} `json:"notOpened"`
+	NotOpenedMore int `json:"notOpenedMore"`
+}
+
+// reason returns what the status says about a file that was not opened, or
+// "" when it does not name the file.
+func (w watchSaid) reason(name string) string {
+	for _, f := range w.NotOpened {
+		if f.Name == name {
+			return f.Reason
+		}
+	}
+	return ""
+}
+
+// watchSays asks for the status of the watcher.
+func watchSays(a *app) watchSaid {
+	a.t.Helper()
+	var v struct {
+		Watch watchSaid `json:"watch"`
+	}
+	a.must("GET", "/api/watch", nil, &v)
+	return v.Watch
+}
+
+// console collects what the program writes to its own window while the
+// watcher, which runs on its own, may be writing to it.
+type console struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *console) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+// lines returns how many lines hold every one of the words.
+func (c *console) lines(words ...string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+line:
+	for _, l := range strings.Split(c.buf.String(), "\n") {
+		for _, w := range words {
+			if !strings.Contains(l, w) {
+				continue line
+			}
+		}
+		n++
+	}
+	return n
+}
+
+// A new file in the watched folder that is not opened by itself (it is not a
+// log, it is empty, it is too large) is named in the status with the reason,
+// and stays named for as long as it stays as it is: the watcher does not
+// look at it again, so nothing else would ever say why it is not among the
+// open logs. The same is written once to the program's own window. A file
+// that changes is looked at afresh, and one that is gone, or that belongs to
+// a folder or a time of watching that is over, is not spoken of any more.
+func TestNewFileThatIsNotOpenedStaysNamedWithTheReason(t *testing.T) {
+	var reads atomic.Int32 // reads of broken.csv
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ReadFile = func(path string) ([]byte, error) {
+			if filepath.Base(path) == "broken.csv" {
+				reads.Add(1)
+			}
+			return readLog(path)
+		}
+	})
+	out := &console{}
+	log.SetOutput(out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	dir := filepath.Join(a.dir, "vendor-logs")
+	put := func(folder, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A file that is not a log lay in the folder before it was watched. It
+	// is not new: it is not opened, and nothing is said about it.
+	put(dir, "old.csv", "just words\nand more words\n")
+	before := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "old.csv"), before, before); err != nil {
+		t.Fatal(err)
+	}
+	a.must("POST", "/api/watch", map[string]any{"on": true}, nil)
+	time.Sleep(60 * time.Millisecond)
+
+	// Four files appear: a log, a file that is not a log, an empty file and
+	// one that is a byte over the size limit.
+	put(dir, "drive.csv", smallLog)
+	put(dir, "broken.csv", "just words\nand more words\n")
+	put(dir, "empty.csv", "")
+	put(dir, "huge.csv", "Time,Engine Speed\n")
+	if err := os.Truncate(filepath.Join(dir, "huge.csv"), maxLogBytes+1); err != nil { // sparse: takes no room
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"broken.csv": "could not be read as a log",
+		"empty.csv":  "is empty",
+		"huge.csv":   fmt.Sprintf("is larger than %d MB", maxLogBytes>>20),
+	}
+	named := func(w watchSaid) bool {
+		for name := range want {
+			if w.reason(name) == "" {
+				return false
+			}
+		}
+		return true
+	}
+	var w watchSaid
+	if !within(5*time.Second, func() bool { w = watchSays(a); return w.Imported == 1 && named(w) }) {
+		t.Fatalf("a log and three files that cannot be opened appeared in the watched folder. Five seconds later the status counts %d log(s) opened and names, of the three that were not: %+v (message %q)", w.Imported, w.NotOpened, w.Error)
+	}
+	for name, why := range want {
+		if got := w.reason(name); !strings.Contains(got, name) || !strings.Contains(got, why) {
+			t.Errorf("what the status says about %s, which was not opened: %q; want a sentence that names the file and says that it %s", name, got, why)
+		}
+	}
+	if len(w.NotOpened) != len(want) {
+		t.Errorf("the status names %d files as not opened, want the three that appeared and were not: %+v", len(w.NotOpened), w.NotOpened)
+	}
+
+	// It goes on saying so, look after look at the folder.
+	asked, missing := 0, 0
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		asked++
+		if !named(watchSays(a)) {
+			missing++
+		}
+	}
+	if missing > 0 {
+		t.Errorf("asked %d times within a second (thirty looks at the folder), the status left out a file that was not opened %d times", asked, missing)
+	}
+	// The state the page draws from says the same.
+	var st struct {
+		Watch watchSaid `json:"watch"`
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if !named(st.Watch) {
+		t.Errorf("the state the page draws from does not name the files that were not opened: %+v", st.Watch.NotOpened)
+	}
+	// Each file was dealt with once, and the program's own window has one
+	// line about each.
+	if n := reads.Load(); n != 1 {
+		t.Errorf("broken.csv was read %d times; a file that is not a log is read once and left alone while it stays as it is", n)
+	}
+	for name := range want {
+		if n := out.lines("not opened", name); n != 1 {
+			t.Errorf("the program's own window has %d lines about %s not being opened, want one", n, name)
+		}
+	}
+	if got := openLogs(a); len(got) != 1 || got[0] != "drive.csv" {
+		t.Errorf("open logs: %v, want the one log that appeared", got)
+	}
+
+	// A file that changes is looked at afresh, and one that is taken away is
+	// not spoken of any more. The others stay named.
+	put(dir, "empty.csv", smallLog)
+	if err := os.Remove(filepath.Join(dir, "broken.csv")); err != nil {
+		t.Fatal(err)
+	}
+	if !within(5*time.Second, func() bool {
+		w = watchSays(a)
+		return w.Imported == 2 && w.reason("empty.csv") == "" && w.reason("broken.csv") == ""
+	}) {
+		t.Errorf("a log was written into the empty file, and the file that is not a log was taken away. Five seconds later: %d log(s) opened, still named as not opened: %+v", w.Imported, w.NotOpened)
+	}
+	if w.reason("huge.csv") == "" || len(w.NotOpened) != 1 {
+		t.Errorf("after two of the three files changed, the status names %+v; want the one that is too large, which is as it was", w.NotOpened)
+	}
+
+	// Another folder is chosen: what was said about the files of the folder
+	// before is not said under this one. Of many files that are not opened
+	// the status names ten and counts the rest, so that it stays short.
+	other := filepath.Join(a.dir, "other-logs")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var chosen struct {
+		Watch watchSaid `json:"watch"`
+	}
+	a.must("POST", "/api/watch", map[string]any{"dir": other}, &chosen)
+	if len(chosen.Watch.NotOpened) != 0 || chosen.Watch.NotOpenedMore != 0 {
+		t.Errorf("the status of the folder just chosen names files of the folder before as not opened: %+v", chosen.Watch.NotOpened)
+	}
+	time.Sleep(60 * time.Millisecond)
+	for i := 0; i < 13; i++ {
+		put(other, fmt.Sprintf("notes-%02d.csv", i), "just words\nand more words\n")
+	}
+	if !within(5*time.Second, func() bool { w = watchSays(a); return len(w.NotOpened)+w.NotOpenedMore == 13 }) {
+		t.Errorf("thirteen files that are not logs appeared in the chosen folder. Five seconds later the status names %d and counts %d more", len(w.NotOpened), w.NotOpenedMore)
+	}
+	if len(w.NotOpened) != 10 || w.NotOpenedMore != 3 {
+		t.Errorf("of thirteen files that were not opened the status names %d and counts %d more; want ten named and three counted", len(w.NotOpened), w.NotOpenedMore)
+	}
+	// The switch is turned off: nobody looks at the folder any more, and
+	// the status says nothing about its files.
+	var off struct {
+		Watch watchSaid `json:"watch"`
+	}
+	a.must("POST", "/api/watch", map[string]any{"on": false}, &off)
+	if len(off.Watch.NotOpened) != 0 || off.Watch.NotOpenedMore != 0 {
+		t.Errorf("with the switch off the status still names files as not opened: %+v and %d more", off.Watch.NotOpened, off.Watch.NotOpenedMore)
+	}
+}
+
+// watchEvent waits for an event of the stream that carries the status of
+// the watcher and satisfies ok. It returns the status and the event's text.
+func watchEvent(events <-chan streamEvent, within time.Duration, ok func(watchSaid) bool) (watchSaid, string, bool) {
+	deadline := time.After(within)
+	for {
+		select {
+		case ev, open := <-events:
+			if !open {
+				return watchSaid{}, "", false
+			}
+			var w watchSaid
+			if ev.Name == "watch" && json.Unmarshal([]byte(ev.Data), &w) == nil && ok(w) {
+				return w, ev.Data, true
+			}
+		case <-deadline:
+			return watchSaid{}, "", false
+		}
+	}
+}
+
+// What the watcher does, it does without a page asking for it. Every window
+// is told over the stream when what the status says has changed: a log was
+// opened, a new file was not opened, the switch was turned in another
+// window. A page that is not told goes on showing the logs and the count it
+// had when it was loaded. A window that starts to listen is told how things
+// stand; while nothing changes, nothing is sent.
+func TestEveryWindowIsToldWhatTheWatcherDid(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	dir := filepath.Join(a.dir, "vendor-logs")
+	events := followStream(t, a)
+	if _, _, ok := watchEvent(events, 3*time.Second, func(w watchSaid) bool { return !w.On }); !ok {
+		t.Error("a window that starts to listen to the stream is not told what the watcher says")
+	}
+	a.must("POST", "/api/watch", map[string]any{"on": true}, nil)
+	if _, _, ok := watchEvent(events, 3*time.Second, func(w watchSaid) bool { return w.On }); !ok {
+		t.Error("the switch was turned on in one window, and no event on the stream says so: the other windows go on showing it as off")
+	}
+	time.Sleep(60 * time.Millisecond)
+
+	drain(events)
+	if err := os.WriteFile(filepath.Join(dir, "drive.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := watchEvent(events, 5*time.Second, func(w watchSaid) bool { return w.Imported == 1 }); !ok {
+		t.Errorf("the watcher opened a log by itself (open now: %v), and no event on the stream says so: a page goes on showing the logs and the count it had", openLogs(a))
+	}
+	drain(events)
+	if err := os.WriteFile(filepath.Join(dir, "broken.csv"), []byte("just words\nand more words\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, last, ok := watchEvent(events, 5*time.Second, func(w watchSaid) bool { return w.reason("broken.csv") != "" })
+	if !ok {
+		t.Errorf("a new file was not opened (the status says: %+v), and no event on the stream says so", watchSays(a).NotOpened)
+	}
+
+	// Nothing changes in the folder for a second, thirty looks at it:
+	// nothing is sent.
+	time.Sleep(100 * time.Millisecond)
+	drain(events)
+	time.Sleep(time.Second)
+	sent := 0
+	for more := true; more; {
+		select {
+		case ev := <-events:
+			if ev.Name == "watch" {
+				sent++
+				last = ev.Data
+			}
+		default:
+			more = false
+		}
+	}
+	if sent != 0 {
+		t.Errorf("%d events about the watcher within a second in which nothing changed: every one makes each open page ask for the state", sent)
+	}
+	// The event carries the status letter for letter as the state does. A
+	// page compares the two, and asks for the state only when they differ.
+	var st struct {
+		Watch json.RawMessage `json:"watch"`
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if ok && last != string(st.Watch) {
+		t.Errorf("the last event about the watcher and the state do not carry the same status:\nevent: %s\nstate: %s", last, st.Watch)
 	}
 }
 

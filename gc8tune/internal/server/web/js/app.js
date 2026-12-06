@@ -200,6 +200,20 @@ function openStream() {
     try { app.liveSample = JSON.parse(e.data); } catch (err) { return; }
     for (const fn of app.liveHandlers) fn('sample', app.liveSample);
   });
+  // What the folder watcher says. It opened a log by itself, it did not
+  // open a new file, the folder cannot be read, or the folder or the switch
+  // was changed in another window: this page asked for none of that, so it
+  // asks the program for its state and draws it, as it does when a
+  // recording ends by itself. The program sends this when something has
+  // changed and once when the stream opens; what the page shows already is
+  // left as it is.
+  es.addEventListener('watch', (e) => {
+    let w;
+    try { w = JSON.parse(e.data); } catch (err) { return; }
+    if (!app.state || JSON.stringify(w) === JSON.stringify(app.state.watch)) return;
+    app.refresh().catch(() => {});
+    if (app.view && app.view.folderChanged) app.view.folderChanged();
+  });
 }
 
 // ---- keys ----

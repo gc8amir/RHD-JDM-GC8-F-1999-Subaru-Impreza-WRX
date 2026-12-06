@@ -94,6 +94,7 @@ export default {
     let busy = false;
     let dead = false;
     let shownRev = -1;
+    let logRow = null;        // the row "Logs to analyse" as it is on the screen
     // "Overwrite conflicting cells too" is asked for one accept at a time. It
     // counts for the result on screen only: it is dropped after every accept,
     // when the result is drawn again, when the analysis is run again, and
@@ -498,6 +499,15 @@ export default {
       return out;
     }
 
+    // The logs a run works from, each with its tick.
+    function logChoice() {
+      const logs = app.state.logs;
+      const chosen = new Set(logIds());
+      logRow = h('div', { class: 'row', style: { margin: '8px 0' } }, h('span', { class: 'muted small', text: 'Logs to analyse:' }),
+        logs.map((l) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: chosen.has(l.id), on: { change: (e) => { if (!mem.logs) mem.logs = new Set(logs.map((x) => x.id)); if (e.target.checked) mem.logs.add(l.id); else mem.logs.delete(l.id); } } }), l.name)));
+      return logRow;
+    }
+
     function drawMain() {
       for (const c of charts) c.destroy();
       charts = [];
@@ -505,13 +515,10 @@ export default {
       const keepScroll = main.scrollTop;
       clear(main);
       const mod = MODULES.find((m) => m.id === mem.module);
-      const logs = app.state.logs;
-      const chosen = new Set(logIds());
       main.append(h('div', { class: 'card' },
         h('h2', { text: mod.title }),
         h('p', { class: 'muted', style: { maxWidth: '900px' }, text: mod.about }),
-        h('div', { class: 'row', style: { margin: '8px 0' } }, h('span', { class: 'muted small', text: 'Logs to analyse:' }),
-          logs.map((l) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: chosen.has(l.id), on: { change: (e) => { if (!mem.logs) mem.logs = new Set(logs.map((x) => x.id)); if (e.target.checked) mem.logs.add(l.id); else mem.logs.delete(l.id); } } }), l.name))),
+        logChoice(),
         settings(),
         h('div', { class: 'row', style: { marginTop: '10px' } },
           h('button', { class: 'primary', disabled: busy, text: busy ? 'Analysing…' : view ? 'Run again' : 'Run the analysis', on: { click: run } }),
@@ -572,7 +579,13 @@ export default {
         if (!!had !== !!has || (prev && prev.current && st.current && prev.current.sha256 !== st.current.sha256)) { if (build()) loadProposal(); return; }
         if (!has) return;
         drawSide();
+        // A log that was opened or closed without this screen asking (the
+        // folder watcher opened it, a recording ended): the logs a run would
+        // work from are listed again, with their ticks. Only that row is
+        // drawn again, so a setting that is being typed stays as it is.
+        const ids = (s) => s.logs.map((l) => l.id).join();
         if (st.draft.rev !== shownRev) loadProposal();
+        else if (prev && ids(prev) !== ids(st) && logRow && logRow.isConnected) logRow.replaceWith(logChoice());
       },
       // The program refused a step because this screen was out of date. The
       // result may be another one although the draft is the same (the
