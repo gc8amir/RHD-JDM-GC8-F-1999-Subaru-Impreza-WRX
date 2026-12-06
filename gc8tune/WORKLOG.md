@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 03:45 UTC.
+Last updated: 2026-12-06, 04:06 UTC.
 
 ## Progress
 
@@ -40,10 +40,11 @@ is worked out again; the change is noted under the table.
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
 | 7f. What the third part of the review reports | 3 | a guess until it has run |
 | 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
-| 8. Browser check of the final page | 1 | open |
+| 7h. Found in the browser check of step 8: the reading quoted as "the leanest" in the lean-under-load findings was the one taken as power mode ended | 1 | done (commit `159a1cd`) |
+| 8. Browser check of the final page | 1 | most of it done on commit `3059f17` (see "Open", item 1); the log-folder status, the ROM line and a last pass on the final commit are left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **138** | **128 done** |
+| **Total** | **139** | **129 done** |
 
 Changes to the plan:
 
@@ -109,6 +110,14 @@ Changes to the plan:
   agents' checks of all these fixes (6b, 7f), 7g, and steps 8 to 10.
 - 2026-12-06, 03:45 UTC. 7g done (the three things the fixer of the knock analysis
   left as they were): 128 of 138 points, 93 %. No work was added by it.
+- 2026-12-06, 04:06 UTC. The browser check of step 8, run with a simulated
+  lean drive, showed that the serious finding of the fuelling check
+  quoted as "the leanest" the reading taken as power mode ended: for a
+  pull at lambda 0.90 against 0.80 commanded it said lambda 1.00, 25 %
+  lean. The time counted and the severity were right. That is a new
+  line 7h of 1 point, done in the same step (commit `159a1cd`). The
+  total went from 138 to 139 and 129 points are done: 93 %. Without
+  the new line it would have been 128 of 138, which is 93 % as well.
 
 ## Done
 
@@ -994,10 +1003,70 @@ current tune's text exactly.
      `b0c081e`: every `_index` map is an axis, and every boundary row
      refuses an edit without expert mode and one that breaks the order.
 
-   Still to be looked at in a browser (step 8): the page side of the
-   fixes above. A step from a second window is refused and the window is
-   drawn again; the overwrite tick is cleared after an accept; a block
-   with bare carriage returns is pasted row by row; writing from Review.
+   Found in the browser check of step 8 (line 7h), fixed in commit
+   `159a1cd` with two tests that fail on the commit before:
+
+   - [x] The findings that report a lean run under load ("Leaner than
+     commanded under load" and "Lean under load, commanded mixture not
+     logged" in the fuelling check, "Wideband read very lean in power
+     mode" in both, "Wideband read lean in power mode for a while" in
+     the airflow analysis) quoted as "the leanest" a reading taken as
+     power mode ended. For a pull at lambda 0.90 against 0.80
+     commanded the finding said "lambda 1.00 against 0.80 commanded
+     (25 % lean)": what the wideband showed as the throttle closed.
+     The time counted and the severity were right. Fixed: the leanest
+     reading is kept twice, among the samples inside power mode and
+     among those of its first and last 0.3 s. The one quoted comes
+     from inside power mode while the lean run holds any; where it
+     holds none, the edge reading is quoted and the finding says where
+     it was taken. How serious the warning of the airflow analysis is
+     still goes by the leanest reading of either kind, so no warning
+     got weaker.
+
+   **Browser check (step 8), so far.** Run on 2026-12-06 between about
+   03:47 and 03:57 UTC in a real browser, on a build of commit
+   `3059f17`, with scripts kept outside the repository (they need
+   Playwright):
+
+   - Every screen in three states (nothing open, demonstration data, a
+     made-up tune in the real layout) and all 183 maps: no "null",
+     "undefined", "NaN" or "[object" printed, no error in the browser
+     console.
+   - The editor tools: 9,437 comparisons of what the page sends, and
+     of what the draft holds afterwards, with numbers worked out
+     separately. None failed.
+   - The page side of the fixes above, 51 checks, all passed. A step
+     from a second window is refused and the window is drawn again.
+     Writing from Review is refused while the page is out of date, and
+     then written and verified (the file is in the drafts folder, no
+     `.part` file is left, the write box prints no "null"). A block
+     with bare carriage returns is pasted row by row. The overwrite
+     tick is cleared after one accept, and "Accept everything" then
+     leaves the other conflict alone. A recording started in one
+     window shows in the other and can be stopped there. A Stop before
+     two readings ends the recording with a note. Disconnect in one
+     window is seen by the other.
+   - The knock event list with its three wordings and notes, and the
+     quiet result that leaves a log out.
+   - Review with a difference the current tune already carries: the
+     line under "Changes the checks do not warn about" says how much
+     of it the draft changed.
+   - The four analyses on a simulated lean drive, once as logged and
+     once merged from two sources by time: every finding the result
+     holds is on the page, and the merged log brings the note about
+     rows without an engine channel and the same results. This is
+     where the defect of line 7h showed.
+
+   One expectation in a script was wrong and was corrected; it was not
+   a defect of the program. After two hand edits the page showed four
+   suggestions in conflict where the script expected two, because a
+   hand edit is repeated in the copy that is kept in step and the
+   suggestions cover that copy as well.
+
+   Still to be looked at in a browser: the status of the log folder on
+   the Start screen (findings D and E, once merged), the ROM comparison
+   line on the Live screen, the corrected figure of line 7h on the
+   page, and one more pass of the three scripts on the final commit.
 
 2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
    -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
