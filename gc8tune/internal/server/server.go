@@ -1082,8 +1082,14 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	if req.Dir != nil {
+		// A folder that is chosen starts afresh. What lies in it now did not
+		// appear while it was watched, so "new" is counted from this moment,
+		// also when the switch is on already. The count of logs opened and
+		// the message are about the folder before.
 		sv.watch.Dir = dir
 		sv.watch.stamps, sv.watch.done = map[string]fileStamp{}, map[string]fileStamp{}
+		sv.watch.Since = time.Now()
+		sv.watch.Imported, sv.watch.Error = 0, ""
 		sv.watch.gen++
 	}
 	if req.On != nil {

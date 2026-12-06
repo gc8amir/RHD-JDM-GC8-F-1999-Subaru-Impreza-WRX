@@ -83,6 +83,7 @@ Short version:
 
 - A log may be up to 128 MB, have up to 512 columns and hold up to 20 million values. A log with more columns is refused. One with more values is cut at a whole row, and its notes say how many rows were read; what follows is in no analysis.
 - From the log folder only plain files ending in `.csv` are listed and opened. A link, a pipe or a device with such a name is left alone, so a name in that folder cannot lead to a file somewhere else.
+- With "Open new logs as they appear" on, a file of the folder is opened by itself only if it was written after the switch was turned on or the folder was chosen, whichever came last, and once it has stopped changing. What already lay in a folder when it was chosen is listed and left alone. Written after is judged by the time stamp of the file against the clock of this computer: on a folder kept by another machine whose clock differs, a log can be taken for older or newer than it is. A log that was not opened by itself can be opened from the list.
 - The folder is read without holding up the rest of the program. If it does not answer (a network share that is gone), the wait for a file ends after 30 seconds, the Start screen says so, and after three reads that have not come back the folder is not asked again until one does. These reads are counted for each folder: the message names the folder that does not answer, and another folder chosen in its place is read as usual. Nothing in the folder is changed.
 
 ## The checks on the draft

@@ -211,8 +211,11 @@ func (s *session) importLog(name, source, key string, data []byte) (*logEntry, e
 // watcher follows a folder (normally the vendor program's "Data Logs"
 // folder) and imports logs that appear in it.
 type watcher struct {
-	Dir      string    `json:"dir"`
-	On       bool      `json:"on"`
+	Dir string `json:"dir"`
+	On  bool   `json:"on"`
+	// Since is the moment from which a file of the folder counts as new:
+	// when the switch was turned on or the folder was chosen, whichever
+	// came last.
 	Since    time.Time `json:"since"`
 	Imported int       `json:"imported"`
 	Error    string    `json:"error,omitempty"`
@@ -260,8 +263,9 @@ func listFolder(dir string) ([]folderFile, error) {
 	return out, nil
 }
 
-// scan imports files that are new since watching began and whose size has
-// stopped changing, which is how a finished recording looks from outside.
+// scan imports files that are new since watching began, or since the folder
+// was chosen if that came later, and whose size has stopped changing, which
+// is how a finished recording looks from outside.
 //
 // The folder is looked at and its files are read without the session lock:
 // a folder that does not answer must not stop the program from answering,

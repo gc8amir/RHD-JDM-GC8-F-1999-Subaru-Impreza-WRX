@@ -269,6 +269,119 @@ func TestFolderThatStoppedAnsweringHoldsUpNoOtherFolder(t *testing.T) {
 	}
 }
 
+// openLogs returns the names of the logs that are open, in the order they
+// were opened.
+func openLogs(a *app) []string {
+	a.t.Helper()
+	var st testState
+	a.must("GET", "/api/state", nil, &st)
+	var names []string
+	for _, l := range st.Logs {
+		names = append(names, l.Name)
+	}
+	return names
+}
+
+// A log that lies in a folder when the folder is chosen did not appear there
+// while it was watched. With "Open new logs as they appear" on already, it
+// is listed and left alone, however recently it was written; a log that
+// appears afterwards is opened. And what the status said about the folder
+// before (how many logs were opened from it, a message about it) is not said
+// about the folder chosen in its place.
+func TestLogsLyingInAFolderWhenItIsChosenAreNotOpenedByThemselves(t *testing.T) {
+	a := newApp(t)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	// The switch is turned on for the folder the program starts with, and a
+	// log that appears there is opened.
+	first := filepath.Join(a.dir, "vendor-logs")
+	a.must("POST", "/api/watch", map[string]any{"on": true}, nil)
+	time.Sleep(60 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(first, "morning.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !within(5*time.Second, func() bool { return len(openLogs(a)) == 1 }) {
+		t.Fatalf("set-up: the watcher did not open the log that appeared in the first folder: %v", openLogs(a))
+	}
+	// Somewhere else lie two logs, written after the switch was turned on
+	// and before that folder is chosen.
+	other := filepath.Join(a.dir, "other-logs")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"earlier-1.csv", "earlier-2.csv"} {
+		if err := os.WriteFile(filepath.Join(other, name), []byte(smallLog), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first folder goes away, and the status says that it cannot be read.
+	if err := os.RemoveAll(first); err != nil {
+		t.Fatal(err)
+	}
+	var wv watchView
+	if !within(5*time.Second, func() bool {
+		wv = watchView{}
+		a.must("GET", "/api/watch", nil, &wv)
+		return wv.Watch.Error != ""
+	}) {
+		t.Fatal("set-up: the status has no message about the first folder, which is gone")
+	}
+	if wv.Watch.Imported != 1 {
+		t.Fatalf("set-up: %d logs counted as opened from the first folder, want 1", wv.Watch.Imported)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	// The owner chooses the other folder. The switch stays as it is: on.
+	var chosen struct {
+		Watch struct {
+			On       bool   `json:"on"`
+			Imported int    `json:"imported"`
+			Error    string `json:"error"`
+		} `json:"watch"`
+	}
+	a.must("POST", "/api/watch", map[string]any{"dir": other}, &chosen)
+	if !chosen.Watch.On {
+		t.Fatal("set-up: choosing another folder turned the switch off")
+	}
+	if chosen.Watch.Imported != 0 || chosen.Watch.Error != "" {
+		t.Errorf("the status of the folder just chosen says what was true of the folder before: %d log(s) opened from it, message %q", chosen.Watch.Imported, chosen.Watch.Error)
+	}
+	time.Sleep(600 * time.Millisecond) // twenty looks at the folder
+	if got := openLogs(a); len(got) != 1 {
+		t.Errorf("logs that lay in the folder when it was chosen were opened by themselves; nothing appeared in it since. Open now: %v", got)
+	}
+	wv = watchView{}
+	a.must("GET", "/api/watch", nil, &wv)
+	if wv.Watch.Imported != 0 {
+		t.Errorf("%d log(s) counted as opened by themselves from the folder just chosen; nothing appeared in it since", wv.Watch.Imported)
+	}
+	if len(wv.Files) != 2 {
+		t.Errorf("the logs that lay in the folder are not all listed, to be opened by hand: %+v", wv.Files)
+	}
+
+	// A log that appears now is opened; those that lay there stay as they are.
+	if err := os.WriteFile(filepath.Join(other, "later.csv"), []byte(smallLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !within(5*time.Second, func() bool { return len(openLogs(a)) >= 2 }) {
+		t.Fatalf("a log that appeared in the folder after it was chosen was not opened in 5 s: %v", openLogs(a))
+	}
+	time.Sleep(200 * time.Millisecond)
+	got := openLogs(a)
+	if len(got) != 2 || got[0] != "morning.csv" || got[1] != "later.csv" {
+		t.Errorf("open logs after one log appeared in the chosen folder: %v; want morning.csv from the first folder and later.csv", got)
+	}
+	wv = watchView{}
+	a.must("GET", "/api/watch", nil, &wv)
+	if wv.Watch.Imported != 1 {
+		t.Errorf("%d log(s) counted as opened by themselves from the chosen folder, want the one that appeared", wv.Watch.Imported)
+	}
+	// One that lay there is opened when it is asked for.
+	a.must("POST", "/api/watch/import", map[string]any{"name": "earlier-1.csv"}, nil)
+	if got := openLogs(a); len(got) != 3 {
+		t.Errorf("open logs after \"Open\" on a log that lay in the folder: %v", got)
+	}
+}
+
 // A file of a few megabytes with very many columns is refused before it can
 // take the memory of a file a thousand times its size, and the answers that
 // carry the state stay small.
