@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 12:57 UTC.
+Last updated: 2026-12-06, 13:57 UTC.
 
 ## Progress
 
-**About 89 % (estimate).** The figure is points done out of points in the
+**About 93 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -31,23 +31,24 @@ is worked out again; the change is noted under the table.
 | 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | done (merged in `a862b60`) |
 | 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | done (merged in `a862b60`) |
 | 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | done (merged in `7bb5d0d`) |
-| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | A and F done (merged in `7bb5d0d`), 2 of the 4 points; D and E are fixed in a clone and not merged yet (see "Open", item 1) |
+| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | A and F done (merged in `7bb5d0d`), 2 of the 4 points; D and E are merged (commits `04c7ea5` and `a54ceb0`) and pass the server tests; two page fixes that go with them and the check in a browser are not committed yet, so their 2 points are not counted |
 | 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
 | 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | done (merged in `7bb5d0d`) |
 | 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | done (commit `a728966`) |
 | 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | done (merged in `a862b60`) |
 | 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | done (commit `f606812`; the event list merged in `a862b60`) |
 | 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
-| 7f-1. The check of the knock and clock fixes: six defects that show on the current code (two medium, four low), four gaps in the tests, statements in the documents that say more than the code does | 9 | 3 of the 9 points done: the two defects of the log import (1 and 5); the four of the ignition analysis (2, 3, 4, 7), their test gaps and documents are open |
+| 7f-1. The check of the knock and clock fixes: six defects that show on the current code (two medium, four low), four gaps in the tests, statements in the documents that say more than the code does | 9 | done (the two defects of the log import in commit `ca5ee29`; the four of the ignition analysis, the gaps in the tests and the documents in commit `d1aed37`) |
 | 7f-2. What the checks that have not run will report (server fixes, draft-check fixes, wideband rules, and the fixes of 7f-1 and 7g to 7j) | 3 | a guess until they have run |
 | 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
 | 7h. Found in the browser check of step 8: the reading quoted as "the leanest" in the lean-under-load findings was the one taken as power mode ended | 1 | done (commit `159a1cd`) |
 | 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
 | 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
+| 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
 | 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); the log-folder status and a last pass on the final commit are left |
 | 9. Windows build, hash, hand-over | 1 | open |
 | 10. Final report | 2 | open |
-| **Total** | **151** | **135 done** |
+| **Total** | **153** | **143 done** |
 
 Changes to the plan:
 
@@ -146,6 +147,16 @@ Changes to the plan:
   Without the new work it would have been 132 of 142, 93 %.
 - 2026-12-06, 12:57 UTC. Defects 1 and 5 of that check are fixed (the two in
   the log import): 135 of 151 points, 89 %. No work was added by them.
+- 2026-12-06, 13:57 UTC. The four defects of that check in the ignition
+  analysis are fixed (2, 3, 4 and 7), with the gaps in the tests and
+  the documents, so line 7f-1 is done. Two things showed while fixing
+  them and are a new line 7k of 2 points, done in the same step: knock
+  retard that was already in place when it was first read did not stop
+  timing from being restored elsewhere, and a result without a knock
+  event read "No knock activity" although retard was read on rows that
+  cannot be placed on the maps. The total went from 151 to 153, and
+  143 points are done: 93 %. Without the new line it would have been
+  141 of 151, 93 % as well.
 
 ## Done
 
@@ -1152,20 +1163,40 @@ current tune's text exactly.
      both documents: a clock that stands still in the middle of a
      recording and goes on from where it stopped looks like rows
      written in a burst; such rows stay inside the one step.
-   - [ ] 2. With restoring on, a knock step whose two readings lie far
+   - [x] 2. With restoring on, a knock step whose two readings lie far
      apart on the map is placed where the retard was read, and the
      cell between the two readings, and the cell the engine came
      from, are then given 1.0 degree back as running without knock.
      Before `e038624` the event sat half way and kept those cells
-     from being restored. (medium)
-   - [ ] 3. A reading beyond the last row or column of the map counts
+     from being restored. (medium) Fixed: every cell from the one the
+     engine was nearest to at the reading before the step to the one
+     at the reading with the retard is marked. When timing is
+     restored, a marked cell counts like one that knocked: it and the
+     cells next to it get nothing back. That also holds for an event
+     that is ignored for its light load. The timing that is taken out
+     stays where the retard was read.
+   - [x] 3. A reading beyond the last row or column of the map counts
      as lying next to a reading near that edge, so the event is
      placed half way between them and not where the retard was read.
-     (low)
-   - [ ] 4. Two readings on cells that touch at a corner count as
+     (low) Fixed: where a reading lies is counted in cells along each
+     axis, and past the last row or column the count goes on in cells
+     as wide as the last one. On a map that ends at 6800 rpm in rows
+     of 400 rpm, a reading at 7600 rpm lies two rows past the last
+     row, and a step between it and a reading on the last row is
+     placed where the retard was read.
+   - [x] 4. Two readings on cells that touch at a corner count as
      next to each other; half way between them is the middle of four
      cells, and two cells that hold no row of the log lose 3.0
-     degrees. (low)
+     degrees. (low) Fixed in two parts. An event is placed half way
+     only between two readings that lie no more than one row and no
+     more than one column apart. That is measured as a distance and
+     not by the cells the readings are nearest to: two readings
+     20 rpm apart can be nearest to different cells, and two readings
+     nearest to cells that touch can lie almost two cells apart. And
+     an event placed half way takes no timing out of a cell that
+     neither of the two readings lay on. Such a cell has at most a
+     quarter of the lookup half way, and the cell with the largest
+     share is always one that a reading lay on.
    - [x] 5. Ten rows on one time just before a hole in the clock of
      under ten seconds are spread over the whole hole; the log is
      not marked as having estimated times, and timing is restored on
@@ -1188,24 +1219,72 @@ current tune's text exactly.
    - [x] 6. The last row of a log counts for the usual row interval
      of the whole file. Already fixed by 7g (commit `3059f17`); the
      checker's test passes on the current code.
-   - [ ] 7. A ticked log in which engine speed or load was read on
+   - [x] 7. A ticked log in which engine speed or load was read on
      the first row only counts as a log that could be used, and
-     timing is restored from the other log. (low)
+     timing is restored from the other log. (low) Fixed: the rows
+     without engine speed or load are counted for each log. If the
+     knock retard or the fine knock learning reads below zero on one
+     of them, or if more than one row in ten is such a row, the
+     result warns, names the log, and nothing is restored. No timing
+     is taken out for retard on such a row, since the log does not
+     say on which cells. Rows on which the engine was not running do
+     not count, also in a log whose load is worked out from the
+     airflow and has no value at 0 rpm (that case went wrong in the
+     first form of the fix and has a test of its own).
 
-   Changes to the code that no test notices (the checker changed one
-   rule at a time): rows two cells apart counted as touching (no test
-   has a step far apart by engine speed alone); "three rows or more
-   on a first or last time mark the log" changed to four and to ten
-   (now pinned by a test);
-   the wording of the refusal when both kinds of unusable log are
-   ticked. Statements in the documents that say more than the code
-   does: nothing is said about cells that touch at a corner; "placed
-   where the retard was read" is not what happens at the edge of the
-   map; what the user guide and the safety notes say about rows that
-   share a first or last time and about rows before a hole in the
-   clock. The checker also noted that lift-off in a slow log with
-   "Ignore below load" at 1.0 is now dismissed as light load (this is
-   documented, and the setting is 0 unless changed).
+     Tests for 2, 3, 4 and 7 (`knock_apart_test.go`,
+     `knock_spot_test.go`): nine of them fail on commit `ca5ee29`.
+     They hold the checker's cases and more: a step logged every
+     0.25, 0.5 and 1 s with a control drive without knock; the cell
+     the engine came from, in four forms; readings past the last row
+     and past the last column; nine pairs of readings from a quarter
+     of a cell to more than a cell apart; a step across a corner, on
+     the breakpoints and a tenth of a column off them; a log placed
+     on almost no row, in both orders of ticking; 60 against 61 rows
+     of 600 without engine speed; 6000 rows with the engine off.
+     Checked by breaking the new rules one at a time: 54 changes, of which the tests notice 53. The one they do not notice changes nothing: it lets a cell without a share of a reading count as a cell the reading lay on, and a lookup never returns such a cell.
+
+   Found while fixing 2, 3, 4 and 7 (line 7k), fixed in the same
+   commit (`d1aed37`):
+
+   - [x] Knock retard that was already in place when it was first
+     read (at the start of a recording, after a pause, after a
+     reading too old to compare with, and so every event of a log
+     written less often than every second and a half) was placed
+     where it was read, and timing was restored elsewhere in the same
+     pass. Where that knock began is not in the log; it may have been
+     on a cell the log shows as quiet later on. Fixed: nothing is
+     restored while such an event is in the ticked logs. The result
+     says so and names the log, and the event list and both documents
+     say it too. Timing is still taken out where the retard was read.
+     The test (three drives) fails on commit `ca5ee29`: the cell at
+     4400 rpm and 2.26 g/rev got 1.0 degree back.
+   - [x] A result without a knock event read "No knock activity", and
+     its finding "the feedback retard never stepped back in these
+     logs", although the knock retard or the fine knock learning read
+     below zero on rows without engine speed or load, or more than
+     one row in ten was such a row. No event is found on such rows,
+     whatever they hold. Fixed: the summary then reads "No knock found
+     in the readings that could be used" and names what is left out,
+     and the finding says what was read on those rows. The test fails
+     on commit `ca5ee29`.
+
+   Changes to the code that no test noticed when the checker changed
+   one rule at a time, all three pinned by tests now: rows two cells
+   apart counted as touching (tests now hold steps far apart by
+   engine speed alone and by load alone); "three rows or more on a
+   first or last time mark the log" changed to four and to ten; the
+   wording of the refusal when both kinds of unusable log are ticked.
+   Statements in the documents that said more than the code did, all
+   brought in line: both documents now give the rule for readings
+   that lie a row and a column apart (the corner); a reading past the
+   edge of the map is placed as the documents say; rows that share a
+   first or last time and rows before a hole in the clock are
+   described as they are laid out. The checker also noted that
+   lift-off in a slow log with "Ignore below load" at 1.0 is now
+   dismissed as light load (this is documented, and the setting is 0
+   unless changed); such an event still keeps timing from being
+   restored between its two readings.
 
    **Browser check (step 8), so far.** Run on 2026-12-06 between about
    03:47 and 03:57 UTC in a real browser, on a build of commit
