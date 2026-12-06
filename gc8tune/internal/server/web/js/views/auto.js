@@ -97,6 +97,7 @@ export default {
     let logRow = null;        // the row "Logs to analyse" as it is on the screen
     let head = null;          // the card with the logs, the settings and the Run button
     let asked = 0;            // counts the times the result was asked for
+    let loading = 0;          // requests for the whole result that are on their way
     // "Overwrite conflicting cells too" is asked for one accept at a time. It
     // counts for the result on screen only: it is dropped after every accept,
     // when the result is drawn again, when the analysis is run again, and
@@ -120,6 +121,7 @@ export default {
       // The answer to a request counts only while no later one was sent:
       // of two answers, the one asked for last is the one that is drawn.
       const mine = ++asked;
+      loading++;
       view = null;
       mapViews = {};
       force = false;
@@ -129,13 +131,14 @@ export default {
         view = r.view;
         if (view) await loadMaps();
         if (dead || mine !== asked) return;
-      } catch (e) { app.toast('danger', e.message); }
+      } catch (e) { app.toast('danger', e.message); } finally { loading--; }
       shownRev = app.state.draft ? app.state.draft.rev : -1;
       drawMain();
-      // The state this page holds is newer than the answer: it says that a
-      // log of this result was read again, and the answer does not yet.
+      // News that came while this was on its way was left for this moment
+      // (see update): the state says something else about the result than
+      // the answer does, so the result is asked for once more.
       const p = (app.state.proposals || {})[mem.module];
-      if (view && p && p.outdated && !view.outdated) refreshResult();
+      if (view && p && !!p.outdated !== !!view.outdated) refreshResult();
     }
 
     // The program marked the result on this screen: a log it was worked out
@@ -146,13 +149,15 @@ export default {
       const mine = ++asked;
       const module = mem.module;
       const was = view;
-      let r = null;
-      try { r = await api.get('/api/autotune/proposal?module=' + module); } catch (e) { /* the next news asks again */ }
-      if (dead || mine !== asked || module !== mem.module) return;
-      // Anything else than the same result with news about it (the analysis
-      // was run again in another window, or this screen went on meanwhile)
-      // is drawn the long way.
-      if (!r || !r.view || !was || view !== was || r.view.run !== was.run) { loadProposal(); return; }
+      let r;
+      try { r = await api.get('/api/autotune/proposal?module=' + module); } catch (e) { return; } // the next news asks again
+      // This screen went on meanwhile (another analysis was chosen, the
+      // analysis was run or suggestions were accepted here): what it shows
+      // now is newer than this answer.
+      if (dead || mine !== asked || module !== mem.module || !was || view !== was) return;
+      // Another result than the one on the screen (the analysis was run
+      // again in another window) is drawn the long way.
+      if (!r.view || r.view.run !== was.run) { loadProposal(); return; }
       view = r.view;
       force = false;
       drawResult();
@@ -642,7 +647,7 @@ export default {
         // screen asking: a log it was worked out from was read again. Only
         // the result is drawn again, for the same reason as above.
         const p = (st.proposals || {})[mem.module];
-        if (view && p && !!p.outdated !== !!view.outdated) refreshResult();
+        if (!loading && view && p && !!p.outdated !== !!view.outdated) refreshResult();
       },
       // The program refused a step because this screen was out of date. The
       // result may be another one although the draft is the same (the
