@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"gc8tune/internal/grid"
 	"gc8tune/internal/logdata"
@@ -47,6 +48,11 @@ type KnockEvent struct {
 	// of rows without a reading. The event is placed where the retard was
 	// read; where the knock began is not known.
 	InPlace bool `json:"inPlace,omitempty"`
+	// Apart is set when the step was seen between two fresh readings that
+	// lay more than one cell of the spark map apart. The event is placed
+	// where the retard was read; the knock may have begun on a cell
+	// between the two.
+	Apart bool `json:"apart,omitempty"`
 }
 
 // knockMemory is how long, in seconds, a knock reading stays the one the
@@ -321,16 +327,18 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				// read. It was in effect there; where it began the log does
 				// not say.
 				late := prevPaused || age > knockNear
+				far := false
 				er, el := rpm[i], load[i]
 				switch {
 				case late:
 				case nextTo(prevNear, near):
 					er, el = (rpm[i]+rpm[prevAt])/2, (load[i]+load[prevAt])/2
 				default:
+					far = true
 					apart++
 				}
 				depth := math.Abs(k + math.Min(0, f))
-				ev := KnockEvent{Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i), InPlace: late}
+				ev := KnockEvent{Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i), InPlace: late, Apart: far}
 				if late {
 					inPlace++
 				}
@@ -667,6 +675,13 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		case len(above) > 0 || len(sparse) > 0 || noKnock > 0:
 			seen = "No step back of the feedback retard was found in these logs. Rows without a knock reading, or with one above zero, were left out, so this covers less than the whole drive; see the warnings."
 		}
+		if len(skipped) > 0 {
+			// "These logs" are the ones that were read. A ticked log that
+			// could not be used is no part of this, and the finding says so.
+			seen = strings.Replace(seen, "in these logs", "in the logs that could be used", 1)
+			seen = strings.Replace(seen, "None of these logs holds", "None of the logs that could be used holds", 1)
+			seen += fmt.Sprintf(" That is said of %d log(s). Nothing is known about the drive in %s, which could not be used at all; see \"Log skipped\".", usedLogs, nameList(skipped, 4))
+		}
 		p.find(Info, "No knock events", "%s", seen)
 	}
 	if noKnock > 0 {
@@ -714,9 +729,17 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.Summary = fmt.Sprintf("Knock calls for less timing on %d cell(s), but nothing is removed: the base spark map already holds the lowest value it can there.", atFloor)
 	case len(events) > 0:
 		p.Summary = "Knock events were logged but none repeated enough to act on."
-	case len(above) > 0 || len(sparse) > 0 || noKnock > 0:
-		// Not "no knock activity": part of the drive could not be judged.
-		p.Summary = "No knock found in the readings that could be used; rows were left out, see the warnings. No change suggested."
+	case len(above) > 0 || len(sparse) > 0 || noKnock > 0 || len(skipped) > 0:
+		// Not "no knock activity": part of the drive could not be judged,
+		// or a ticked log could not be used at all.
+		var out []string
+		if len(above) > 0 || len(sparse) > 0 || noKnock > 0 {
+			out = append(out, "rows were left out")
+		}
+		if len(skipped) > 0 {
+			out = append(out, fmt.Sprintf("%d ticked log(s) could not be used at all", len(skipped)))
+		}
+		p.Summary = "No knock found in the readings that could be used; " + strings.Join(out, " and ") + ", see the warnings. No change suggested."
 	default:
 		p.Summary = "No knock activity; no change suggested."
 	}

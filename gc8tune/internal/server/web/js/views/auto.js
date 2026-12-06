@@ -478,15 +478,20 @@ export default {
         // Retard that was already there when it was first read: the log shows
         // that it was in effect, not where the knock began.
         const inPlace = ex.events.some((e) => e.inPlace);
+        // A step seen between two readings that lay more than one cell of
+        // the spark map apart: listed where the retard was read as well, for
+        // another reason.
+        const apart = ex.events.some((e) => e.apart && !e.inPlace);
         out.push(h('div', { class: 'card' }, h('h3', { text: 'Knock events' }),
           h('p', { class: 'small muted', text: `${plural(ex.eventsTotal || ex.events.length, 'event')} in the analysed logs` + ((ex.eventsTotal || 0) > ex.events.length ? `; the ${ex.events.length} deepest are listed.` : ', deepest first.') }),
           inPlace ? h('p', { class: 'small muted', text: '“Already in place” means the retard was there when it was first read: at the start of a recording, after a pause, or after rows without a reading. Such an event is listed where the retard was read. Where the knock began is not known.' }) : null,
+          apart ? h('p', { class: 'small muted', text: '“A step back, listed where it was read” means the reading before the step lay more than one cell of the spark map away: a quick change of load or engine speed, or a slow log. Such an event is not placed between the two readings but where the retard was read. The knock may have begun on a cell between the two.' }) : null,
           h('div', { style: { maxHeight: '300px', overflow: 'auto' } }, h('table', { class: 'data' },
             h('thead', null, h('tr', null, h('th', { text: 'Log' }), h('th', { text: 'Time' }), h('th', { text: 'Engine speed' }), h('th', { text: 'Load' }), h('th', { text: 'Correction' }), h('th', { text: 'Seen as' }), h('th', { text: 'Advance multiplier' }), h('th', { text: 'Intake temperature' }), h('th'))),
             h('tbody', null, ex.events.map((e) => {
               const log = logs.find((l) => l.name === e.log);
               return h('tr', null, h('td', { text: e.log }), h('td', { text: fmtTime(e.time) }), h('td', { text: Math.round(e.rpm) + ' rpm' }), h('td', { text: fmtSig(e.load, 3) + ' g/rev' }),
-                h('td', { text: '−' + num(e.depth).toFixed(1) + '°' }), h('td', { text: e.inPlace ? 'already in place' : 'a step back' }), h('td', { text: Number.isFinite(num(e.iam)) ? num(e.iam).toFixed(2) : '–' }), h('td', { text: Number.isFinite(num(e.iat)) ? Math.round(e.iat) + ' °C' : '–' }),
+                h('td', { text: '−' + num(e.depth).toFixed(1) + '°' }), h('td', { text: e.inPlace ? 'already in place' : e.apart ? 'a step back, listed where it was read' : 'a step back' }), h('td', { text: Number.isFinite(num(e.iam)) ? num(e.iam).toFixed(2) : '–' }), h('td', { text: Number.isFinite(num(e.iat)) ? Math.round(e.iat) + ' °C' : '–' }),
                 h('td', null, log ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => { (app.memory.logs || (app.memory.logs = { id: 0, measured: null, projected: new Set(['spark', 'fuel', 'boostTarget']) })).focus = { id: log.id, t: e.time }; app.go('logs', String(log.id)); } } }) : null));
             }))))));
       }

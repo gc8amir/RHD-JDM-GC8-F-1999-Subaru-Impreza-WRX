@@ -198,9 +198,21 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 		typ = 0.1
 	}
 	for i := 0; i < n; i++ {
-		d := typ
+		d, known := typ, false
 		if i+1 < n && !l.Gap[i+1] {
 			if v := l.Time[i+1] - l.Time[i]; v > 0 && v < 5*typ {
+				d, known = v, true
+			}
+		}
+		// A row with no row after it (the last of the log or of a recording
+		// in it, or the last before a pause) does not say how long it stands
+		// for. It is given the time of the row before it, and no more than
+		// the typical row of the file: where the last rows of a file are
+		// written faster than the rest, the last of them is no longer than
+		// the others. How long the engine ran on a cell is evidence, so the
+		// shorter of the two is taken.
+		if !known && i > 0 && !l.Gap[i] {
+			if v := l.Time[i] - l.Time[i-1]; v > 0 && v < d {
 				d = v
 			}
 		}
