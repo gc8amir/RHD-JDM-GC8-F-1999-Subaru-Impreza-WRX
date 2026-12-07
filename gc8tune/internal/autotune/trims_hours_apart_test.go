@@ -86,3 +86,82 @@ func TestTrimReadingsHoursApartProposeNoAirflowChange(t *testing.T) {
 		})
 	}
 }
+
+// Trim readings on rows whose time is written the other way from most of
+// the time column are on another clock, and give no evidence. 26 numbers
+// (elapsed seconds) in front of 80 dated readings 13 hours apart, with or
+// without 26 rows without a time between them, were read as a column of
+// numbers: the dated rows were given times 0.1 s apart, and seven cells were
+// proposed (Codex's comment on issue 12, 14:09 UTC). Where the numbers lead,
+// dated readings after them were given times 0.1 s apart as well. The rows
+// of the other kind are held now; the readings of the column's own kind keep
+// their spacing, so readings 0.1 s apart still propose.
+func TestTrimReadingsOnAnotherClockProposeNoAirflowChange(t *testing.T) {
+	_, cal := synth(t)
+	type part struct {
+		kind  byte          // 'n' elapsed seconds 0.1 s apart, 'd' dates, 'b' no time
+		count int           // rows
+		step  time.Duration // between two dates
+		trims bool          // the rows hold trim readings
+	}
+	for _, tc := range []struct {
+		name          string
+		parts         []part
+		wantsEvidence bool
+	}{
+		{"26 numbers, then 80 dates 13 hours apart", []part{{'n', 26, 0, false}, {'d', 80, 13 * time.Hour, true}}, false},
+		{"26 numbers, 26 rows without a time, then 80 dates 13 hours apart", []part{{'n', 26, 0, false}, {'b', 26, 0, false}, {'d', 80, 13 * time.Hour, true}}, false},
+		{"100 numbers, then 80 dates 13 hours apart", []part{{'n', 100, 0, false}, {'d', 80, 13 * time.Hour, true}}, false},
+		{"26 numbers, then 80 dates ten to the second", []part{{'n', 26, 0, false}, {'d', 80, 100 * time.Millisecond, true}}, true},
+		{"100 numbers ten to the second, then 26 dates 13 hours apart", []part{{'n', 100, 0, true}, {'d', 26, 13 * time.Hour, false}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var kinds []byte
+			var trims []bool
+			var steps []time.Duration
+			for _, p := range tc.parts {
+				for i := 0; i < p.count; i++ {
+					kinds, trims, steps = append(kinds, p.kind), append(trims, p.trims), append(steps, p.step)
+				}
+			}
+			rows := len(kinds)
+			drive := handLog("drive", rows, map[string]func(int) float64{
+				logdata.MAFVolts: konst(cal.Table(model.MAFScale).X[30]),
+				logdata.STFT: func(i int) float64 {
+					if !trims[i] {
+						return math.NaN()
+					}
+					return 6 + 2*math.Sin(float64(i)*0.5)
+				},
+				logdata.LTFT: konst(0), logdata.ECT: konst(90),
+				logdata.RPM: konst(2500), logdata.TPS: konst(12), logdata.LambdaTarget: konst(1),
+			})
+			start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+			numbers, dates := 0, 0
+			l := restamped(t, drive, rows, func(i int) string {
+				switch kinds[i] {
+				case 'n':
+					numbers++
+					return strconv.FormatFloat(float64(numbers-1)*0.1, 'f', 3, 64)
+				case 'd':
+					dates++
+					return start.Add(time.Duration(dates-1) * steps[i]).Format("2006-01-02 15:04:05.000")
+				}
+				return ""
+			})
+			p, err := MAF(cal, []*logdata.Log{l}, DefaultMAFOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantsEvidence {
+				if p.Samples.Used == 0 || p.Changes() == 0 {
+					t.Fatalf("readings 0.1 s apart gave no evidence: %d rows used, %d cell(s) changed; notes %v", p.Samples.Used, p.Changes(), l.Warnings)
+				}
+				return
+			}
+			if p.Samples.Used != 0 || p.Changes() != 0 {
+				t.Fatalf("readings on another clock counted as closed-loop running: %d rows used, %d cell(s) changed; estimated time %v, notes %v", p.Samples.Used, p.Changes(), l.TimeEstimated, l.Warnings)
+			}
+		})
+	}
+}

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 14:25 UTC.
+Last updated: 2026-12-07, 14:36 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 235 of 379 points).** The figure is points done out of points in the
+**About 63 % (estimate; 238 of 379 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -117,13 +117,13 @@ is worked out again; the change is noted under the table.
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
 | 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | done with the commit of 2026-12-07, 13:54 UTC ("Commit by commit") |
 | 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | done with the commit of 2026-12-07, 14:04 UTC ("Commit by commit") |
-| 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | open |
+| 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
 | 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | open |
 | 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | done with the commit of 2026-12-07, 14:14 UTC ("Commit by commit") |
 | 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | open |
-| 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | open |
+| 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
 | 23ai. Codex's PR 15: find saved drives by date, and read any 50 rows of a saved drive in the program, also beyond the analysis import limit | 3 | done with the commit of 2026-12-07, 14:25 UTC ("Commit by commit") |
-| **Total** | **379** | **235 done** |
+| **Total** | **379** | **238 done** |
 
 Changes to the plan:
 
@@ -416,7 +416,64 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 14:25 UTC. "live: find saved drives by date, and read any 50 rows
+**2026-12-07, 14:36 UTC. "logdata: a time column is read the way most of its
+cells are written, a row written the other way is held, and twelve hours is
+a pause in every column (Codex's issue 12)"** (parent `a5c6899`).
+- Why: lines 23ah and 23ad, Codex's comments on issue 12 of 13:41 and
+  14:09 UTC. (a) The first 50 cells that hold something decided whether
+  a time column held clock times or numbers. 26 numbers in front of 80
+  dates 13 hours apart, with or without 26 empty cells between, made it
+  a column of numbers: the dates could not be read, the column was taken
+  for unreadable, the rows were laid 0.1 s apart and the airflow analysis
+  proposed seven cells. Where the numbers led, dated rows after them were
+  given times 0.1 s apart instead. (b) Only where dates were read was a
+  step of twelve hours or more always a pause. In a column of elapsed
+  seconds whose every step was 13 hours, no step was a pause, and engine
+  speed was read off the line between two such rows (2,000 rpm halfway
+  between 1,000 and 3,000).
+- Change, `internal/logdata/csv.go` (`buildTime`, `fillTimes`): every
+  cell that holds something has a say; the column is read as clock times
+  where at least as many cells hold one as hold a number. A row whose
+  time is written the other way is on another clock: it is held, not
+  counted among the rows that could not be read and not given a time in
+  step with its neighbours. It is shown at the time of the last row with
+  one, it lies in a pause, and so does the row with a time after it; a
+  note counts these rows. A run of rows without a time next to a held
+  row is given times from the row on its other side, as at the start or
+  the end of the file. A row with a time after any row that was given
+  none now starts a new stretch too. A step of twelve hours or more is a
+  pause in every column, does not count in the usual step, and rows
+  without a time inside it get none.
+- Documents: user guide, "Which logs work" (the Time point, a new point
+  on rows written the other way, the twelve-hour point); safety and
+  limits, the paragraph on the time between two rows.
+- Tests: `internal/logdata/time_other_way_test.go`: elapsed seconds,
+  milliseconds, exactly twelve hours and a time of day are paused at
+  twelve hours or more with nothing read halfway, and ten rows a second
+  still read 2,000 rpm halfway; four mixed columns (26 numbers then 80
+  dates 13 hours apart, the same with 26 empty cells between, 80 numbers
+  then 26 dates, one number among 99 dates) keep the spacing of the kind
+  that is read and hold the others; rows without a time inside a 13-hour
+  step get none; one 13-hour step among two-hour steps is a pause.
+  `internal/autotune/trims_hours_apart_test.go`: three mixed drives with
+  trims 13 hours apart propose nothing, and two controls with trims 0.1 s
+  apart (dates after 26 numbers, numbers before 26 dates) still propose.
+  All of them fail on the old code except the controls. Nine versions of
+  the change with one part taken out (the vote of all cells, the held
+  rows, holding them in `fillTimes`, the pause after a row without a
+  time, the twelve hours in the usual step, in the pauses and in
+  `fillTimes`, the count of rows that could not be read, the wording of
+  the note) each fail a test.
+- Checks: `go test ./internal/logdata ./internal/autotune` before the
+  gate; `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at the
+  commit's gate.
+- Not tried on the owner's files: none of them has a mixed time column
+  (Codex's archive check of 13:41 UTC).
+- Next for Codex: please replay `dates` and `elapsed-clock` on this
+  commit. Next on this side: 23ag (intake temperature at -40 °C), the
+  handbook result (23aa), then 23ae.
+
+**2026-12-07, 14:25 UTC. `a5c6899` "live: find saved drives by date, and read any 50 rows
 of a saved drive (Codex's PR 15)"** (parent `1e045a4`).
 - Why: line 23ai, Codex's PR 15 (companion commits `393c928` and
   `d2120ad`, on `fcdae48` and `6717f5b`). The saved recordings could

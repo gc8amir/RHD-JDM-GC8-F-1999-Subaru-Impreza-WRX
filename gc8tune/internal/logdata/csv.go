@@ -693,27 +693,68 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		return evenly()
 	}
 	raw := cols[tcol]
-	// Clock times such as 12:34:56.789. The first 50 rows that hold
-	// something in the time column decide. A row that holds nothing there,
-	// as a logger writes before its clock has started, has no say: 26 of
-	// them in front of 24 dated rows once threw every date of a file away.
-	clock, held := 0, 0
-	for i := 0; i < rows && held < 50; i++ {
-		if strings.TrimSpace(timeText[i]) == "" {
-			continue
-		}
-		held++
-		if _, ok := parseClock(timeText[i]); ok {
-			clock++
+	// Clock times such as 12:34:56.789, or numbers. Every cell that holds
+	// something has a say: the column is read as clock times where at least
+	// as many of its cells hold a clock time as hold a number. A cell that
+	// holds nothing, as a logger writes before its clock has started, has no
+	// say: 26 of them in front of 24 dated rows once threw every date of a
+	// file away. While only the first 50 cells were asked, so did 26 numbers
+	// in front of 80 dated rows (Codex's comment on issue 12, 14:09 UTC).
+	// A cell that holds a number is never a clock time, so only the others
+	// are read as one, and only until the clock times draw level.
+	numbers := 0
+	for i := 0; i < rows; i++ {
+		if !math.IsNaN(raw[i]) {
+			numbers++
 		}
 	}
+	clock := 0
+	var clockRows []int // the rows that hold a clock time, while the numbers lead
+	for i := 0; i < rows && (clock == 0 || clock < numbers); i++ {
+		if !math.IsNaN(raw[i]) || strings.TrimSpace(timeText[i]) == "" {
+			continue
+		}
+		if _, ok := parseClock(timeText[i]); ok {
+			clock++
+			clockRows = append(clockRows, i)
+		}
+	}
+	// other marks the rows whose time is written the other way: a number in
+	// a column read as clock times, or a clock time in one read as numbers.
+	// Such a row is on another clock, and how long lies between it and the
+	// rows around it is not known. It keeps no time of its own and is not
+	// given one in step with its neighbours: it is held, as a row in a pause
+	// is (below). Given times 0.1 s apart, 80 rows written 13 hours apart
+	// made seven airflow proposals.
+	var other []bool
+	held, heldText := 0, ""
 	k := 1.0
 	// dates is what the dates in front of the clock times gave (see
 	// clockTimes); it stays empty for a column of numbers.
 	var dates datesRead
-	if clock > 0 && clock >= held/2 {
+	asClock := clock > 0 && clock >= numbers
+	if asClock {
+		if numbers > 0 {
+			other = make([]bool, rows)
+			for i := 0; i < rows; i++ {
+				if !math.IsNaN(raw[i]) {
+					other[i] = true
+					if held == 0 {
+						heldText = strings.TrimSpace(timeText[i])
+					}
+					held++
+				}
+			}
+		}
 		dates = clockTimes(raw, timeText)
 	} else {
+		if clock > 0 {
+			other = make([]bool, rows)
+			for _, i := range clockRows {
+				other[i] = true
+			}
+			held, heldText = clock, strings.TrimSpace(timeText[clockRows[0]])
+		}
 		switch canonicalClockUnit(units[tcol]) {
 		case "ms":
 			k = 0.001
@@ -754,11 +795,13 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	// row of the recording: to treat each as the start of a new recording
 	// would hide every knock event and every lean stretch next to it. The
 	// column cannot be read when no row has a time that can be, or when
-	// most of the rows that hold something in it hold something else.
-	// Rows that hold nothing there do not count against it.
+	// most of the rows that hold something in it hold neither a number nor
+	// a clock time. Rows that hold nothing there do not count against it,
+	// and rows whose time is written the other way are held (other), not
+	// counted here.
 	bad, empty, example := 0, 0, ""
 	for i := 0; i < rows; i++ {
-		if !math.IsNaN(raw[i]) {
+		if !math.IsNaN(raw[i]) || (other != nil && other[i]) {
 			continue
 		}
 		text := strings.TrimSpace(timeText[i])
@@ -786,9 +829,9 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	var steps []float64
 	for i := 1; i < rows; i++ {
 		dv := (raw[i] - raw[i-1]) * k
-		if (dates.unread != nil && dates.unread[i]) || (dates.read && longStep(dv)) {
-			// Not a step of the logging rate: where the dates are read, two
-			// rows twelve hours or more apart have a pause between them,
+		if (dates.unread != nil && dates.unread[i]) || longStep(dv) {
+			// Not a step of the logging rate: two rows twelve hours or more
+			// apart have a pause between them, whatever the column holds,
 			// and how long lies between two rows where the date changed in
 			// a way that could not be read is not known.
 			continue
@@ -802,8 +845,15 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		sort.Float64s(steps)
 		typical = steps[len(steps)/2]
 	}
+	if held > 0 {
+		kind, column := "a number", "clock times"
+		if !asClock {
+			kind, column = "a clock time", "numbers"
+		}
+		l.Warnings = append(l.Warnings, fmt.Sprintf("%d of %d rows hold %s in a time column read as %s (for example %q). How long lies between them and the other rows is not known: they keep no time of their own and lie in a pause each, as does the row with a time after them, so no rate of change is worked out across them and nothing that needs time as evidence is drawn from them", held, rows, kind, column, heldText))
+	}
 	if bad > 0 {
-		filled := fillTimes(raw, typical/k, dates.read)
+		filled := fillTimes(raw, typical/k, other)
 		note := "they were given times in step with the rows around them"
 		if filled < bad {
 			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
@@ -825,11 +875,17 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	for i := 0; i < rows; i++ {
 		v := raw[i] * k
 		if math.IsNaN(v) {
+			// A row that was given no time, or is held (other): it lies in
+			// a pause, and so does the row with a time after it, so that
+			// nothing is read across it from either side.
 			if started {
 				t[i] = prev
 			}
 			gap[i] = true
 			continue
+		}
+		if i > 0 && math.IsNaN(raw[i-1]) {
+			gap[i] = true
 		}
 		if !started {
 			offset = -v
@@ -858,12 +914,14 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			}
 		case cur-prev > 10*typical && cur-prev > 1.0:
 			gap[i] = true
-		case dates.read && longStep(cur-prev):
-			// The dates show these two rows to be twelve hours or more
-			// apart. That is a pause whatever the usual step of the file
-			// is: in a file whose rows are written two hours apart it would
-			// not stand out by itself, and would count as time the engine
-			// ran.
+		case longStep(cur - prev):
+			// Two rows twelve hours or more apart, by their dates, by the
+			// time of day or by a column of elapsed seconds. That is a
+			// pause whatever the usual step of the file is: in a file whose
+			// rows are written two hours apart it would not stand out by
+			// itself, and in one whose rows are all 13 hours apart a value
+			// was read off the line between two of them (Codex's comment
+			// on issue 12, 13:41 UTC).
 			gap[i] = true
 		}
 		t[i] = cur
@@ -1139,41 +1197,46 @@ func spreadStamps(t []float64, gap []bool, step float64) spread {
 // between two rows that are no further apart than three typical steps per
 // row is spread evenly between them, and a run at the start or the end of
 // the file continues at the typical step. Runs that lie in a pause stay
-// without a time; where the dates of the file are read (dated), so does a
-// run between two rows twelve hours or more apart, whatever the typical
-// step. It returns the number of rows filled.
-func fillTimes(raw []float64, typical float64, dated bool) int {
+// without a time, and so does a run between two rows twelve hours or more
+// apart, whatever the typical step. The rows marked in held (nil for none)
+// are on another clock: they are not filled, and a run next to one goes by
+// the row on its other side only, as at the start or the end of the file.
+// It returns the number of rows filled.
+func fillTimes(raw []float64, typical float64, held []bool) int {
 	n, filled := len(raw), 0
 	if !(typical > 0) {
 		return 0
 	}
+	other := func(i int) bool { return held != nil && held[i] }
 	for i := 0; i < n; {
-		if !math.IsNaN(raw[i]) {
+		if !math.IsNaN(raw[i]) || other(i) {
 			i++
 			continue
 		}
 		j := i
-		for j < n && math.IsNaN(raw[j]) {
+		for j < n && math.IsNaN(raw[j]) && !other(j) {
 			j++
 		}
 		// Rows i..j-1 hold no time; a is the row before, j the row after.
+		// A held row is no row to go by.
 		a := i - 1
+		before, after := a >= 0 && !other(a), j < n && !other(j)
 		switch {
-		case a < 0 && j >= n:
+		case !before && !after:
 			// Nothing to go by.
-		case a < 0:
+		case !before:
 			for m := j - 1; m >= i; m-- {
 				raw[m] = raw[m+1] - typical
 				filled++
 			}
-		case j >= n:
+		case !after:
 			for m := i; m < j; m++ {
 				raw[m] = raw[m-1] + typical
 				filled++
 			}
 		default:
 			span, parts := raw[j]-raw[a], float64(j-a)
-			if span > 0 && span <= 3*typical*parts && !(dated && longStep(span)) {
+			if span > 0 && span <= 3*typical*parts && !longStep(span) {
 				for m := i; m < j; m++ {
 					raw[m] = raw[a] + span*float64(m-a)/parts
 					filled++
@@ -1190,8 +1253,8 @@ var zoneSuffix = regexp.MustCompile(`[+-]\d{2}(:?\d{2})?$`)
 
 // halfDay is twelve hours, in seconds. A time of day without a date that
 // falls by more than this from one row to the next is read as midnight
-// passed. Two rows that their dates show to be this far apart, or further,
-// have a pause between them.
+// passed. Two rows this far apart, or further, have a pause between them,
+// whatever the time column holds.
 const halfDay = 43200
 
 // longStep reports whether a step from one row to the next is twelve hours
