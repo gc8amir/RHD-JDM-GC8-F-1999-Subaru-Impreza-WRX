@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 15:14 UTC.
+Last updated: 2026-12-07, 15:45 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 247 of 398 points).** The figure is points done out of points in the
+**About 62 % (estimate; 250 of 403 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -119,7 +119,7 @@ is worked out again; the change is noted under the table.
 | 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | done with the commit of 2026-12-07, 13:54 UTC ("Commit by commit") |
 | 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | done with the commit of 2026-12-07, 14:04 UTC ("Commit by commit") |
 | 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
-| 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | open |
+| 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | done with the commit of 2026-12-07, 15:45 UTC ("Commit by commit") |
 | 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | done with the commit of 2026-12-07, 14:14 UTC ("Commit by commit") |
 | 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | done with the commit of 2026-12-07, 14:54 UTC ("Commit by commit") |
 | 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
@@ -131,7 +131,9 @@ is worked out again; the change is noted under the table.
 | 23an. Handbook p. 212, in its pages on a later ECU generation: the factory ECU ignores knock feedback above 6000 rpm. Whether AE481 does is not known. Proposed: a row at or above 6000 rpm does not show quiet running, so it holds timing given back and wastegate duty raised on the cells it has a share in, as a row without a knock reading does. Asked of Codex first: in the 58 originals, a knock step between two readings that are both at or above 6000 rpm would show that AE481 acts on knock there | 3 | open |
 | 23ao. Codex's comment on issue 12 (14:48 UTC): 81 cells of `N/A` before 80 dated trim readings 13 hours apart make the whole time column an estimate, and the MAF proposal then counts all 80 at 0.1 s apart and proposes seven cells; a clock written with AM/PM and a time zone offset (`2026-12-01 07:00:00.000 AM +09:00`) is not read either. Wanted: the valid times and their long gaps kept, the rows still shown, and no evidence that rests on duration taken from an estimated timeline | 2 | open |
 | 23ap. Codex's PR 19 (comment on issue 7, 14:53 UTC): six more switch and relay states that the ECU lists one by one (ignition switch, blower fan switch, camshaft and crankshaft signals, intercooler washer relay, fuel pump relay), each offered only where the ECU's identification says it has it. To be reviewed like PR 18 | 2 | open |
-| **Total** | **398** | **247 done** |
+| 23aq. Codex's issue 22 (15:09 UTC), on line 23ag: (1) a column set by hand to intake temperature, from an instrument of the owner's own, is called the number the ECU reported by the drive projection and the boost analysis; (2) on **Live**, a reading of -40 °C (the ECU's byte 0) is shown without a word on whether the sensor can be trusted until the drive is opened as a log; (3) the projection says a tune gave a boost target from the intake temperature when that tune's target was blank; (4) readings of -40.04, -40.00 and -39.96 °C are said to be all -40 °C. Wanted: ECU wording only where the ECU is the source; the caveat on **Live** at the reading, the value still logged; results counted for each tune; a reading that does not change judged on its unrounded values | 3 | open |
+| 23ar. Codex's issue 23 (15:11 UTC): where a log has no boost target, a held cell's evidence says boost was up to 12 kPa above its target (a target worked out from the tune and the intake temperature), while the same cell says that whether it was above its target is not known; the claim spreads to a throttle cell the log never visited, and the held cells of the ignition analysis do the same. Wanted: the hold kept; an estimated target named as one, with what it rests on and what the log covers; an overshoot stated as measured only against a logged target | 2 | open |
+| **Total** | **403** | **250 done** |
 
 Changes to the plan:
 
@@ -428,6 +430,10 @@ Changes to the plan:
   23ao (2 points) and 23ap (2). The total went from 394 to 398. With
   lines 23ak and 23al done (Codex's PRs 21 and 20), 247 of 398 points are
   done: 62 %. Without the new lines it would have been 247 of 394, 63 %.
+- 2026-12-07, 15:45 UTC. Codex's issues 22 and 23 add lines 23aq (3
+  points) and 23ar (2). The total went from 398 to 403. With line 23ae
+  done, 250 of 403 points are done: 62 %. Without the new lines it would
+  have been 250 of 398, 63 %.
 
 ## Commit by commit
 
@@ -437,7 +443,86 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 15:14 UTC. "ssm, logdata: a read error before a request stops it, and a
+**2026-12-07, 15:45 UTC. "logdata, server: the owner's list of disturbed clocks holds the
+stretches it names (Codex's issue 13, line 23ae)"** (parent `5f6c3e3`).
+- Why: line 23ae, Codex's issue 13: the airflow analysis counted readings
+  from stretches of the owner's logs whose clock the companion archive
+  found disturbed. Codex's list (format version 1) names each file by the
+  SHA-256 of all its bytes and gives its number of data rows and the
+  first and last data row of each stretch, counted from 1 under a heading
+  on the first line. Codex's acceptance case (reply of 15:16 UTC on issue
+  1): a stretch on its exact source hash, a gap at the first row after
+  it, and another file of the same form with no exclusion.
+- `internal/logdata/clock_exclusions.go` (new): `ReadClockExclusions`
+  refuses the whole list on any fault it finds: not one JSON document, a
+  format version other than 1, no file, a name that is not 64
+  hexadecimal digits, a file named twice (case ignored), no row count or
+  one below 1, no stretch, a stretch without its first or last row,
+  outside the rows of its file or overlapping another.
+- `internal/logdata/csv.go`: `Options.ClockExclusions`. A file whose
+  SHA-256 the list names must hold the list's number of data rows, one
+  on each line under a heading on its first line (no row of units, blank
+  line, comment or skipped line among them); otherwise it is not opened,
+  and the error says what does not line up. The rows of a stretch take
+  the held path of line 23ah in `buildTime`: no time of their own (the
+  time of the last row before them that has one), a pause each, and a
+  pause on the row after the stretch. Their time cells have no say in
+  how the column is read, and the thresholds and the counts of the notes
+  on the time column are of the other rows (`kept`). A note counts the
+  rows and names the stretches (the first three, and how many more).
+- `internal/server/clock_list.go` (new), `server.go`, `logs.go`,
+  `columns.go`, `live_spool.go`: the list is read once at the start,
+  from `gc8-owner-clock-exclusions.json` in the data folder. A list that
+  cannot be read (not a plain file, over 16 MB, a read error) or that the
+  reader refuses is not used at all; the console and the **Start** page
+  say why. Every file the program did not make (opened by hand, from the
+  watch folder, imported from a folder, read again for a column set by
+  hand) goes through `sv.readFile` with the list; the program's own
+  recordings do not. `/api/state` carries `clockList` (path, files, rows,
+  note), and `start.js` shows it on the **Data logs** card.
+- Documents: user guide, "Which logs work", new point "A list of
+  disturbed clocks"; safety document, the paragraph on time.
+- Tests: `internal/logdata/clock_exclusions_test.go` (the stretch held
+  and every row kept; the same result as the file with the stretch cut
+  out, five ways: a disturbed clock, 13 rows without a time, 13 with a
+  time that cannot be read, no row with a time, two clock times among
+  numbers; the counts of a coarse clock; only these bytes; four files
+  that do not line up; a stretch at the end and two side by side; a
+  whole file; 15 broken lists). `internal/autotune/clock_exclusions_test.go`:
+  the airflow analysis on a 400-row drive whose rows 151 to 250 have
+  their clock moved 900 s, compared with the same drive with the stretch
+  cut out: 290 samples used with the list, 290 with the stretch cut out,
+  385 without the list; cells changed 7, 7 and 8.
+  `internal/server/clock_list_test.go`: a file opened by hand, a changed
+  copy of it, the watch folder, import from a folder and a read again
+  for a column all hold the stretch; a list with a fault is not used and
+  the page says so; no list, no note; a named file that does not line up
+  is refused (422).
+- Mutation checks: 22 changes to the new code (the list's checks, the
+  check that the file lines up, the held path, `kept` in the thresholds
+  and the counts, each server route through `readFile`), each run
+  against the new tests: all 22 caught.
+- Not changed, both there before: (1) in a file with a "Gap before this
+  row" column (the program's own CSV export writes one), the marks are
+  read after the times are built, so rows without a time next to a
+  marked pause are given times from across it; the pause itself stays.
+  The export writes a time on every row, so only a file changed by hand
+  or written elsewhere can have such rows; the test keeps its rows
+  without a time away from the cut. (2) the watch folder takes a file
+  as new only if its time stamp is not earlier than the moment watching
+  was switched on, and on a file system with coarse time stamps a file
+  written a few milliseconds later can look older (the test switches
+  watching on first).
+- Checks: `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at
+  the commit's gate.
+- Next for Codex: put the list made from the archive (10 files, 6,011
+  rows, Codex's count) in a data folder with the originals and check on
+  this commit that each named file opens with its stretches held and
+  that the airflow proposal changes as it should; check the **Start**
+  page with a list that has a fault. Next on this side: 23ao, then PR 18
+  (23aj) and PR 19 (23ap), then 23am, 23an, 23aq and 23ar.
+
+**2026-12-07, 15:14 UTC. `5f6c3e3` "ssm, logdata: a read error before a request stops it, and a
 pressure relative to sea level keeps its fixed zero (Codex's PRs 21 and 20)"** (parent `33eebd0`).
 - Why: lines 23ak and 23al, Codex's issues 16 and 17. Codex took both as
   private PRs on public `278b0b9` (comment 7485654300): PR 21 at `844eeac`

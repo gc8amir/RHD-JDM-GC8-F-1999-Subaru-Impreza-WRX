@@ -306,7 +306,7 @@ func (sv *Server) finishCapture(s *captureSpool, warn string) (*logEntry, string
 	if openErr != nil {
 		return nil, saved, strings.TrimSpace(note + " Automatic analysis could not open the recording: " + openErr.Error()), nil
 	}
-	parsed, importErr := readNamedLog(name, data, nil)
+	parsed, importErr := readNamedLog(name, data, nil, nil)
 	if importErr != nil {
 		return nil, saved, strings.TrimSpace(note + " Automatic analysis could not open the recording: " + importErr.Error()), nil
 	}

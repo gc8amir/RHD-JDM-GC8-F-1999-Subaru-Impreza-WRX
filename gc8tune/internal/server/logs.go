@@ -97,14 +97,14 @@ func logView(e *logEntry) *logData {
 //
 // columns says what the owner set columns to by hand (see columns.go); nil
 // for a log the program made itself.
-func parseLog(name string, data []byte, columns map[string]string) (l *logdata.Log, err error) {
+func parseLog(name string, data []byte, columns map[string]string, clock *logdata.ClockExclusions) (l *logdata.Log, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			log.Printf("internal error while reading %s: %v\n%s", name, v, debug.Stack())
 			l, err = nil, fmt.Errorf("its layout is one this program fails on (%v); that is a defect in gc8tune, please report it", v)
 		}
 	}()
-	return logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes, Mapping: columns})
+	return logdata.ParseCSV(name, data, logdata.Options{MaxBytes: maxLogBytes, Mapping: columns, ClockExclusions: clock})
 }
 
 // readLog reads a log file of the watched folder from disk. Only a plain
@@ -193,9 +193,11 @@ func (sv *Server) readDone(dir string) {
 }
 
 // readNamedLog turns the bytes of a file into a log. It touches nothing of
-// the session, so it runs without the session lock.
-func readNamedLog(name string, data []byte, columns map[string]string) (*logdata.Log, error) {
-	l, err := parseLog(name, data, columns)
+// the session, so it runs without the session lock. clock is the owner's
+// list of disturbed clock stretches (see clock_list.go); nil for a log the
+// program made itself, which the list cannot name.
+func readNamedLog(name string, data []byte, columns map[string]string, clock *logdata.ClockExclusions) (*logdata.Log, error) {
+	l, err := parseLog(name, data, columns, clock)
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read as a log: %w", name, err)
 	}
@@ -226,7 +228,7 @@ func (s *session) putLog(name, source, key string, l *logdata.Log, raw []byte) *
 // link, a recording of the simulated car). It is read as the program wrote
 // it: what the owner set columns of other loggers to does not apply.
 func (s *session) importLog(name, source, key string, data []byte) (*logEntry, error) {
-	l, err := readNamedLog(name, data, nil)
+	l, err := readNamedLog(name, data, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +396,7 @@ func (sv *Server) scan() {
 					it.logErr = fmt.Errorf("%s is larger than %d MB", f.Name, maxLogBytes>>20)
 				default:
 					if it.data, it.readErr = sv.readFolderFile(it.path); it.readErr == nil {
-						it.log, it.logErr = readNamedLog(it.name, it.data, columns)
+						it.log, it.logErr = sv.readFile(it.name, it.data, columns)
 					}
 				}
 				got = append(got, it)
@@ -509,7 +511,7 @@ func (sv *Server) importFromFolder(name string) (*logEntry, error) {
 		return nil, err
 	}
 	columns, columnsRev := sv.mappingNow()
-	l, err := readNamedLog(name, data, columns)
+	l, err := sv.readFile(name, data, columns)
 	if err != nil {
 		return nil, err
 	}

@@ -467,7 +467,7 @@ func TestAColumnSetWhileAFileIsReadIsApplied(t *testing.T) {
 
 	// The upload read the file with the settings as they were ...
 	columns, rev := a.sv.mappingNow()
-	l, err := readNamedLog("a.csv", drive, columns)
+	l, err := readNamedLog("a.csv", drive, columns, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

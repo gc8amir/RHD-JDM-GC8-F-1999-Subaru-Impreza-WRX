@@ -158,6 +158,11 @@ export default {
           !w.dir ? 'No folder chosen.' : !w.exists ? [icon('warn'), ' This folder does not exist (yet). projectLAMBDA creates it the first time it saves a log.'] :
             w.on ? `Watching. ${plural(w.imported || 0, 'log')} opened automatically so far. A file is opened once it has stopped growing.` : 'Not watching. You can still open single files from the list.',
           w.error ? [' ', icon('warn'), ' ', w.error] : null),
+        // The owner's list of stretches whose clock is disturbed, where the
+        // data folder holds one (read when the program starts).
+        st.clockList ? h('div', { class: 'small muted', style: { marginTop: '4px' } },
+          st.clockList.note ? [icon('warn'), ' ', st.clockList.note] :
+            `Clock exclusion list ${st.clockList.path}: ${plural(st.clockList.rows, 'row')} in ${plural(st.clockList.files, 'file')}, named by the SHA-256 of each file, are held when such a file is opened: they are shown, and nothing that needs time as evidence is drawn from them.`) : null,
         // New files the program did not open by itself, each with the
         // reason. A file stays here for as long as it stays as it is.
         notOpened.length ? h('ul', { class: 'plain small', style: { marginTop: '4px' } },

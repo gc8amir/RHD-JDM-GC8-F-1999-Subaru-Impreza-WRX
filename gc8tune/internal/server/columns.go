@@ -151,7 +151,7 @@ func (sv *Server) asSetNow(name string, data []byte, l *logdata.Log, rev int) (*
 	if rev == sv.columnsRev {
 		return l, nil
 	}
-	return readNamedLog(name, data, sv.mapping())
+	return sv.readFile(name, data, sv.mapping())
 }
 
 // fixedColumns says why the columns of a log cannot be set by hand, or "".
@@ -251,7 +251,7 @@ func (sv *Server) readAgainWith(norm string) (reread, failed []string) {
 		if e.Raw == nil || !holdsColumn(e.Log, norm) {
 			continue
 		}
-		l, err := readNamedLog(e.Name, e.Raw, m)
+		l, err := sv.readFile(e.Name, e.Raw, m)
 		if err != nil {
 			failed = append(failed, err.Error())
 			continue

@@ -1,0 +1,159 @@
+package logdata
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// ClockExclusions lists stretches of rows whose clock is known to be
+// disturbed, each in a file known by the SHA-256 of all its bytes. The list
+// is made outside this program from the owner's own logs and is kept out of
+// every repository (Codex's issue 13 of the companion repository, format
+// version 1 of its file). A stretch it names stays in the log, to be looked
+// at, and its rows are held as rows on another clock are (see buildTime): no
+// time of their own and a pause each, as does the row after the stretch, so
+// that nothing that needs time as evidence is drawn from them. A file whose
+// bytes differ in any way, whatever its name, gets nothing from the list.
+type ClockExclusions struct {
+	files map[string]clockEntry
+	rows  int // rows named, over all files
+}
+
+// clockEntry is what the list says about one file: how many data rows it
+// holds under its heading, and the stretches of them, by the number of
+// their first and last data row (both counted, the first data row is 1).
+type clockEntry struct {
+	rows  int
+	spans [][2]int
+}
+
+// Files is the number of files the list names; 0 for no list.
+func (c *ClockExclusions) Files() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.files)
+}
+
+// Rows is the number of rows the list names, over all its files.
+func (c *ClockExclusions) Rows() int {
+	if c == nil {
+		return 0
+	}
+	return c.rows
+}
+
+func (c *ClockExclusions) entry(sha string) (clockEntry, bool) {
+	if c == nil {
+		return clockEntry{}, false
+	}
+	e, ok := c.files[sha]
+	return e, ok
+}
+
+// ReadClockExclusions reads a list of disturbed clock stretches. A list
+// with anything wrong in it is refused as a whole: which rows it means
+// could not be told.
+func ReadClockExclusions(data []byte) (*ClockExclusions, error) {
+	var doc struct {
+		FormatVersion *int `json:"formatVersion"`
+		Files         map[string]*struct {
+			DataRowCount *int `json:"dataRowCount"`
+			Exclude      []*struct {
+				First *int `json:"firstDataRow"`
+				Last  *int `json:"lastDataRow"`
+			} `json:"exclude"`
+		} `json:"files"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("it is not a list this program can read (%v)", err)
+	}
+	if dec.More() {
+		return nil, errors.New("it holds more than one list")
+	}
+	if doc.FormatVersion == nil || *doc.FormatVersion != 1 {
+		return nil, errors.New("it is not of format version 1, the only one this program knows")
+	}
+	if len(doc.Files) == 0 {
+		return nil, errors.New("it names no file")
+	}
+	c := &ClockExclusions{files: map[string]clockEntry{}}
+	keys := make([]string, 0, len(doc.Files))
+	for k := range doc.Files {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		f := doc.Files[key]
+		sha := strings.ToLower(key)
+		if !isSHA256(sha) {
+			return nil, fmt.Errorf("it names a file by %q, which is not a SHA-256 (64 hexadecimal digits)", key)
+		}
+		if _, twice := c.files[sha]; twice {
+			return nil, fmt.Errorf("it names the file %s twice", sha)
+		}
+		if f == nil || f.DataRowCount == nil || *f.DataRowCount < 1 {
+			return nil, fmt.Errorf("it gives the file %s no number of data rows", sha)
+		}
+		if len(f.Exclude) == 0 {
+			return nil, fmt.Errorf("it names no rows of the file %s", sha)
+		}
+		e := clockEntry{rows: *f.DataRowCount}
+		for _, s := range f.Exclude {
+			if s == nil || s.First == nil || s.Last == nil {
+				return nil, fmt.Errorf("a stretch of the file %s has no first or no last row", sha)
+			}
+			first, last := *s.First, *s.Last
+			if first < 1 || last < first || last > e.rows {
+				return nil, fmt.Errorf("the stretch of rows %d to %d of the file %s does not lie within its %d data rows", first, last, sha, e.rows)
+			}
+			e.spans = append(e.spans, [2]int{first, last})
+		}
+		sort.Slice(e.spans, func(a, b int) bool { return e.spans[a][0] < e.spans[b][0] })
+		for k := 1; k < len(e.spans); k++ {
+			if e.spans[k][0] <= e.spans[k-1][1] {
+				return nil, fmt.Errorf("two stretches of the file %s overlap (rows %d to %d and %d to %d)", sha, e.spans[k-1][0], e.spans[k-1][1], e.spans[k][0], e.spans[k][1])
+			}
+		}
+		for _, s := range e.spans {
+			c.rows += s[1] - s[0] + 1
+		}
+		c.files[sha] = e
+	}
+	return c, nil
+}
+
+func isSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// clockStretches describes the stretches of a file, as the list numbers
+// their rows, for a note.
+func clockStretches(spans [][2]int) string {
+	var parts []string
+	for k, s := range spans {
+		if k == 3 {
+			parts = append(parts, fmt.Sprintf("and %d more", len(spans)-k))
+			break
+		}
+		if s[0] == s[1] {
+			parts = append(parts, fmt.Sprintf("row %d", s[0]))
+		} else {
+			parts = append(parts, fmt.Sprintf("rows %d to %d", s[0], s[1]))
+		}
+	}
+	return strings.Join(parts, ", ")
+}

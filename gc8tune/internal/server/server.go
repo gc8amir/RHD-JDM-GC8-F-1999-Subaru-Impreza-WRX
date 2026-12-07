@@ -91,8 +91,15 @@ type Server struct {
 	setMu       sync.Mutex
 	liveSet     liveSettings
 	liveSetNote string
-	done        chan struct{}
-	mux         *http.ServeMux
+	// clockList is the owner's list of disturbed clock stretches, read from
+	// clockPath at the start (nil for none), and clockNote says why it is
+	// not used where it is not. None of the three changes after New. See
+	// clock_list.go.
+	clockList *logdata.ClockExclusions
+	clockPath string
+	clockNote string
+	done      chan struct{}
+	mux       *http.ServeMux
 	// givenUpSaving, when set, is called by the goroutine that gives a lost
 	// link up, after it has published the status and before it saves the
 	// recording that ran with the link (expireHold). Only tests set it,
@@ -143,6 +150,8 @@ func New(cfg Config) (*Server, error) {
 		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for each ECU) could not be read from the data folder (%v). It starts afresh, and the file is written anew when something is remembered.", err)
 		log.Printf("live settings not read: %v", err)
 	}
+	sv.clockPath = filepath.Join(cfg.DataDir, clockListFile)
+	sv.clockList, sv.clockNote = loadClockList(sv.clockPath)
 	sv.routes()
 	go recoverLiveCaptures(cfg.DataDir)
 	go sv.watchLoop()
@@ -505,12 +514,13 @@ type stateView struct {
 	DataDir     string                     `json:"dataDir"`
 	Watch       *watcher                   `json:"watch"`
 	Live        liveStatus                 `json:"live"`
+	ClockList   *clockListView             `json:"clockList,omitempty"`
 }
 
 func (sv *Server) state() *stateView {
 	s := sv.s
 	st := &stateView{Version: Version, Calibration: defSet.Calibration, Current: viewSlot(s.current), Reference: viewSlot(s.reference),
-		DataDir: sv.cfg.DataDir, Watch: sv.watch, Live: sv.live.status(), Proposals: map[string]proposalSummary{}, Written: s.written}
+		DataDir: sv.cfg.DataDir, Watch: sv.watch, Live: sv.live.status(), Proposals: map[string]proposalSummary{}, Written: s.written, ClockList: sv.clockListState()}
 	for _, e := range s.logs {
 		st.Logs = append(st.Logs, summarise(e))
 	}
@@ -840,7 +850,7 @@ func (sv *Server) hLogUpload(w http.ResponseWriter, r *http.Request) {
 	// A large log takes a while to read; that is done without the lock.
 	name := fileName(r, "log.csv")
 	columns, columnsRev := sv.mappingNow()
-	l, err := readNamedLog(name, data, columns)
+	l, err := sv.readFile(name, data, columns)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

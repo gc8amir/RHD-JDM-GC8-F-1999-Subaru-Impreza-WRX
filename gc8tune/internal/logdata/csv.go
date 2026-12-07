@@ -33,6 +33,12 @@ type Options struct {
 	Mapping map[string]string
 	// MaxBytes limits the size of the file read; 0 means 256 MiB.
 	MaxBytes int64
+	// ClockExclusions is the owner's list of stretches whose clock is
+	// disturbed, by the SHA-256 of the files they lie in; nil for none.
+	// A file it names must hold exactly the data rows it counts, under a
+	// heading on its first line, or it is not read at all: which rows the
+	// list means could not be told.
+	ClockExclusions *ClockExclusions
 }
 
 // maxRows bounds the number of samples kept from one file.
@@ -279,6 +285,10 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	var timeText []string // the time column as written, for clock times
 	skipped := 0
 	rows := 0
+	// aligned says whether data row r of the file, counted under a heading
+	// on its first line, is line r of it: the way the clock exclusion list
+	// counts rows.
+	aligned := hdr == 0
 	for i := first; i < len(lines); i++ {
 		ln := lines[i]
 		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
@@ -303,6 +313,9 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		if tcol >= 0 {
 			timeText = append(timeText, f[tcol])
 		}
+		if i != rows+1 {
+			aligned = false
+		}
 		rows++
 	}
 	if rows == 0 {
@@ -312,7 +325,34 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		l.Warnings = append(l.Warnings, fmt.Sprintf("%d row(s) with a different number of fields were skipped", skipped))
 	}
 
-	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows)
+	// The stretches of this very file whose clock is disturbed, by the
+	// owner's list. They are held when the time is built.
+	var excluded []bool
+	if e, listed := opt.ClockExclusions.entry(sourceSHA); listed {
+		if !aligned || rows != e.rows {
+			how := fmt.Sprintf("%d data rows", rows)
+			switch {
+			case hdr != 0:
+				how = fmt.Sprintf("the heading on line %d", hdr+1)
+			case unitRow != nil:
+				how = "a row of units under the heading"
+			case !aligned:
+				how += ", with lines among them that are not data rows"
+			}
+			return nil, fmt.Errorf("the clock exclusion list names this file by its SHA-256, but the file does not line up with the list: the list counts %d data rows under a heading on the first line, and this program reads %s. Which rows the list means cannot be told, so the file was not opened; make the list again from the original files", e.rows, how)
+		}
+		excluded = make([]bool, rows)
+		held := 0
+		for _, s := range e.spans {
+			for d := s[0]; d <= s[1]; d++ {
+				excluded[d-1] = true
+				held++
+			}
+		}
+		l.Warnings = append(l.Warnings, fmt.Sprintf("The clock exclusion list names %d of the %d data rows of this file, where its clock is disturbed (%s, counted under the heading). They are kept and shown. They keep no time of their own and lie in a pause each, as does the row after each stretch, so no rate of change is worked out across them and nothing that needs time as evidence is drawn from them", held, rows, clockStretches(e.spans)))
+	}
+
+	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows, excluded)
 	timeText = nil
 	// A marked row starts a new interpolation segment. Keep the reason
 	// separately so exporting a missed scan cannot turn it into a lost link.
@@ -681,13 +721,40 @@ func canonicalise(ch *Channel, key string) error {
 // still be zero: half a degree is the smallest step these ECUs report.
 const knockRounding = 0.25
 
-func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []string, rows int) ([]float64, []bool) {
+// buildTime works out the time of each row. excluded marks the rows of the
+// stretches the owner's clock exclusion list names (nil for none): they are
+// held, as rows on another clock are, and have no say in how the time column
+// is read, so that the other rows come out as they would with those rows
+// taken out of the file and a pause in their place.
+func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []string, rows int, excluded []bool) ([]float64, []bool) {
 	t := make([]float64, rows)
 	gap := make([]bool, rows)
+	kept := rows
+	for _, x := range excluded {
+		if x {
+			kept--
+		}
+	}
+	// holdExcluded gives each excluded row the time of the row before it and
+	// a pause, and the row after a stretch of them a pause as well.
+	holdExcluded := func() {
+		for i := range excluded {
+			switch {
+			case excluded[i]:
+				if i > 0 {
+					t[i] = t[i-1]
+				}
+				gap[i] = true
+			case i > 0 && excluded[i-1]:
+				gap[i] = true
+			}
+		}
+	}
 	evenly := func() ([]float64, []bool) {
 		for i := range t {
 			t[i] = float64(i) * 0.1
 		}
+		holdExcluded()
 		l.TimeEstimated = true
 		return t, gap
 	}
@@ -695,7 +762,18 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		l.Warnings = append(l.Warnings, "no time column was found; samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate")
 		return evenly()
 	}
+	if kept == 0 {
+		// Every row lies in an excluded stretch: no row has a time.
+		holdExcluded()
+		return t, gap
+	}
 	raw := cols[tcol]
+	for i, x := range excluded {
+		if x {
+			// What the row holds in the time column has no say.
+			raw[i], timeText[i] = math.NaN(), ""
+		}
+	}
 	// Clock times such as 12:34:56.789, or numbers. Every cell that holds
 	// something has a say: the column is read as clock times where at least
 	// as many of its cells hold a clock time as hold a number. A cell that
@@ -786,6 +864,17 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			l.Warnings = append(l.Warnings, "The numeric time column has no verified unit; "+guess+" were assumed for display.")
 		}
 	}
+	if excluded != nil {
+		// The excluded rows are held, as the rows of the other kind are.
+		if other == nil {
+			other = make([]bool, rows)
+		}
+		for i, x := range excluded {
+			if x {
+				other[i] = true
+			}
+		}
+	}
 	for i := 1; i < rows; i++ {
 		if raw[i] == raw[i-1] {
 			if l.sourceRepeats == nil {
@@ -801,7 +890,8 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	// most of the rows that hold something in it hold neither a number nor
 	// a clock time. Rows that hold nothing there do not count against it,
 	// and rows whose time is written the other way are held (other), not
-	// counted here.
+	// counted here; nor are the rows of an excluded stretch, which are not
+	// counted among the rows either.
 	bad, empty, example := 0, 0, ""
 	for i := 0; i < rows; i++ {
 		if !math.IsNaN(raw[i]) || (other != nil && other[i]) {
@@ -815,11 +905,11 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		}
 		bad++
 	}
-	if unread := bad - empty; bad == rows || unread > (rows-empty)/2 {
+	if unread := bad - empty; bad == kept || unread > (kept-empty)/2 {
 		if example == "" {
-			l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: none of its %d rows holds a time. Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", rows))
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: none of its %d rows holds a time. Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", kept))
 		} else {
-			l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: %d of %d rows hold neither a number nor a clock time this program knows (for example %q). Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", bad, rows, example))
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: %d of %d rows hold neither a number nor a clock time this program knows (for example %q). Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", bad, kept, example))
 		}
 		return evenly()
 	}
@@ -853,7 +943,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		if !asClock {
 			kind, column = "a clock time", "numbers"
 		}
-		l.Warnings = append(l.Warnings, fmt.Sprintf("%d of %d rows hold %s in a time column read as %s (for example %q). How long lies between them and the other rows is not known: they keep no time of their own and lie in a pause each, as does the row with a time after them, so no rate of change is worked out across them and nothing that needs time as evidence is drawn from them", held, rows, kind, column, heldText))
+		l.Warnings = append(l.Warnings, fmt.Sprintf("%d of %d rows hold %s in a time column read as %s (for example %q). How long lies between them and the other rows is not known: they keep no time of their own and lie in a pause each, as does the row with a time after them, so no rate of change is worked out across them and nothing that needs time as evidence is drawn from them", held, kept, kind, column, heldText))
 	}
 	if bad > 0 {
 		filled := fillTimes(raw, typical/k, other)
@@ -861,7 +951,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		if filled < bad {
 			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
 		}
-		if bad > rows/2 {
+		if bad > kept/2 {
 			// More rows without a time than with one: what the rows took is
 			// mostly a guess. The times that were read are kept all the
 			// same, so that a pause between them is still seen; one row
@@ -870,7 +960,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			l.TimeEstimated = true
 			note += ". That is more than half of the rows, so the times of this log are marked as estimates: rates of change are approximate, and the ignition analysis restores no timing from it. The times that could be read are kept, so a pause between them can still be seen"
 		}
-		l.Warnings = append(l.Warnings, fmt.Sprintf("the time could not be read on %d of %d rows (for example %s); %s", bad, rows, example, note))
+		l.Warnings = append(l.Warnings, fmt.Sprintf("the time could not be read on %d of %d rows (for example %s); %s", bad, kept, example, note))
 	}
 	var offset, prev float64
 	started := false
@@ -943,7 +1033,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	}
 	if s := spreadStamps(t, gap, step); s.coarse {
 		l.TimeEstimated = true
-		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread over that step (about %s apart), so times within a step are estimates", s.shared, rows, seconds(typical), seconds(s.pace))
+		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread over that step (about %s apart), so times within a step are estimates", s.shared, kept, seconds(typical), seconds(s.pace))
 		if s.ends > 0 {
 			note += fmt.Sprintf(". %d rows share the first or the last time of a recording. The column does not say how long they took, so they were laid out at the pace of the rows near them", s.ends)
 		}
