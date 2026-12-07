@@ -103,6 +103,7 @@ func TestMAFIterationConverges(t *testing.T) {
 	// with; cells the drive never dwelt on must simply be left alone.
 	tbl := cal.Table(model.MAFScale)
 	seen := make([]bool, len(tbl.X))
+	eligible := make([]bool, len(tbl.X))
 	worst := func(c *model.Cal, only []bool) float64 {
 		w := 0.0
 		for i, v := range tbl.X {
@@ -128,6 +129,7 @@ func TestMAFIterationConverges(t *testing.T) {
 		}
 		for i, ev := range p.Maps[0].Evidence[0] {
 			seen[i] = seen[i] || ev.Weight >= 2*opt.MinWeight
+			eligible[i] = eligible[i] || ev.Weight >= 2*opt.MinWeight && ev.Hold == ""
 		}
 		for _, fd := range p.Findings {
 			gapNoted = gapNoted || strings.Contains(fd.Title, "Gap in the logged range")
@@ -137,13 +139,16 @@ func TestMAFIterationConverges(t *testing.T) {
 			t.Fatal(err)
 		}
 		cal = model.Bind(f)
-		t.Logf("pass %d: %d cells written, worst remaining error %.1f %% where logged, %.1f %% anywhere  (%s)", pass, len(ch), worst(cal, seen)*100, worst(cal, nil)*100, p.Summary)
+		t.Logf("pass %d: %d cells written, worst remaining error %.1f %% where eligible, %.1f %% anywhere  (%s)", pass, len(ch), worst(cal, eligible)*100, worst(cal, nil)*100, p.Summary)
 		if cal.Table(model.MAFScale) == nil {
 			t.Fatal("MAF curve became unusable (not monotonic?)")
 		}
 	}
-	if end := worst(cal, seen); end > 0.02 || end > start/2 {
-		t.Errorf("worst error on logged cells went from %.1f %% to %.1f %%", start*100, end*100)
+	if count(eligible) < 8 {
+		t.Fatalf("only %d protected cells with enough measurements for convergence", count(eligible))
+	}
+	if end := worst(cal, eligible); end > 0.02 || end > start/2 {
+		t.Errorf("worst error on eligible cells went from %.1f %% to %.1f %%", start*100, end*100)
 	}
 	if end := worst(cal, nil); end > start+1e-9 {
 		t.Errorf("the curve got worse somewhere: worst error %.1f %% -> %.1f %%", start*100, end*100)
@@ -361,7 +366,7 @@ func TestMAFPowerModeNeverGoesAgainstTheWideband(t *testing.T) {
 	}
 	run := func(ratio, ltft float64) (float64, float64, bool) {
 		t.Helper()
-		l := handLog("wb", 400, map[string]func(int) float64{
+		l := nominalMixtureLog("wb", 400, map[string]func(int) float64{
 			logdata.MAFVolts:     konst(tbl.X[cell]),
 			logdata.RPM:          konst(4500),
 			logdata.Load:         konst(2.0),
@@ -492,7 +497,7 @@ func TestMAFCellFollowsItsPowerModeData(t *testing.T) {
 				return b
 			}
 		}
-		return handLog("mixed", nClosed+nOpen, map[string]func(int) float64{
+		return nominalMixtureLog("mixed", nClosed+nOpen, map[string]func(int) float64{
 			logdata.MAFVolts: konst(tbl.X[cell]),
 			logdata.RPM:      split(4400, 2800),
 			logdata.TPS:      split(22, 100),
@@ -590,7 +595,7 @@ func TestMAFVeryLeanPowerModeSamplesHoldTheCell(t *testing.T) {
 				return b
 			}
 		}
-		return handLog("mixed", nClosed+nOpen, map[string]func(int) float64{
+		return nominalMixtureLog("mixed", nClosed+nOpen, map[string]func(int) float64{
 			logdata.MAFVolts: volts,
 			logdata.RPM:      split(4400, 2800),
 			logdata.TPS:      split(22, 100),
@@ -758,7 +763,7 @@ func TestMAFWidebandThatCannotBeJudgedHoldsTheCell(t *testing.T) {
 			logdata.LTFT: konst(0),
 		}
 		change(cols)
-		return handLog("wb", nClosed+nOpen, cols)
+		return nominalMixtureLog("wb", nClosed+nOpen, cols)
 	}
 	run := func(l *logdata.Log, opt MAFOptions) (*Proposal, float64) {
 		p, err := MAF(cal, []*logdata.Log{l}, opt)
@@ -783,9 +788,9 @@ func TestMAFWidebandThatCannotBeJudgedHoldsTheCell(t *testing.T) {
 		t.Fatal("the test log is not in power mode where it should be")
 	}
 
-	// No wideband at all: the closed-loop trims decide, as before.
+	// A power-mode visit without a qualified wideband holds the shared point.
 	p, pc := run(build(func(map[string]func(int) float64) {}), DefaultMAFOptions())
-	if pc > -5 || hasFinding(p.Findings, noTarget) {
+	if pc != 0 || hasFinding(p.Findings, noTarget) {
 		t.Errorf("no wideband in the log: cell changes by %+.1f %%, findings %v", pc, findings(p, Warn))
 	}
 
@@ -853,9 +858,8 @@ func TestMAFWidebandThatCannotBeJudgedHoldsTheCell(t *testing.T) {
 		t.Errorf("trims ask for more airflow: cell changes by %+.1f %%, findings %v", pc, findings(p, Warn))
 	}
 
-	// "Use wideband data in power mode" switched off: the wideband is left
-	// out altogether, which is what the option says, and the result says
-	// that nothing guards the cell then.
+	// Disabling wideband sizing leaves under-load protection checks active
+	// on points shared with the closed-loop samples.
 	opt := DefaultMAFOptions()
 	opt.OpenLoop = false
 	l = build(func(cols map[string]func(int) float64) {
@@ -863,7 +867,7 @@ func TestMAFWidebandThatCannotBeJudgedHoldsTheCell(t *testing.T) {
 		cols[logdata.LambdaTarget] = split(1, 0.80)
 	})
 	p, pc = run(l, opt)
-	if pc > -5 {
+	if pc != 0 {
 		t.Errorf("wideband switched off: cell changes by %+.1f %%", pc)
 	}
 	if !hasFinding(p.Findings, ignored) || hasFinding(p.Findings, noTarget) {

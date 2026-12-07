@@ -6,13 +6,13 @@ import { XYChart } from '../charts.js';
 
 const MODULES = [
   { id: 'maf', title: 'MAF sensor calibration', short: 'Fuel trims show where the airflow reading is off.',
-    about: 'In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. This analysis collects the trims per cell of the MAF calibration, using only warm, steady running, and suggests a corrected curve. With a wideband channel in the log it can also use power-mode running.' },
+    about: 'In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. This analysis collects the trims per cell of the MAF calibration, using only warm, steady running, and suggests a corrected curve. Power-mode mixture evidence requires a verified, calibrated wideband for this recording and tune.' },
   { id: 'knock', title: 'Ignition timing', short: 'Takes timing out where the ECU had to pull it for knock.',
     about: 'Every time the ECU steps its knock correction, the operating point is noted. Where knock repeats, or is deep, the analysis suggests removing that timing from the map so the ECU does not have to. It only removes timing unless you switch on restoring towards the reference, which needs long knock-free running on a cell. Timing is not given back where the logs show a lean mixture or boost over target on the cell, or lack a reading that could; such cells are listed as held.' },
   { id: 'boost', title: 'Boost control', short: 'Moves the wastegate base duty to where the ECU ended up.',
     about: 'While holding boost on target the ECU adds a correction to the base wastegate duty. A correction that keeps pointing the same way means the base table is off there. The analysis suggests moving the table by a share of that correction, lowering more readily than raising, and reports overshoot and boost close to the fuel-cut limit. Duty is not raised where the logs show knock, a lean mixture, overshoot or boost close to the fuel cut at that engine speed, or lack a reading that could; such cells are listed as held.' },
   { id: 'fuel', title: 'Fuelling check', short: 'Looks for lean running under load and parts at their limit.',
-    about: 'With the stock narrow-band sensor the mixture in power mode cannot be measured, only checked for reading rich. The analysis reports lean readings under load, injectors near full duty, the MAF sensor near the end of its range and trims at their limits. With a wideband channel it compares measured with commanded lambda cell by cell, and suggests corrections only if you switch that on.' },
+    about: 'With the stock narrow-band sensor the mixture in power mode cannot be measured, only checked for reading rich. The analysis reports lean readings under load, injectors near full duty, the MAF sensor near the end of its range and trims at their limits. With a verified wideband it compares measured with commanded lambda cell by cell, and suggests corrections only if you switch that on.' },
 ];
 
 const N = (label, help, step) => ({ label, help, step });
@@ -31,7 +31,7 @@ const OPTIONS = {
     maxAirRate: N('Airflow transient above (share/s)', 'Faster airflow change is treated as a transient.', 0.05),
     minEct: N('Coolant temperature needed (°C)', '0 takes it from the tune\'s warm-up table, at least 70 °C.', 1),
     maxTrim: N('Ignore trims beyond (%)', 'A total trim larger than this is treated as a fault, not as calibration error.', 1),
-    openLoop: B('Use wideband data in power mode', 'Only has an effect when the log carries a wideband lambda channel. Switched off, the wideband is left out altogether: nothing then keeps airflow from being taken out where it read lean in power mode.'),
+    openLoop: B('Use wideband data in power mode', 'Use verified wideband measurements to size corrections. Under-load protection still applies when this is off.'),
     widebandDelay: N('Wideband delay (s)', 'How late the wideband reads compared with the engine.', 0.05),
   },
   knock: {
@@ -43,7 +43,8 @@ const OPTIONS = {
     step: N('Step of a change (°)', 'The published maps only hold whole degrees.', 0.5),
     target: { label: 'Take the timing from', help: 'Automatic takes it from the learned advance first, then from the base map.', choices: [['auto', 'automatic'], ['learned', 'learned advance map'], ['base', 'base map']] },
     mirrorB: B('Keep the map copies identical', 'Repeats each change in the B and traction-control copies where they held the same value.'),
-    advance: B('Restore timing towards the reference', 'Only where long knock-free running was logged, and never past the reference. Needs a reference tune. Not on a cell where the logs show a lean mixture or boost over target, or lack a reading that could (from 5000 rpm on, a wideband).'),
+    advance: B('Restore timing towards the reference', 'Only where long knock-free running was logged, and never past the reference. Needs a reference tune. Not on a cell where the logs show a lean mixture or boost over target, or lack a reading that could.'),
+    narrowbandBelow5000: B('Count the front oxygen sensor below 5000 rpm', 'For restoring timing. Off: only a verified wideband counts as the reading of the mixture. On: on cells the ECU reads below 5000 rpm the stock front oxygen sensor counts as well. It shows that the mixture was not leaner than stoichiometric, not that it was as rich as commanded. From 5000 rpm on only a wideband counts either way.'),
     advanceStep: N('Timing restored per pass (°)', '', 0.5),
     advanceTime: N('Knock-free running needed (s)', 'On the cell, warm, before any timing is restored.', 0.5),
     minEct: N('Counts as warm from (°C)', 'Colder running is not evidence of a knock-free cell.', 1),
@@ -59,9 +60,10 @@ const OPTIONS = {
     maxRaise: N('Largest increase per pass (% duty)', 'Smaller than the reduction on purpose: more duty means more boost.', 0.5),
     overshoot: N('Report overshoot above (kPa)', 'For the report only. Whether duty may be raised does not depend on it.', 1),
     limitGap: N('Warn within this of fuel cut (kPa)', 'Boost this close to the fuel-cut limit is reported and keeps duty from being raised at that engine speed.', 1),
+    narrowbandBelow5000: B('Count the front oxygen sensor below 5000 rpm', 'For raising duty. Off: only a verified wideband counts as the reading of the mixture. On: on cells the ECU reads below 5000 rpm the stock front oxygen sensor counts as well. It shows that the mixture was not leaner than stoichiometric, not that it was as rich as commanded. From 5000 rpm on only a wideband counts either way.'),
   },
   fuel: {
-    correct: B('Suggest corrections from wideband data', 'Off: the analysis only reports. Needs a wideband lambda channel in the log.'),
+    correct: B('Suggest corrections from wideband data', 'Off: the analysis only reports. Requires a verified wideband source for this recording and tune.'),
     allowLeaner: B('Allow suggestions that remove fuel', 'Off: suggestions only ever add fuel.'),
     minWeight: N('Samples needed on a cell', '', 1),
     deadband: N('Leave alone below (%)', '', 0.1),
@@ -331,6 +333,7 @@ export default {
         if (ev.events) rows.push({ value: String(Math.round(ev.events)), name: 'events' });
       } else rows.push({ value: 'none', name: 'log data on this cell' });
       const box = tipRows(where(mv, r, c), rows);
+      if (ev?.hold) box.append(h('div', { class: 't-head', text: 'Held: ' + ev.hold }));
       if (cell) box.append(h('div', { class: 't-head', style: { marginTop: '4px' }, text: cell.reason + (stateOf(mc, r, c) === 'applied' ? ' — accepted' : stateOf(mc, r, c) === 'conflict' ? ' — the draft already holds a different value here' : '') }));
       else if (held) box.append(h('div', { class: 't-head', style: { marginTop: '4px' }, text: 'Not suggested, held by: ' + held.why.map((w) => w.what).join('; ') + '. Listed under the map.' }));
       return box;
@@ -488,10 +491,19 @@ export default {
       return view ? view.proposal.maps.reduce((n, mc) => n + (mc.held || []).length, 0) : 0;
     }
 
-    // showInLog opens the log viewer on a log at a time.
-    function showInLog(id, t) {
-      (app.memory.logs || (app.memory.logs = { id: 0, measured: null, projected: new Set(['spark', 'fuel', 'boostTarget']) })).focus = { id, t };
-      app.go('logs', String(id));
+    // sourceLog returns the log a result names by its place among the logs
+    // it was worked out from, while that log is open as it was then: not
+    // closed, and not read again since. Null otherwise.
+    function sourceLog(n) {
+      const s = (view.from || [])[n];
+      return s && s.now === 'open' && app.state.logs.some((l) => l.id === s.id && l.added === s.added) ? s : null;
+    }
+
+    // showInLog opens the log viewer on such a log at a time. The viewer
+    // checks once more that the log it loads is the one read at that time.
+    function showInLog(source, t) {
+      (app.memory.logs || (app.memory.logs = { id: 0, measured: null, projected: new Set(['spark', 'fuel', 'boostTarget']) })).focus = { id: source.id, added: source.added, t };
+      app.go('logs', String(source.id));
     }
 
     // The changes the data of a cell asks for that are held, because the
@@ -500,17 +512,16 @@ export default {
     // them.
     function heldTable(mc, mv) {
       const dec = mv ? mv.dec : 2;
-      const from = view.from || [];
       const secs = (s) => (s < 10 ? s.toFixed(1) + ' s' : fmtDuration(s));
       const source = (w) => {
         if (!w.log) return null;
         // The log is named by its place among the logs of this result, not
         // by its name, which two open logs can share.
-        const l = from[w.logN];
+        const l = sourceLog(w.logN);
         const span = w.to > w.from ? `, the rows from ${fmtTime(w.from)} to ${fmtTime(w.to)}` : '';
         const much = w.secs > 0 ? ` (${secs(w.secs)} on this cell${w.logs > 1 ? ` in ${w.logs} logs` : ''})` : '';
         return h('div', { class: 'small muted' }, `${w.log}, at ${fmtTime(w.at)}${span}${much} `,
-          l && l.id ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => showInLog(l.id, w.at) } }) : null);
+          l ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => showInLog(l, w.at) } }) : null);
       };
       const rows = mc.held.map((x) => h('tr', null,
         h('td', { text: where(mv, x.row, x.col) }),
@@ -552,7 +563,19 @@ export default {
           h('button', { class: 'quiet', text: 'Open the map', on: { click: () => app.go('maps', mc.mapId) } })),
         blocked ? h('div', { class: 'notice' }, icon('warn'), h('div', { text: blocked })) : null,
         mirrors.length && !blocked && !old ? h('p', { class: 'small muted', text: `Accepting a cell here also changes the same cell in ${mirrors.map((m) => view.names[m.mapId] || m.mapId).join(' and ')}, where the copy held the same value.` }) : null);
-      if (!mc.cells.length && !held) {
+      // Cells the protection readings hold that are not among the held
+      // changes listed further down: the fuelling check and the airflow
+      // analysis name a hold with the evidence of its cell.
+      const listed = new Set((mc.held || []).map((x) => x.row + ',' + x.col));
+      const holds = [];
+      mc.evidence.forEach((row, r) => row.forEach((ev, c) => {
+        if (ev.hold && !listed.has(r + ',' + c)) holds.push(h('li', null, h('b', { text: where(mv, r, c) }), ' · ' + ev.hold));
+      }));
+      if (holds.length) {
+        card.append(h('details', null,
+          h('summary', { text: `${plural(holds.length, 'cell')} held by the protection readings` }), h('ul', null, holds)));
+      }
+      if (!mc.cells.length && !held && !holds.length) {
         // Nothing suggested here: show the evidence once, not again for a
         // map that shares it with one that does have suggestions.
         if (!mc.evidence.some((row) => row.some((e) => e.weight > 0))) return null;
@@ -585,7 +608,6 @@ export default {
         out.push(card);
       }
       if (Array.isArray(ex.events) && ex.events.length) {
-        const logs = app.state.logs;
         // Retard that was already there when it was first read: the log shows
         // that it was in effect, not where the knock began.
         const inPlace = ex.events.some((e) => e.inPlace);
@@ -600,10 +622,10 @@ export default {
           h('div', { style: { maxHeight: '300px', overflow: 'auto' } }, h('table', { class: 'data' },
             h('thead', null, h('tr', null, h('th', { text: 'Log' }), h('th', { text: 'Time' }), h('th', { text: 'Engine speed' }), h('th', { text: 'Load' }), h('th', { text: 'Correction' }), h('th', { text: 'Seen as' }), h('th', { text: 'Advance multiplier' }), h('th', { text: 'Intake temperature' }), h('th'))),
             h('tbody', null, ex.events.map((e) => {
-              const log = logs.find((l) => l.name === e.log);
+              const log = sourceLog(e.sourceIndex);
               return h('tr', null, h('td', { text: e.log }), h('td', { text: fmtTime(e.time) }), h('td', { text: Math.round(e.rpm) + ' rpm' }), h('td', { text: fmtSig(e.load, 3) + ' g/rev' }),
                 h('td', { text: '−' + num(e.depth).toFixed(1) + '°' }), h('td', { text: e.inPlace ? 'already in place' : e.apart ? 'a step back, listed where it was read' : 'a step back' }), h('td', { text: Number.isFinite(num(e.iam)) ? num(e.iam).toFixed(2) : '–' }), h('td', { text: Number.isFinite(num(e.iat)) ? Math.round(e.iat) + ' °C' : '–' }),
-                h('td', null, log ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => showInLog(log.id, e.time) } }) : null));
+                h('td', null, log ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => showInLog(log, e.time) } }) : 'Original recording unavailable'));
             }))))));
       }
       return out;

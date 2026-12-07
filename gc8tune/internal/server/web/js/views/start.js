@@ -56,13 +56,29 @@ export default {
     let dirField = null;
     let dirTyped = null;
 
+    function replacementQuery(st, action) {
+      const changes = st.draft ? st.draft.changes : 0;
+      if (changes && !window.confirm(`${action} discards ${plural(changes, 'changed cell')} and the undo history. Continue?`)) return null;
+      return new URLSearchParams({ rev: String(st.draft ? st.draft.rev : 0), discard: String(changes > 0) });
+    }
+
+    async function loadDemo(shown) {
+      const query = replacementQuery(shown, 'Loading the demonstration');
+      if (!query) return;
+      const state = await app.run(() => api.post(`/api/demo?${query}`));
+      if (state) {
+        app.setState(state);
+        app.toast('info', 'Demonstration data loaded: a made-up tune, a reference and two simulated drives.');
+      }
+    }
+
     const openTune = async (slot, file) => {
       const st = app.state;
-      if (slot === 'current' && st.draft && st.draft.changes > 0) {
-        if (!window.confirm(`Opening another tune discards the draft (${plural(st.draft.changes, 'changed cell')}). Write the draft first if you want to keep it.\n\nOpen ${file.name} anyway?`)) return;
-      }
+      const query = slot === 'current' ? replacementQuery(st, `Opening ${file.name}`) : new URLSearchParams();
+      if (!query) return;
+      query.set('slot', slot);
       const wasDemo = slot === 'current' && !!(st.current && st.current.demo);
-      const next = await app.run(() => api.upload(`/api/tune?slot=${slot}`, file));
+      const next = await app.run(() => api.upload(`/api/tune?${query}`, file));
       if (!next) return;
       app.setState(next);
       app.toast('ok', `${file.name} is open as the ${slot} tune.`);
@@ -166,7 +182,7 @@ export default {
           h('li', null, h('b', { text: 'Load the draft in projectLAMBDA' }), ', check its log window for warnings, and flash it from there.')),
         h('p', { class: 'small muted', style: { marginTop: '10px' }, text: 'This program never writes to the ECU. Reading and flashing the ECU, live tuning, clearing trouble codes, the licence and the adapter firmware stay in projectLAMBDA. Over Bluetooth this program only reads live values and trouble codes.' }),
         !st.current || st.current.demo ? h('div', { class: 'row', style: { marginTop: '8px' } },
-          h('button', { text: st.current ? 'Reload the demonstration data' : 'Try it with demonstration data', on: { click: async () => { const n = await app.run(() => api.post('/api/demo')); if (n) { app.setState(n); app.toast('info', 'Demonstration data loaded: a made-up tune, a reference and two simulated drives.'); } } } }),
+          h('button', { text: st.current ? 'Reload the demonstration data' : 'Try it with demonstration data', on: { click: () => loadDemo(st) } }),
           h('span', { class: 'small muted', text: 'A made-up tune and simulated drives, clearly marked, to try the screens without your own files.' })) : null,
         h('p', { class: 'small muted', style: { marginTop: '10px' } }, 'Drafts, change reports and live recordings are saved in ', h('code', { text: st.dataDir }), '.'));
     }

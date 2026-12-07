@@ -20,6 +20,12 @@ import (
 func merged(src *logdata.Log, offset float64) *logdata.Log {
 	n := src.Len()
 	l := &logdata.Log{Name: src.Name, TimeEstimated: src.TimeEstimated}
+	// The synthetic controller recording retains its known timing. Moving
+	// its rows later adds that offset to the controller's measured delay.
+	if src.WidebandDelay != nil {
+		delay := *src.WidebandDelay + offset
+		l.WidebandDelay = &delay
+	}
 	l.Time = make([]float64, 2*n)
 	l.Gap = make([]bool, 2*n)
 	if src.Restart != nil {
@@ -134,8 +140,8 @@ func TestMergedLogIsAnalysedLikeTheLogItWasMadeFrom(t *testing.T) {
 		for _, a := range []analysis{
 			{"airflow", func(l []*logdata.Log) (*Proposal, error) { return MAF(cal, l, s.maf) }, true},
 			{"fuelling", func(l []*logdata.Log) (*Proposal, error) { return Fuel(cal, l, s.fuel) }, true},
-			{"ignition", func(l []*logdata.Log) (*Proposal, error) { return Knock(cal, pr.ref, l, s.knock) }, false},
-			{"boost", func(l []*logdata.Log) (*Proposal, error) { return Boost(cal, l, s.boost) }, false},
+			{"ignition", func(l []*logdata.Log) (*Proposal, error) { return Knock(cal, pr.ref, l, s.knock) }, s.knock.Advance},
+			{"boost", func(l []*logdata.Log) (*Proposal, error) { return Boost(cal, l, s.boost) }, true},
 		} {
 			if a.wb && !wideband {
 				continue
@@ -193,8 +199,7 @@ func TestMergedLogIsAnalysedLikeTheLogItWasMadeFrom(t *testing.T) {
 	// loop and power mode: with the wideband's rows at the times of the
 	// ECU's rows the merged log holds the same readings at the same times,
 	// and every figure of all four analyses has to agree. With the
-	// wideband's rows a little later, the two analyses that do not read
-	// the wideband still have to.
+	// wideband's rows a little later, only analyses that do not read the wideband still have to.
 	rng := rand.New(rand.NewSource(77))
 	rounds := 60
 	if testing.Short() {

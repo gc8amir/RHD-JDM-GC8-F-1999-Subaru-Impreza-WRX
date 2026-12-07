@@ -118,6 +118,13 @@ func quietDrive(rng *rand.Rand, cal *model.Cal, sc *scene, name string, spoilt b
 	between := func(lo, hi float64) float64 { return lo + rng.Float64()*(hi-lo) }
 	d := &drive{ect: between(78, 93), ltft: between(-4, 4), wideband: rng.Intn(3) != 0}
 	baro, iat := between(96, 101), between(20, 45)
+	// Include genuinely measured, clean drives to exercise edits that
+	// add timing or duty or reduce fueling. Other drives keep random
+	// drop-outs and adverse observations as negative controls.
+	clean := !spoilt && rng.Intn(2) == 0
+	if clean {
+		d.wideband = true
+	}
 	knocks := rng.Intn(3) == 0
 	rows := 0
 	for k, n := 0, 8+rng.Intn(9); k < n; k++ {
@@ -203,17 +210,24 @@ func quietDrive(rng *rand.Rand, cal *model.Cal, sc *scene, name string, spoilt b
 				s.fine = 0 // what is not read is not retard that was read
 			}
 		}
+		if clean {
+			s.knockAt, s.fine, s.unread, s.blind = -1, 0, "", ""
+			if s.power {
+				s.lean = -between(4, 9)
+				s.over = -between(.1, .8)
+			}
+		}
 		d.parts = append(d.parts, s)
 		rows += s.rows
 	}
 
 	keys := []string{logdata.RPM, logdata.Load, logdata.TPS, logdata.MAFVolts, logdata.MAF, logdata.MAP, logdata.Baro,
 		logdata.ECT, logdata.IAT, logdata.Knock, logdata.FineKnock, logdata.IAM, logdata.STFT, logdata.LTFT,
-		logdata.LambdaTarget, logdata.O2Front, logdata.InjPW, logdata.WGDuty}
+		logdata.LambdaTarget, logdata.O2Front, logdata.InjPW, logdata.InjDuty, logdata.WGDuty}
 	if d.wideband {
 		keys = append(keys, logdata.Lambda)
 	}
-	if rng.Intn(4) != 0 {
+	if rng.Intn(4) != 0 || clean {
 		keys = append(keys, logdata.BoostTarget)
 	}
 	if rng.Intn(4) != 0 {
@@ -247,6 +261,7 @@ func quietDrive(rng *rand.Rand, cal *model.Cal, sc *scene, name string, spoilt b
 			set(logdata.IAM, i, 1)
 			set(logdata.FineKnock, i, s.fine)
 			set(logdata.InjPW, i, 2+3*s.load)
+			set(logdata.InjDuty, i, (2+3*s.load)*s.rpm/1200)
 			set(logdata.BoostTarget, i, target)
 			if s.knockAt >= 0 && j >= s.knockAt {
 				set(logdata.Knock, i, -s.knockDeg)
@@ -263,6 +278,10 @@ func quietDrive(rng *rand.Rand, cal *model.Cal, sc *scene, name string, spoilt b
 				set(logdata.LTFT, i, d.ltft)
 				set(logdata.LambdaTarget, i, 1)
 				set(logdata.Lambda, i, 1+0.01*math.Sin(float64(i)*1.3))
+				if clean {
+					set(logdata.Lambda, i, 0.99)
+					set(logdata.BoostTarget, i, baro)
+				}
 				set(logdata.O2Front, i, 0.45+0.4*swing)
 				set(logdata.MAP, i, s.mapv)
 				set(logdata.WGDuty, i, base)
@@ -285,6 +304,11 @@ func quietDrive(rng *rand.Rand, cal *model.Cal, sc *scene, name string, spoilt b
 	}
 
 	l := &logdata.Log{Name: name, Time: make([]float64, rows), Gap: make([]bool, rows)}
+	if clean {
+		// This simulated independent controller samples on the ECU row's clock.
+		zero := 0.0
+		l.WidebandDelay = &zero
+	}
 	for i := range l.Time {
 		l.Time[i] = float64(i) * 0.1
 	}

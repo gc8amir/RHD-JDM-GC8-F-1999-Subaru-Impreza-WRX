@@ -126,21 +126,28 @@ func TestKnockSettingsCannotAddTiming(t *testing.T) {
 // must not gain timing even when the required knock-free time is typed as
 // zero, and no cell may gain more than the hard limit per pass.
 func TestKnockRestoreNeedsEvidence(t *testing.T) {
-	f, cal := synth(t)
+	f, _ := synth(t)
 	_, ref := synth(t)
-	// The current tune runs 3° less than the reference everywhere.
-	bm := f.Map(model.SparkBase)
-	for r := 0; r < bm.Rows(); r++ {
-		for c := 0; c < bm.Cols(); c++ {
-			if _, err := bm.Set(r, c, bm.Value(r, c)-3); err != nil {
-				t.Fatal(err)
-			}
+	lowerAll(t, f, 3, model.SparkBase)
+	cal := model.Bind(f)
+	base := cal.Table(model.SparkBase)
+	// Two full five-second visits and a final half-second visit, all
+	// exactly on breakpoints. Mixture and boost follow their commands,
+	// with quiet knock readings and a full ignition advance multiplier.
+	const rowA, rowB, briefRow, col = 5, 9, 12, 9
+	cols := quietCell(base)
+	cols[logdata.Load] = konst(base.X[col])
+	cols[logdata.RPM] = func(i int) float64 {
+		switch {
+		case i < 50:
+			return base.Y[rowA]
+		case i < 100:
+			return base.Y[rowB]
+		default:
+			return base.Y[briefRow]
 		}
 	}
-	cal = model.Bind(f)
-	tr := sim.DefaultTruth()
-	tr.KnockLimit = func(rpm, load float64) float64 { return 90 }
-	l := sim.NewEngine(cal, tr, 5).Drive("quiet", sim.MixedDrive(3))
+	l := knockFixtureLog("quiet measured visits", 105, cols)
 	opt := DefaultKnockOptions()
 	opt.Advance = true
 	opt.AdvanceTime = 0
@@ -153,13 +160,16 @@ func TestKnockRestoreNeedsEvidence(t *testing.T) {
 		t.Error("no note about the settings")
 	}
 	ev := p.Maps[0].Evidence
-	gained := 0
+	gained := map[int]bool{}
 	for _, mc := range p.Maps {
 		for _, c := range mc.Cells {
 			if c.New <= c.Old {
 				continue
 			}
-			gained++
+			if c.Col != col || (c.Row != rowA && c.Row != rowB) {
+				t.Errorf("%s cell %d,%d gained timing outside the two sustained visits", mc.MapID, c.Row, c.Col)
+			}
+			gained[c.Row] = true
 			// Knock-free time counts for the cell the engine ran nearest
 			// to, at least 1 s of it. The nearest of the four cells around
 			// an operating point carries a quarter of it or more, so the
@@ -173,8 +183,8 @@ func TestKnockRestoreNeedsEvidence(t *testing.T) {
 			}
 		}
 	}
-	if gained == 0 {
-		t.Skip("the quiet drive restored nothing; the limits could not be exercised")
+	if !gained[rowA] || !gained[rowB] {
+		t.Fatalf("expected restoration on both five-second visits at column %d, rows %d and %d, got %v (%v)", col, rowA, rowB, gained, p.Findings)
 	}
 }
 

@@ -113,9 +113,10 @@ func konst(v float64) func(int) float64 { return func(int) float64 { return v } 
 
 // withReadings adds to a made-up log, where it does not hold them already,
 // the readings that the rule holding more timing and more duty asks of every
-// row (against.go): a wideband on the commanded mixture, and boost on the
-// target the ECU logged. Tests that are about something else use it, so that
-// a change their drive asks for is not held for a reading the drive lacks.
+// row (against.go, protection_evidence.go): a wideband on the commanded
+// mixture, boost on the target the ECU logged, the barometer and the
+// injector duty. Tests that are about something else use it, so that a
+// change their drive asks for is not held for a reading the drive lacks.
 func withReadings(l *logdata.Log) *logdata.Log {
 	add := func(key string, v float64) {
 		if l.Has(key) {
@@ -132,5 +133,7 @@ func withReadings(l *logdata.Log) *logdata.Log {
 	add(logdata.Lambda, 0.8)
 	add(logdata.MAP, 150)
 	add(logdata.BoostTarget, 150)
+	add(logdata.Baro, 100)
+	add(logdata.InjDuty, 55)
 	return l
 }

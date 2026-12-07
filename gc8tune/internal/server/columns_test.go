@@ -98,7 +98,12 @@ func TestAColumnSetByHandIsReadInTheOpenLogsThatHoldIt(t *testing.T) {
 	a := resultApp{app: newApp(t)}
 	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
 	cal := a.sv.s.current.Cal
-	a.mustUploadAs("/api/logs", "a.csv", []byte(renamed(t, sim.NewEngine(cal, offAirflow(), 3).Drive("a", sim.MixedDrive(2)))))
+	// The first analysis needs measured warm coolant before a raw auxiliary
+	// column is remapped. The simulator reports the same sensor in both columns.
+	drive := sim.NewEngine(cal, offAirflow(), 3).Drive("a", sim.MixedDrive(2))
+	drive.Add(&logdata.Channel{Name: "Kuehlwasser", Units: "C", Data: drive.Get(logdata.ECT)})
+	whole, _ := csvOf(t, drive, 1)
+	a.mustUploadAs("/api/logs", "a.csv", []byte(whole))
 	other, _ := csvOf(t, sim.NewEngine(cal, offAirflow(), 4).Drive("b", sim.MixedDrive(2)), 1)
 	a.mustUploadAs("/api/logs", "b.csv", []byte(other))
 	idA, _, _ := a.log("a.csv")

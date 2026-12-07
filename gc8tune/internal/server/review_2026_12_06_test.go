@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"gc8tune/internal/model"
@@ -39,18 +38,9 @@ func TestAuditAdvanceCannotOutliveReference(t *testing.T) {
 			base := model.Bind(cur).Table(model.SparkBase)
 			a.must("POST", "/api/tune?slot=current", cur.Bytes(), nil)
 			a.must("POST", "/api/tune?slot=reference", ref, nil)
-			// Changed here: the log holds the front oxygen sensor reading
-			// rich, the manifold pressure and the boost target the ECU
-			// logged. Since findings 2.1 to 2.3 timing is given back only on
-			// a cell where every row of the logs holds the readings that
-			// could speak against it (internal/autotune/against.go); the log
-			// as received held none of them, and no advance was pending.
-			var csv strings.Builder
-			csv.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Knock correction (°),Fine learning knock correction (°),Ignition advance multiplier,Front O2 sensor (V),Manifold absolute pressure (kPa),Target boost (kPa)\n")
-			for i := 0; i < 600; i++ {
-				fmt.Fprintf(&csv, "%.1f,%g,%g,70,90,0,0,1,0.88,160,160\n", float64(i)/10, base.Y[r], base.X[c])
-			}
-			a.must("POST", "/api/logs", []byte(csv.String()), nil)
+			// Changed here: a real suggestion now needs measured protection and a
+			// verified controller. Keep exercising the reference replacement.
+			uploadMeasuredSparkDrive(a, cur.Bytes(), base.Y[r], base.X[c])
 			var result struct{ View proposalView }
 			a.must("POST", "/api/autotune/run", map[string]any{"module": "knock", "options": map[string]any{"advance": true}}, &result)
 			if result.View.Pending == 0 {

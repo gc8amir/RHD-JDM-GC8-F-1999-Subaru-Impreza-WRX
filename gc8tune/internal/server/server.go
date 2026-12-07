@@ -248,6 +248,7 @@ func (sv *Server) routes() {
 	post("/api/revert", sv.hRevert)
 	post("/api/logs", sv.hLogUpload)
 	post("/api/logs/remove", sv.hLogRemove)
+	post("/api/logs/oxygen", sv.hOxygen)
 	get("/api/log", sv.hLog)
 	get("/api/trace", sv.hTrace)
 	get("/api/columns", sv.hColumnsGet)
@@ -338,6 +339,27 @@ func (sv *Server) fromThisDraft(w http.ResponseWriter, rev *int) bool {
 	return false
 }
 
+// canReplaceDraft validates the state the Start screen offered to discard.
+// Initial loads into an empty session also work for older clients.
+func (sv *Server) canReplaceDraft(w http.ResponseWriter, r *http.Request) bool {
+	q := r.URL.Query()
+	if sv.s.current == nil && !q.Has("rev") {
+		return true
+	}
+	rev, err := strconv.Atoi(q.Get("rev"))
+	if err != nil {
+		return sv.fromThisDraft(w, nil)
+	}
+	if !sv.fromThisDraft(w, &rev) {
+		return false
+	}
+	if q.Get("discard") != "true" && sv.s.current != nil && len(sv.s.netChanges()) > 0 {
+		sv.staleAnswer(w, "Replacing this session would discard draft changes. Review the draft and confirm its replacement on the Start screen.")
+		return false
+	}
+	return true
+}
+
 // revRequest is the body of a request that carries nothing but the
 // revision of the draft it was made from.
 type revRequest struct {
@@ -417,17 +439,18 @@ type groupView struct {
 }
 
 type draftView struct {
-	Rev       int         `json:"rev"`
-	Changes   int         `json:"changes"`
-	Maps      int         `json:"maps"`
-	VsRef     int         `json:"vsRef"`
-	CanUndo   bool        `json:"canUndo"`
-	CanRedo   bool        `json:"canRedo"`
-	UndoLabel string      `json:"undoLabel,omitempty"`
-	RedoLabel string      `json:"redoLabel,omitempty"`
-	History   []groupView `json:"history"`
-	Comments  string      `json:"comments"`
-	Name      string      `json:"suggestedName"`
+	Rev          int         `json:"rev"`
+	Changes      int         `json:"changes"`
+	Maps         int         `json:"maps"`
+	VsRef        int         `json:"vsRef"`
+	CanUndo      bool        `json:"canUndo"`
+	CanRedo      bool        `json:"canRedo"`
+	EvidenceHold string      `json:"evidenceHold,omitempty"`
+	UndoLabel    string      `json:"undoLabel,omitempty"`
+	RedoLabel    string      `json:"redoLabel,omitempty"`
+	History      []groupView `json:"history"`
+	Comments     string      `json:"comments"`
+	Name         string      `json:"suggestedName"`
 }
 
 type proposalSummary struct {
@@ -470,7 +493,7 @@ func (sv *Server) state() *stateView {
 	}
 	if s.current != nil {
 		ch := s.netChanges()
-		d := &draftView{Rev: s.rev, Changes: len(ch), CanUndo: len(s.undo) > 0, CanRedo: len(s.redo) > 0,
+		d := &draftView{EvidenceHold: s.staleOxygenEdit(), Rev: s.rev, Changes: len(ch), CanUndo: len(s.undo) > 0, CanRedo: len(s.redo) > 0,
 			Comments: s.current.File.Meta("Comments"), Name: defaultDraftName(s.current.Name, time.Now())}
 		maps := map[string]bool{}
 		for _, c := range ch {
@@ -530,6 +553,9 @@ func (sv *Server) hTune(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if which == "current" && !sv.canReplaceDraft(w, r) {
+		return
+	}
 	if err := sv.s.loadTune(which, fileName(r, "tune.tune"), data); err != nil {
 		fail(w, 422, err.Error())
 		return
@@ -617,6 +643,9 @@ func (sv *Server) hDemo(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	if !sv.canReplaceDraft(w, r) {
+		return
+	}
 	sv.s = newSession(sv.s)
 	err = sv.s.loadTune("current", "demo-current.tune", cur)
 	sv.showTune()

@@ -45,11 +45,14 @@ type logSummary struct {
 	Added    time.Time  `json:"added"`
 	// Fixed says why the columns of this log cannot be set by hand; empty
 	// when they can.
-	Fixed string `json:"fixed,omitempty"`
+	Fixed         string          `json:"fixed,omitempty"`
+	SourceSHA     string          `json:"sourceSHA,omitempty"`
+	Oxygen        *oxygenEvidence `json:"oxygen,omitempty"`
+	OxygenChoices []oxygenChoice  `json:"oxygenChoices,omitempty"`
 }
 
 func summarise(e *logEntry) logSummary {
-	ls := logSummary{ID: e.ID, Name: e.Name, Source: e.Source, Samples: e.Log.Len(), Duration: e.Log.Duration(),
+	ls := logSummary{SourceSHA: e.Log.SourceSHA, Oxygen: e.Oxygen, OxygenChoices: oxygenChoices(e), ID: e.ID, Name: e.Name, Source: e.Source, Samples: e.Log.Len(), Duration: e.Log.Duration(),
 		Interval: e.Log.SampleInterval(), Warnings: e.Log.Warnings, Added: e.Added, Fixed: fixedColumns(e)}
 	for _, c := range e.Log.Channels {
 		ls.Channels = append(ls.Channels, infoOf(c))
@@ -210,6 +213,7 @@ func (s *session) putLog(name, source, key string, l *logdata.Log, raw []byte) *
 			if e.Key == key {
 				s.noteReadAgain(e, false)
 				e.Log, e.Added, e.Raw = l, time.Now(), raw
+				s.bindOxygen(e)
 				return e
 			}
 		}

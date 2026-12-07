@@ -174,10 +174,24 @@ func (a *app) call(method, path string, body any, out any) int {
 	return resp.StatusCode
 }
 
+// Most integration tests use a current Start page that agrees to replace the
+// session. Tests of stale or cancelled replacements call the raw path.
+func (a *app) replacementPath(method, path string) string {
+	if method == "POST" {
+		switch path {
+		case "/api/demo":
+			return fmt.Sprintf("%s?rev=%d&discard=true", path, a.rev())
+		case "/api/tune?slot=current":
+			return fmt.Sprintf("%s&rev=%d&discard=true", path, a.rev())
+		}
+	}
+	return path
+}
+
 func (a *app) must(method, path string, body any, out any) {
 	a.t.Helper()
 	var raw json.RawMessage
-	if code := a.call(method, path, body, &raw); code != 200 {
+	if code := a.call(method, a.replacementPath(method, path), body, &raw); code != 200 {
 		a.t.Fatalf("%s %s: status %d: %s", method, path, code, raw)
 	}
 	if out != nil {
@@ -203,7 +217,7 @@ func (a *app) errorOf(method, path string, body any) (int, string) {
 	var e struct {
 		Error string `json:"error"`
 	}
-	code := a.call(method, path, body, &e)
+	code := a.call(method, a.replacementPath(method, path), body, &e)
 	return code, e.Error
 }
 
@@ -1296,7 +1310,8 @@ func TestLiveSimulatedCar(t *testing.T) {
 			ID       int `json:"id"`
 			Samples  int `json:"samples"`
 			Channels []struct {
-				Key string `json:"key"`
+				Key  string `json:"key"`
+				Name string `json:"name"`
 			} `json:"channels"`
 		} `json:"log"`
 		Saved string `json:"saved"`
@@ -1306,13 +1321,24 @@ func TestLiveSimulatedCar(t *testing.T) {
 		t.Fatalf("recording: %+v", rec)
 	}
 	keys := map[string]bool{}
+	sawComposite := false
 	for _, c := range rec.Log.Channels {
+		if c.Name == "Diagnostic knock signal (unverified)" && c.Key == "" {
+			sawComposite = true
+		}
 		keys[c.Key] = true
 	}
-	for _, k := range []string{logdata.RPM, logdata.MAF, logdata.MAFVolts, logdata.Knock, logdata.STFT, logdata.LTFT, logdata.WGDuty} {
+	for _, k := range []string{logdata.RPM, logdata.MAF, logdata.MAFVolts, logdata.STFT, logdata.LTFT, logdata.WGDuty} {
 		if !keys[k] {
 			t.Errorf("recorded log lacks %s", k)
 		}
+	}
+	if keys[logdata.Knock] || !sawComposite {
+		t.Errorf("diagnostic knock signal was lost or treated as feedback: %+v", rec.Log.Channels)
+	}
+	savedLog, err := logdata.LoadCSV(rec.Saved, logdata.Options{})
+	if err != nil || !savedLog.SSMRecording || !strings.Contains(strings.Join(savedLog.Warnings, " "), "display-only") || savedLog.Has(logdata.Lambda) || savedLog.Has(logdata.Knock) {
+		t.Fatalf("saved diagnostic recording lost provenance after reimport: %v, %v", savedLog, err)
 	}
 	if _, err := os.Stat(rec.Saved); err != nil {
 		t.Errorf("recording not saved: %v", err)
@@ -1586,8 +1612,14 @@ func TestRecordingKeepsChannelMeaning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range l.Warnings {
-		t.Errorf("the importer warns about a recording made by this program: %s", w)
+	// Reopening a recording preserves the diagnostic source warning and
+	// leaves its two unverified signals out of action-qualified channels.
+	if !l.SSMRecording || l.Has(logdata.Knock) || l.Has(logdata.Lambda) {
+		t.Fatalf("diagnostic source or channel eligibility changed after reimport")
+	}
+	if len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "0x22") ||
+		!strings.Contains(l.Warnings[0], "0x46") || !strings.Contains(l.Warnings[0], "display-only") {
+		t.Errorf("expected only the two diagnostic signals' provenance warning, got %v", l.Warnings)
 	}
 	byName := map[string]*logdata.Channel{}
 	for _, c := range l.Channels {

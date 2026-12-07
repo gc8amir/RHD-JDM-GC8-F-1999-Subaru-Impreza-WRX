@@ -359,7 +359,7 @@ func TestMillivoltsWithoutAUnit(t *testing.T) {
 func TestKnockColumnAboveZero(t *testing.T) {
 	build := func(n int, above func(i int) bool) *Log {
 		var b strings.Builder
-		b.WriteString("Time (s),Engine Speed (rpm),Knock Correction (deg)\r\n")
+		b.WriteString("Time (s),Engine Speed (rpm),Feedback Knock Correction (deg)\r\n")
 		for i := 0; i < n; i++ {
 			v := "0"
 			if above(i) {
@@ -394,7 +394,7 @@ func TestKnockColumnAboveZero(t *testing.T) {
 	// Rows without a reading between two readings above zero do not make
 	// them single readings.
 	var b strings.Builder
-	b.WriteString("Time (s),Engine Speed (rpm),Knock Correction (deg)\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Feedback Knock Correction (deg)\r\n")
 	for i := 0; i < 400; i++ {
 		v := "0"
 		switch {

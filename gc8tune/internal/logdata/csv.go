@@ -3,6 +3,7 @@ package logdata
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -61,7 +62,7 @@ func init() {
 		"km/h", "kph", "kmh", "mph", "λ", "lambda", "la", "afr", "a/f", ":1", "afr(gasoline)",
 		"°", "°btdc", "°atdc", "°ca", "steps", "hz", "a", "ma", "n·m", "nm", "cc", "raw", "count", "counts",
 		"gear", "on/off", "mm", "km", "mi", "l/h", "cc/min", "mpg", "l/100km", "ohm", "ohms", "bit", "hex",
-		"multiplier", "grams/sec", "%duty",
+		"fraction", "0..1", "0-1", "0–1", "0to1", "0..16", "0-16", "0–16", "0to16", "second", "seconds", "millisecond", "milliseconds", "microsecond", "microseconds", "multiplier", "estimate", "grams/sec", "%duty",
 	} {
 		knownUnits[u] = true
 	}
@@ -78,9 +79,23 @@ func splitHeader(h string) (name, units string) {
 	return h, ""
 }
 
-var timeNames = map[string]bool{
-	"time": true, "timestamp": true, "elapsed": true, "elapsedtime": true, "logtime": true,
-	"timems": true, "timemsec": true, "times": true, "timesec": true, "t": true, "timestampms": true,
+var clockUnits = map[string]string{
+	"time": "", "timestamp": "", "elapsed": "", "elapsedtime": "", "logtime": "", "t": "",
+	"timems": "ms", "timemsec": "ms", "timestampms": "ms", "times": "s", "timesec": "s",
+}
+
+const estimatedTimeMarker = "# gc8tune time: estimated"
+
+func canonicalClockUnit(unit string) string {
+	switch normUnit(unit) {
+	case "s", "sec", "second", "seconds":
+		return "s"
+	case "ms", "msec", "millisecond", "milliseconds":
+		return "ms"
+	case "us", "µs", "usec", "microsecond", "microseconds":
+		return "us"
+	}
+	return ""
 }
 
 // LoadCSV reads a log file from disk.
@@ -110,6 +125,7 @@ func LoadCSV(path string, opt Options) (*Log, error) {
 // time. Columns it recognises are converted to canonical units; all other
 // columns are kept unchanged under their own names.
 func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
+	sourceSHA := fmt.Sprintf("%x", sha256.Sum256(data))
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if len(data) >= 2 && (data[0] == 0xFF && data[1] == 0xFE || data[0] == 0xFE && data[1] == 0xFF) {
 		return nil, errors.New("the file is UTF-16 encoded; save it as UTF-8 or plain CSV first")
@@ -138,13 +154,20 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		return nil, fmt.Errorf("reading %s: %w", name, err)
 	}
 
-	l := &Log{Name: name}
+	l := &Log{Name: name, SourceSHA: sourceSHA}
 	// Locate the header: the first line that splits into at least two fields
 	// and is followed, within two lines, by a mostly numeric row with the
 	// same number of fields.
 	hdr, delim := -1, byte(',')
 	for i := 0; i < len(lines) && i < 200 && hdr < 0; i++ {
 		ln := lines[i]
+		if strings.TrimSpace(ln) == estimatedTimeMarker {
+			l.TimeEstimated = true
+		}
+		if strings.TrimSpace(ln) == ssmMarker && !l.SSMRecording {
+			l.SSMRecording = true
+			l.Warnings = append(l.Warnings, ssmRecordingNote)
+		}
 		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue
 		}
@@ -213,8 +236,21 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				strange[c] = u
 			}
 		}
-		if tcol < 0 && timeNames[Normalize(names[c])] {
+		if suffix, isClock := clockUnits[Normalize(names[c])]; tcol < 0 && isClock {
 			tcol = c
+			if suffix != "" {
+				explicit := normUnit(units[c])
+				if explicit != "" && canonicalClockUnit(explicit) != suffix {
+					l.TimeEstimated = true
+					l.Warnings = append(l.Warnings, fmt.Sprintf("The time header %q has conflicting units; elapsed time is unverified.", heads[c]))
+				} else {
+					units[c] = suffix
+				}
+			}
+			if strange[c] != "" {
+				l.TimeEstimated = true
+				l.Warnings = append(l.Warnings, fmt.Sprintf("The time column unit %q is unknown; elapsed time is unverified.", strange[c]))
+			}
 		}
 	}
 	if unitRow != nil && knownInRow == 0 {
@@ -283,6 +319,7 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	// out as the same channel by its name. Without a column set by hand the
 	// columns are settled in the order of the file.
 	taken := map[string]string{}
+	ambiguous := map[string]bool{}
 	chans := make([]*Channel, ncol)
 	byHand := make([]string, ncol)
 	for c := 0; c < ncol; c++ {
@@ -301,12 +338,36 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		if key == "" {
 			key = KeyFor(strings.TrimSpace(strings.Trim(strings.TrimSpace(heads[c]), `"`)))
 		}
+		original := key
 		if m := byHand[c]; m != "" {
 			ch.ByHand = true
 			key = m
 			if m == "-" {
 				key = ""
 			}
+		}
+		if key == Lambda || isWidebandCandidate(key) {
+			// A semantic mapping labels a column. A separate confirmation
+			// identifies the physical sensor and its calibration.
+			if ch.ByHand {
+				switch {
+				case isWidebandCandidate(original):
+					key = original
+				case original == "":
+					key = UnspecifiedLambda
+				default:
+					key = ""
+					l.Warnings = append(l.Warnings, fmt.Sprintf("Column %q is identified as %s and cannot be used as measured wideband lambda.", names[c], original))
+				}
+			}
+			if l.SSMRecording && key != "" {
+				key = DiagnosticLambda
+			}
+
+		}
+		if Normalize(names[c]) == "knockcorrection" || (l.SSMRecording && key == Knock) || (Normalize(names[c]) == "diagnosticknocksignalunverified" && key == Knock) {
+			key = ""
+			l.Warnings = append(l.Warnings, fmt.Sprintf("Column %q may be a composite SSM correction. Feedback retard is unverified; available for display only.", names[c]))
 		}
 		if key != "" && c < len(strange) && strange[c] != "" {
 			l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: the units row says %q, which is not a unit this program knows; the column is kept but not used for analysis", names[c], strange[c]))
@@ -323,7 +384,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 		if key != "" {
 			if prev, dup := taken[key]; dup {
-				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q looks like the same channel as %q; only %q is used", names[c], prev, prev))
+				if isWidebandCandidate(key) {
+					ambiguous[key] = true
+					l.Warnings = append(l.Warnings, fmt.Sprintf("Wideband candidates %q and %q have the same type. Neither can be verified while both are mapped.", prev, names[c]))
+				} else {
+					l.Warnings = append(l.Warnings, fmt.Sprintf("column %q looks like the same channel as %q; only %q is used", names[c], prev, prev))
+				}
 				key = ""
 			}
 		}
@@ -341,6 +407,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
 			} else {
 				taken[key] = names[c]
+				if isWidebandCandidate(key) {
+					if ch.Note != "" {
+						ch.Note += "; "
+					}
+					ch.Note += "sensor and calibration require confirmation before wideband analysis"
+				}
 				if kindNote != "" {
 					if ch.Note != "" {
 						ch.Note += "; "
@@ -372,6 +444,18 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			l.Channels = append(l.Channels, chans[c])
 		}
 	}
+	for _, ch := range l.Channels {
+		if l.sourceRepeats != nil && isWidebandCandidate(ch.Key) {
+			ch.timeConflict = l.conflictingTimes(ch.Data)
+			if ch.timeConflict != nil {
+				l.Warnings = append(l.Warnings, fmt.Sprintf("Column %q has different readings at the same recorded time. These samples cannot establish measured lambda for a correction.", ch.Name))
+			}
+		}
+		if ambiguous[ch.Key] {
+			l.Warnings = append(l.Warnings, "Multiple candidate wideband columns have the same type. Leave exactly one mapped before verifying this input.")
+			ch.Key = ""
+		}
+	}
 	l.reindex()
 	l.derive()
 	if len(l.byKey) == 0 {
@@ -388,7 +472,7 @@ var plausible = map[string][2]float64{
 	RPM: {0, 12000}, Load: {0, 8}, MAF: {0, 700}, MAFVolts: {0, 5.5}, MAP: {0, 450}, Boost: {-110, 350}, Baro: {40, 115},
 	TPS: {-5, 105}, ECT: {-50, 160}, IAT: {-50, 160}, Battery: {0, 20}, Speed: {0, 400}, Gear: {0, 6},
 	Ignition: {-60, 80}, Knock: {-30, knockRounding}, FineKnock: {-30, 30}, IAM: {0, 1.001}, STFT: {-60, 60}, LTFT: {-60, 60},
-	Lambda: {0.4, 30}, LambdaTarget: {0.4, 30}, O2Front: {0, 5.5}, InjPW: {0, 150}, InjDuty: {0, 200}, WGDuty: {0, 100.5},
+	Lambda: {0.4, 30}, ControllerLambda: {0.4, 30}, UnspecifiedLambda: {0.4, 30}, FrontLambda: {0.4, 30}, DiagnosticLambda: {0.4, 30}, LambdaTarget: {0.4, 30}, O2Front: {0, 5.5}, FrontControllerVolts: {0, 5.5}, InjPW: {0, 150}, InjDuty: {0, 200}, WGDuty: {0, 100.5},
 	BoostTarget: {0, 450}, WGIntegral: {-100.5, 100.5}, WGMaxDuty: {0, 100.5}, IgnBase: {-60, 80}, IdleDuty: {0, 100.5},
 	IdleSwitch: {0, 1}, NeutralSw: {0, 1},
 }
@@ -428,6 +512,22 @@ func implausible(key string, data []float64) error {
 	return fmt.Errorf("it was set by hand to %q, but %d of its %d readings lie outside what that channel can read on this engine (%g to %g%s); the column runs from %g to %g", info.Name, out, n, lim[0], lim[1], unit, lo, hi)
 }
 
+// withinUnit reports whether a column holds a reading and every reading it
+// holds lies from 0 to 1.
+func withinUnit(data []float64) bool {
+	any := false
+	for _, v := range data {
+		if math.IsNaN(v) {
+			continue
+		}
+		if v < 0 || v > 1 {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
 // canonicalise converts a channel in place to the canonical units of key.
 func canonicalise(ch *Channel, key string) error {
 	conv, note, ok := converter(key, ch.SrcUnits)
@@ -437,18 +537,32 @@ func canonicalise(ch *Channel, key string) error {
 	info, _ := InfoFor(key)
 	med := medianAbs(ch.Data)
 	switch key {
-	case Lambda, LambdaTarget:
+	case Lambda, ControllerLambda, UnspecifiedLambda, FrontLambda, DiagnosticLambda, LambdaTarget:
 		// Without units, tell lambda from AFR by magnitude.
 		if normUnit(ch.SrcUnits) == "" && med > 5 {
 			conv, note = scale(1/StoichAFR), fmt.Sprintf("values look like AFR; converted to λ (÷%.1f)", StoichAFR)
 		}
 	case IAM:
-		// Some ECUs report the multiplier on a 0..16 scale.
-		if normUnit(ch.SrcUnits) != "%" {
+		switch unit := normUnit(ch.SrcUnits); {
+		case unit == "" && withinUnit(ch.Data):
+			// projectLAMBDA writes this channel without a unit, as a
+			// fraction of 1: every recording of the car this program is
+			// for has it so. A column in sixteenths or in percent would
+			// have to read 1 or less on every row to be taken for it.
+			note = "no unit in the header; read as a fraction of 1, the way projectLAMBDA writes this channel"
+		case unit == "" || unit == "raw" || unit == "count" || unit == "counts" || unit == "estimate":
+			ch.UnverifiedScale = true
+			// Retain the legacy display estimate, without using it for ignition decisions.
 			if mx := maxOf(ch.Data); mx > 1.5 && mx <= 16 {
-				conv, note = scale(1.0/16), "values look like a 0..16 scale; converted to 0..1"
+				conv = scale(1.0 / 16)
 			} else if mx > 16 && mx <= 100 {
-				conv, note = scale(0.01), "values look like a percentage; converted to 0..1"
+				conv = scale(0.01)
+			}
+			note = "IAM scale is unspecified; the displayed fraction is an estimate and cannot establish full IAM"
+		}
+		for _, v := range ch.Data {
+			if n := conv(v); !math.IsNaN(n) && (n < 0 || n > 1) {
+				return fmt.Errorf("IAM reading %g is outside the supported multiplier range for %q", v, ch.SrcUnits)
 			}
 		}
 	case Knock, FineKnock:
@@ -569,17 +683,18 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			}
 		}
 	} else {
-		switch normUnit(units[tcol]) {
-		case "ms", "msec":
+		switch canonicalClockUnit(units[tcol]) {
+		case "ms":
 			k = 0.001
-		case "us", "µs", "usec":
+		case "us":
 			k = 1e-6
-		case "s", "sec":
+		case "s":
 			k = 1
 		default:
-			// No units: decide from the typical step between rows. Loggers
-			// sample faster than once every five seconds, so a step of five
-			// or more must be milliseconds.
+			// Estimate the unit from cadence for plotting only. An observed
+			// increment of one can mean either one second or one millisecond.
+			l.TimeEstimated = true
+			guess := "seconds"
 			var d []float64
 			for i := 1; i < rows; i++ {
 				if dv := raw[i] - raw[i-1]; dv > 0 {
@@ -590,9 +705,18 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 				sort.Float64s(d)
 				if d[len(d)/2] >= 5 {
 					k = 0.001
-					l.Warnings = append(l.Warnings, "the time column has no units; it was read as milliseconds")
+					guess = "milliseconds"
 				}
 			}
+			l.Warnings = append(l.Warnings, "The numeric time column has no verified unit; "+guess+" were assumed for display.")
+		}
+	}
+	for i := 1; i < rows; i++ {
+		if raw[i] == raw[i-1] {
+			if l.sourceRepeats == nil {
+				l.sourceRepeats = make([]bool, rows)
+			}
+			l.sourceRepeats[i] = true
 		}
 	}
 	// Rows whose time could not be read. A row without a time is still a
@@ -1203,10 +1327,16 @@ const GapColumn = "Link lost before this row"
 // column named GapColumn where the log has a gap.
 func WriteCSV(w io.Writer, l *Log) error {
 	bw := bufio.NewWriter(w)
+	if l.TimeEstimated {
+		bw.WriteString(estimatedTimeMarker + "\r\n")
+	}
+	if l.SSMRecording {
+		bw.WriteString(ssmMarker + "\r\n")
+	}
 	bw.WriteString("Time (s)")
 	var chans []*Channel
 	for _, c := range l.Channels {
-		if c.Derived {
+		if c.Derived || (l.SourceSHA != "" && c.Key == Lambda) {
 			continue
 		}
 		chans = append(chans, c)
@@ -1222,8 +1352,12 @@ func WriteCSV(w io.Writer, l *Log) error {
 		bw.WriteString(csvField(GapColumn))
 	}
 	bw.WriteString("\r\n")
+	var stamp float64
 	for i := range l.Time {
-		bw.WriteString(strconv.FormatFloat(l.Time[i], 'f', 3, 64))
+		if l.sourceRepeats == nil || !l.sourceRepeats[i] {
+			stamp = l.Time[i]
+		}
+		bw.WriteString(strconv.FormatFloat(stamp, 'f', 3, 64))
 		for _, c := range chans {
 			bw.WriteByte(',')
 			if v := c.Data[i]; !math.IsNaN(v) {
@@ -1248,6 +1382,20 @@ func headerFor(c *Channel) string {
 		if info, ok := InfoFor(c.Key); ok {
 			name = info.Name
 		}
+	}
+	if c.Key == Lambda {
+		name = "Wideband lambda"
+	}
+	if c.Key == Knock {
+		name = "Feedback knock correction"
+	}
+	if c.Key == IAM && !c.UnverifiedScale {
+		return name + " (fraction)"
+	}
+	if c.Key == IAM {
+		// What is written is the estimate that is shown. Without a unit it
+		// would be read back as a fraction of 1 and taken as evidence.
+		return name + " (estimate)"
 	}
 	if c.Units != "" {
 		return name + " (" + c.Units + ")"

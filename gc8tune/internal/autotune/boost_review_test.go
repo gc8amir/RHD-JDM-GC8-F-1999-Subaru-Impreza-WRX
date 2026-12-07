@@ -31,24 +31,25 @@ func boostDrive(name string, rs []boostRow, withInteg bool) *logdata.Log {
 	return handLog(name, len(rs), cols)
 }
 
-// calmDrive is boostDrive with a knock retard channel that reads zero on
-// every row and a wideband that reads the commanded mixture, with the load
-// to judge it by. Duty is raised only on cells where the logs rule out knock
-// and a lean mixture, so a drive that is to raise duty needs them.
-func calmDrive(name string, rs []boostRow, withInteg bool) *logdata.Log {
+// monitoredBoostDrive adds quiet knock and on-command wideband evidence
+// to a fixture about the boost controller, with the engine load to judge
+// the mixture by (against.go). boostDrive alone deliberately holds only
+// pressure and duty, as a limited logger would.
+func monitoredBoostDrive(name string, rs []boostRow, withInteg bool) *logdata.Log {
 	l := boostDrive(name, rs, withInteg)
-	n := len(rs)
-	fill := func(v float64) []float64 {
-		d := make([]float64, n)
-		for i := range d {
-			d[i] = v
+	for _, kv := range []struct {
+		key   string
+		value float64
+	}{
+		{logdata.Knock, 0}, {logdata.FineKnock, 0}, {logdata.IAM, 1}, {logdata.Lambda, .8}, {logdata.LambdaTarget, .8}, {logdata.InjDuty, 55}, {logdata.Load, 2},
+	} {
+		info, _ := logdata.InfoFor(kv.key)
+		data := make([]float64, len(rs))
+		for i := range data {
+			data[i] = kv.value
 		}
-		return d
+		l.Add(&logdata.Channel{Name: info.Name, Key: info.Key, Units: info.Units, Data: data})
 	}
-	l.Add(&logdata.Channel{Name: "Knock correction", Key: logdata.Knock, Units: "°", SrcUnits: "°", Data: make([]float64, n)})
-	l.Add(&logdata.Channel{Name: "Engine load", Key: logdata.Load, Units: "g/rev", SrcUnits: "g/rev", Data: fill(2)})
-	l.Add(&logdata.Channel{Name: "Lambda target", Key: logdata.LambdaTarget, Units: "λ", SrcUnits: "λ", Data: fill(0.8)})
-	l.Add(&logdata.Channel{Name: "Wideband", Key: logdata.Lambda, Units: "λ", SrcUnits: "λ", Data: fill(0.8)})
 	return l
 }
 
@@ -140,7 +141,7 @@ func TestBoostHoldsDutyWhereverBoostWasOverTarget(t *testing.T) {
 	rs = append(rs, offBoost(10)...)
 
 	opt := DefaultBoostOptions()
-	p, err := Boost(cal, []*logdata.Log{calmDrive("two pulls", rs, true)}, opt)
+	p, err := Boost(cal, []*logdata.Log{monitoredBoostDrive("two pulls", rs, true)}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestBoostHoldDoesNotDependOnTheReportingThreshold(t *testing.T) {
 	for _, report := range []float64{10, 30, 50} {
 		opt := DefaultBoostOptions()
 		opt.Overshoot = report
-		p, err := Boost(cal, []*logdata.Log{calmDrive("overshoot, then under", rs, true)}, opt)
+		p, err := Boost(cal, []*logdata.Log{monitoredBoostDrive("overshoot, then under", rs, true)}, opt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +198,7 @@ func TestBoostHoldDoesNotDependOnTheReportingThreshold(t *testing.T) {
 
 	// The same running without the overshoot: the cell gains duty.
 	rs = append(offBoost(10), steady(cal, 60, 4800, -2, 5)...)
-	p, err := Boost(cal, []*logdata.Log{calmDrive("under target", rs, true)}, DefaultBoostOptions())
+	p, err := Boost(cal, []*logdata.Log{monitoredBoostDrive("under target", rs, true)}, DefaultBoostOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestBoostOneImpossibleSampleDoesNotDecide(t *testing.T) {
 	}
 	run := func(rs []boostRow) *Proposal {
 		t.Helper()
-		p, err := Boost(cal, []*logdata.Log{calmDrive("steady", rs, true)}, DefaultBoostOptions())
+		p, err := Boost(cal, []*logdata.Log{monitoredBoostDrive("steady", rs, true)}, DefaultBoostOptions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,6 +279,10 @@ func TestBoostGarbageEngineSpeedIsLeftOut(t *testing.T) {
 		logdata.BoostTarget: konst(205),
 		logdata.WGDuty:      konst(40),
 		logdata.Baro:        konst(100),
+		// The fixture isolates boost-control behavior with verified, quiet
+		// knock channels and a wideband exactly at the command.
+		logdata.Knock: konst(0), logdata.FineKnock: konst(0), logdata.IAM: konst(1),
+		logdata.Lambda: konst(.8), logdata.LambdaTarget: konst(.8),
 	})
 	p, err := Boost(cal, []*logdata.Log{l}, DefaultBoostOptions())
 	if err != nil {
@@ -323,7 +328,7 @@ func TestBoostPerPassLimitHoldsAfterRounding(t *testing.T) {
 		opt := DefaultBoostOptions()
 		opt.MaxRaise, opt.MaxLower, opt.Gain = tc.raise, tc.lower, 1
 		rs := append(append(offBoost(5), steady(cal, 60, 4000, 0, tc.integ)...), offBoost(5)...)
-		p, err := Boost(cal, []*logdata.Log{calmDrive("steady", rs, true)}, opt)
+		p, err := Boost(cal, []*logdata.Log{monitoredBoostDrive("steady", rs, true)}, opt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -352,7 +357,7 @@ func TestBoostPerPassLimitHoldsAfterRounding(t *testing.T) {
 	opt := DefaultBoostOptions()
 	opt.Gain = 0.03
 	rs := append(append(offBoost(5), steady(cal, 60, 4000, 0, +1.2)...), offBoost(5)...)
-	p, err := Boost(cal, []*logdata.Log{calmDrive("small step", rs, true)}, opt)
+	p, err := Boost(cal, []*logdata.Log{monitoredBoostDrive("small step", rs, true)}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +370,7 @@ func TestBoostPerPassLimitHoldsAfterRounding(t *testing.T) {
 	// Nothing applied: no cell may change, whatever rounding would do.
 	opt = DefaultBoostOptions()
 	opt.Gain = 0
-	p, err = Boost(cal, []*logdata.Log{calmDrive("share of zero", rs, true)}, opt)
+	p, err = Boost(cal, []*logdata.Log{monitoredBoostDrive("share of zero", rs, true)}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}

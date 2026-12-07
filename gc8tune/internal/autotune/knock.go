@@ -25,6 +25,11 @@ type KnockOptions struct {
 	AdvanceStep float64 `json:"advanceStep"` // ° restored per pass
 	AdvanceTime float64 `json:"advanceTime"` // s of knock-free running needed on a cell before restoring
 	MinECT      float64 `json:"minEct"`      // °C; running colder than this does not count as knock-free evidence
+	// NarrowbandBelow5000 lets the stock front oxygen sensor count as the
+	// reading of the mixture on cells the ECU reads below 5000 rpm, where
+	// timing is to be restored. Off, only a qualified wideband counts. From
+	// 5000 rpm on only a wideband counts whatever this is set to.
+	NarrowbandBelow5000 bool `json:"narrowbandBelow5000"`
 }
 
 // DefaultKnockOptions only ever removes timing. Changes are made in whole
@@ -36,13 +41,14 @@ func DefaultKnockOptions() KnockOptions {
 
 // KnockEvent is one moment at which the ECU stepped its knock retard.
 type KnockEvent struct {
-	Log   string  `json:"log"`
-	Time  float64 `json:"time"`
-	RPM   float64 `json:"rpm"`
-	Load  float64 `json:"load"`
-	Depth float64 `json:"depth"` // ° of knock correction in effect after the step (positive number)
-	IAM   float64 `json:"iam"`
-	IAT   float64 `json:"iat"`
+	SourceIndex int     `json:"sourceIndex"` // position in the proposal's ordered input list
+	Log         string  `json:"log"`
+	Time        float64 `json:"time"`
+	RPM         float64 `json:"rpm"`
+	Load        float64 `json:"load"`
+	Depth       float64 `json:"depth"` // ° of knock correction in effect after the step (positive number)
+	IAM         float64 `json:"iam"`
+	IAT         float64 `json:"iat"`
 	// InPlace is set when the retard was already there when it was first
 	// read: at the start of a recording, after a pause, or after a stretch
 	// of rows without a reading. The event is placed where the retard was
@@ -199,6 +205,13 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	inPlace := 0 // events whose retard was already there when first read
 	apart := 0   // steps between two fresh readings that lay too far apart on the map to place the event midway
 	var usedLogs, noIAM, noFine, noECT, noKnock, emptyCol int
+	// A multiplier column whose scale is not known (logdata.Channel
+	// UnverifiedScale) proves nothing about the multiplier being at its
+	// maximum, but a reading below the column's own highest is a drop on
+	// any scale. unscaled names the logs that hold one; estLow and estHigh
+	// are the lowest and the highest reading of such columns, as shown.
+	var unscaled []string
+	estLow, estHigh := math.Inf(1), math.Inf(-1)
 	minIAM := 1.0
 	hitLimit := 0
 	lowLoadEvents := 0
@@ -244,15 +257,36 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		return nil
 	}
 	side := sideRows{kept: "knock retard, fine knock learning or the ignition advance multiplier"}
-	defer func() { side.report(p, false) }()
-	for _, full := range logs {
+	defer func() { side.report(p, opt.Advance) }()
+	hold := make(map[[2]int]string)
+	blocked := make(map[[2]int]string)
+	heldReasons := make(map[string]int)
+	var unplaced string
+	// high and unplacedHigh: see Boost. From wideOnlyRPM on only a wideband
+	// counts whatever the settings.
+	high := reachesHigh(base.Y)
+	var unplacedHigh string
+	fingerprint := WidebandTuneFingerprint(cal)
+	for sourceIndex, full := range logs {
+		if opt.Advance {
+			full = full.QualifiedWideband(fingerprint)
+		}
 		// Rows that hold no engine channel are set aside, unless they hold
 		// a knock reading. Retard on a row is retard the ECU held, whatever
 		// else the row lacks: such a row goes through the loop below, where
 		// it counts as a row that cannot be placed.
-		l, _ := side.engine(p, full, logdata.Knock, logdata.FineKnock, logdata.IAM)
+		l, sourceRows := side.engine(p, full, logdata.Knock, logdata.FineKnock, logdata.IAM)
+		signals := newProtectionSignals(cal, l)
+		var wide []float64
+		if opt.Advance {
+			var why string
+			wide, why = protectionReadings(cal, full, sourceRows)
+			if why != "" {
+				unplaced = why
+			}
+		}
 		rpm, load := filled(l.Get(logdata.RPM)), filled(l.Get(logdata.Load))
-		kn, fine, iam := filled(l.Get(logdata.Knock)), filled(l.Get(logdata.FineKnock)), filled(l.Get(logdata.IAM))
+		kn, fine, iam := filled(l.Get(logdata.Knock)), filled(l.Get(logdata.FineKnock)), filled(l.EvidenceIAM())
 		ect, iat := filled(l.Get(logdata.ECT)), l.Get(logdata.IAT)
 		if rpm == nil || load == nil {
 			skipped = append(skipped, l.Name)
@@ -274,7 +308,16 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			noKnock++
 		}
 		if iam == nil {
-			noIAM++
+			if est := filled(l.Get(logdata.IAM)); est != nil {
+				unscaled = append(unscaled, l.Name)
+				for _, v := range est {
+					if !nan(v) {
+						estLow, estHigh = math.Min(estLow, v), math.Max(estHigh, v)
+					}
+				}
+			} else {
+				noIAM++
+			}
 		}
 		if fine == nil {
 			noFine++
@@ -335,6 +378,13 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				// not known. Retard on such a row is retard on a cell that
 				// cannot be named.
 				rowsNoPlace++
+				if opt.Advance {
+					if strict, low := signals.rowHold(i, at(wide, i), opt.NarrowbandBelow5000); low != "" {
+						unplaced = low
+					} else if strict != "" {
+						unplacedHigh = strict
+					}
+				}
 				held := 0.0
 				if kn != nil && !nan(kn[i]) {
 					held += math.Min(0, kn[i])
@@ -355,6 +405,19 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 				continue
 			}
 			rowsPlaced++
+			if opt.Advance {
+				if strict, low := signals.rowHold(i, at(wide, i), opt.NarrowbandBelow5000); strict != "" {
+					for _, cell := range cells {
+						why := low
+						if high[cell.Row] {
+							why = strict
+						}
+						if cell.Weight > 0 && why != "" {
+							hold[[2]int{cell.Row, cell.Col}] = why
+						}
+					}
+				}
+			}
 			near := nearestCell(cells)
 			here := spotOf(base, posR, posC, rpm[i], load[i])
 			// A reading above zero is not knock retard as this module
@@ -459,7 +522,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 					}
 				}
 				depth := math.Abs(k + math.Min(0, f))
-				ev := KnockEvent{Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i), InPlace: late, Apart: far}
+				ev := KnockEvent{SourceIndex: sourceIndex, Log: l.Name, Time: l.Time[i], RPM: er, Load: el, Depth: depth, IAM: im, IAT: at(iat, i), InPlace: late, Apart: far}
 				if late {
 					inPlace++
 					lateHere = true
@@ -579,19 +642,23 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	// get, what asked for it and what speaks against it. heldLimit counts
 	// those held by a reading that shows the engine at a limit on the cell,
 	// or by one that is missing there, heldKnock those held by knock on the
-	// cell or next to it.
+	// cell or next to it, and heldOnly those that only the readings on the
+	// rows of the cell hold (protection_evidence.go); the findings "Timing
+	// restoration held" name their reasons.
 	heldAdv := mk()
 	heldWhy := make([][][]Against, rows)
 	for r := range heldWhy {
 		heldWhy[r] = make([][]Against, cols)
 	}
 	var heldLimit heldBy
-	heldKnock := 0
+	heldKnock, heldOnly := 0, 0
 	if opt.Advance {
 		// What the logs and the tune hold against more timing, cell by
 		// cell: the same rows, read the same way, as for the other
 		// analyses.
-		ag := gather(cal, logs, DefaultBoostOptions().watch())
+		watch := DefaultBoostOptions().watch()
+		watch.narrowLow = opt.NarrowbandBelow5000
+		ag := gather(cal, logs, watch)
 		ag.mixture(cal, logs)
 		speaks := ag.onCells(base.Y, base.X)
 		switch {
@@ -599,7 +666,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			p.find(Warn, "Nothing restored", "Restoring timing needs a reference tune to restore towards; none is loaded.")
 		case ag.learningOff:
 			p.find(Warn, "Nothing restored", "Timing is not restored on a tune that has fuel and spark learning switched off. By the vendor's description of that switch it disables knock protection as well, so the ECU would not answer knock on the timing that was given back; see \"Knock learning is switched off\".")
-		case noIAM > 0 || minIAM < 0.999:
+		case noIAM > 0 || len(unscaled) > 0 || minIAM < 0.999:
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log shows the ignition advance multiplier at its maximum throughout; that is not the case here.")
 		case len(skipped) > 0:
 			p.find(Warn, "Nothing restored", "Timing is not restored while a ticked log could not be used at all (%s; see \"Log skipped\"). A log without engine speed or load cannot be placed on the spark maps, and one without a knock reading does not say whether the engine knocked. Either way, that drive may have knocked on a cell the other logs show as quiet.", nameList(skipped, 4))
@@ -620,7 +687,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		case len(sparse) > 0:
 			p.find(Warn, "Nothing restored", "Timing is not restored while a log holds a knock reading on fewer than nine rows in ten (%s): knock between two readings can go unseen.", nameList(sparse, 4))
 		case len(estimated) > 0:
-			p.find(Warn, "Nothing restored", "Timing is only restored on the strength of how long the engine ran on a cell without knock, and in %s the times of the rows are estimates: the time column is missing, cannot be read, or is coarser than the logging rate (see the notes on the log). Log with a time column that changes on every row.", nameList(estimated, 4))
+			p.find(Warn, "Nothing restored", "Timing is only restored on the strength of how long the engine ran on a cell without knock, and in %s the times of the rows are estimates: the time column is missing, its units are uncertain, the clock cannot be read, or its resolution is coarser than the logging rate (see the notes on the log). Record the clock units and a timestamp that changes on every row.", nameList(estimated, 4))
 		case !sameAxes(ref.Table(model.SparkBase), base) || !sameAxes(ref.Table(model.SparkLearned), learned):
 			// "No further than the reference" is a cell-by-cell limit. With
 			// other breakpoints a cell of the reference is another engine
@@ -668,10 +735,33 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 					// under load, boost above its target or close to the
 					// fuel cut on this cell holds it, and so does a row on
 					// it that cannot rule these out.
-					if against := ag.held(moreTiming, speaks[r][c]); len(against) > 0 {
+					against := ag.held(moreTiming, speaks[r][c])
+					bySigns := len(against) > 0
+					// The second half of the rule (protection_evidence.go):
+					// every row the cell has a share in must hold clean
+					// readings of knock, learning, mixture and pressure with
+					// their targets. A cell is held when either half holds
+					// it.
+					cell := [2]int{r, c}
+					veto := hold[cell]
+					if unplaced != "" {
+						veto = "a running row with unplaced protection evidence (" + unplaced + ")"
+					} else if veto == "" && high[r] && unplacedHigh != "" {
+						veto = "a running row with unplaced protection evidence (" + unplacedHigh + ")"
+					}
+					if veto != "" {
+						blocked[cell] = veto
+						heldReasons[veto]++
+						against = append(against, Against{What: veto})
+					}
+					if len(against) > 0 {
 						heldAdv[r][c], why[r][c] = give, reason
 						heldWhy[r][c] = against
-						heldLimit.count(moreTiming, speaks[r][c])
+						if bySigns {
+							heldLimit.count(moreTiming, speaks[r][c])
+						} else {
+							heldOnly++
+						}
 						continue
 					}
 					delta[r][c] = give
@@ -682,13 +772,17 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		}
 	}
 
+	for _, reason := range sortedKeys(heldReasons) {
+		p.find(Warn, "Timing restoration held", "The analysis withheld restoration on %d cell(s) (%s).", heldReasons[reason], reason)
+	}
+
 	// Turn the timing changes into map changes.
 	bm := &MapChange{MapID: model.SparkBase, Quantity: "knock correction, ° (negative = retard)", Evidence: make([][]Evidence, rows)}
 	lm := &MapChange{MapID: model.SparkLearned, Quantity: bm.Quantity, Evidence: bm.Evidence}
 	for r := 0; r < rows; r++ {
 		bm.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
-			ev := Evidence{Weight: secs[r][c] * 10, Seconds: secs[r][c], Events: evW[r][c]}
+			ev := Evidence{Weight: secs[r][c] * 10, Seconds: secs[r][c], Events: evW[r][c], Hold: blocked[[2]int{r, c}]}
 			if corr[r][c].W > 0 {
 				ev.Mean, ev.Std, ev.Min, ev.Max = corr[r][c].Mean(), corr[r][c].Std(), corr[r][c].Min, corr[r][c].Max
 			}
@@ -927,6 +1021,13 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	if shortfall > 0 {
 		p.find(Warn, "Not all timing could be removed", "%d cell(s) needed more retard than the learned-advance map holds; %d of them hold none at all there and stay as they are. Choose the automatic or base-map target to remove the rest.", shortfall, unmet)
 	}
+	if len(unscaled) > 0 {
+		sev, drop := Warn, "It read the same on every row."
+		if estLow < estHigh {
+			sev, drop = Danger, fmt.Sprintf("Its readings are not all the same: shown as a fraction they run from %.2f to %.2f, so the ECU lowered the multiplier in these logs or was raising it again, whatever the scale. Find the cause before adding timing or boost.", estLow, estHigh)
+		}
+		p.find(sev, "Advance multiplier of unknown scale", "%s: the column for the ignition advance multiplier gives no unit the program knows (none with readings above 1, a count, or a raw value), so what its maximum is cannot be told. It is shown, it is not taken as proof that the multiplier was at its maximum, and nothing is restored. %s Log it as a fraction of 1, as projectLAMBDA does, or name the unit in the header.", nameList(unscaled, 4), drop)
+	}
 	if noIAM > 0 {
 		p.find(Warn, "IAM not logged", "%d log(s) lack the ignition advance multiplier. Without it there is no telling whether the ECU had already pulled timing globally. Log it.", noIAM)
 	}
@@ -976,10 +1077,18 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			gaps = strings.Join(out[:n-1], ", ") + " and " + out[n-1]
 		}
 		p.Summary = "No knock found in the readings that could be used; " + gaps + ", see the warnings. No change suggested."
+	case len(blocked) > 0:
+		p.Summary = "No knock to act on, and no timing is restored."
+	case minIAM < 0.999:
+		// Not "no knock activity": a multiplier below its maximum is the
+		// ECU's own record of knock before these rows.
+		p.Summary = fmt.Sprintf("No knock event in these logs; no change suggested. The ignition advance multiplier read as low as %.2f: see \"Ignition advance multiplier dropped\".", minIAM)
+	case len(unscaled) > 0 && estLow < estHigh:
+		p.Summary = "No knock event in these logs; no change suggested. The ignition advance multiplier, whose scale is not known, did not read the same on every row: see \"Advance multiplier of unknown scale\"."
 	default:
 		p.Summary = "No knock activity; no change suggested."
 	}
-	if n := heldLimit.n + heldKnock; n > 0 {
+	if n := heldLimit.n + heldKnock + heldOnly; n > 0 {
 		p.Summary += fmt.Sprintf(" %d cell(s) would have got timing back and are held: see the warnings and the held changes listed with the map.", n)
 	}
 	return p, nil

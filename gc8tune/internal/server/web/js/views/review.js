@@ -262,6 +262,8 @@ export default {
         card.append(h('div', { class: 'notice info' }, icon('info'), h('div', { text: 'The demonstration tune is made-up data and is never written as a tune file. Open your own tune on the Start page to write a draft.' })));
       } else if (st.current.viewOnly) {
         card.append(h('div', { class: 'notice' }, icon('warn'), h('div', null, h('b', { text: 'No draft is written from this tune. ' }), st.current.viewOnly)));
+      } else if (d.evidenceHold) {
+        card.append(h('div', { class: 'notice' }, icon('warn'), h('div', { text: d.evidenceHold })));
       } else if (!d.changes) {
         card.append(h('p', { class: 'muted', text: 'There is nothing to write: the draft is identical to the current tune.' }));
       } else {
@@ -288,9 +290,12 @@ export default {
       }
       const last = mem.last;
       const listed = (sha256) => st.written.some((w) => w.sha256 === sha256);
+      const superseded = (w) => w?.oxygenSuperseded ? h('div', { class: 'notice' }, icon('warn'),
+        h('span', { text: 'Historical export. Its oxygen-source evidence changed after writing. Reassess this file before use.' })) : null;
       if (last && listed(last.draft.sha256)) {
         card.append(h('div', { style: { marginTop: '14px', borderTop: '1px solid var(--border)', paddingTop: '12px' } },
-          h('div', { class: 'status' }, icon('ok'), 'Written and verified'),
+          superseded(st.written.find((w) => w.path === last.draft.path)),
+          h('div', { class: 'status' }, icon('ok'), 'File readback verified'),
           h('dl', { class: 'kv small' },
             h('dt', { text: 'Draft' }), h('dd', null, h('code', { text: last.draft.path })),
             last.draft.report ? [h('dt', { text: 'Change report' }), h('dd', null, h('code', { text: last.draft.report }))] : null,
@@ -305,7 +310,7 @@ export default {
       const others = st.written.filter((w) => !(last && w.sha256 === last.draft.sha256 && w.path === last.draft.path));
       if (others.length) {
         card.append(h('details', { class: 'acc', style: { marginTop: '10px' } }, h('summary', null, h('b', { text: 'Drafts written earlier in this session' }), h('span', { class: 'muted small', text: String(others.length) })),
-          others.map((w) => h('div', { style: { margin: '8px 0' } },
+          others.map((w) => h('div', { style: { margin: '8px 0' } }, superseded(w),
             h('div', { class: 'row small' }, h('code', { text: w.path }), h('span', { class: 'muted', text: `${plural(w.cells, 'cell')} · ${new Date(w.time).toLocaleString()}` }), h('a', { class: 'btn', href: api.downloadURL(w.sha256), download: '', text: 'Save a copy…' })),
             roundTripBox(w.sha256)))));
       }

@@ -18,6 +18,17 @@ import (
 // engine only grazed, restored timing repeated past the reference in a
 // variant map, and a summary that did not match the cells.
 
+// knockFixtureLog holds mixture and boost on command so the event location,
+// amount removed and restoration checks can be tested independently.
+func knockFixtureLog(name string, rows int, cols map[string]func(int) float64) *logdata.Log {
+	for key, v := range map[string]float64{logdata.Lambda: .8, logdata.LambdaTarget: .8, logdata.MAP: 190, logdata.BoostTarget: 190, logdata.Baro: 100, logdata.InjDuty: 55} {
+		if _, ok := cols[key]; !ok {
+			cols[key] = konst(v)
+		}
+	}
+	return handLog(name, rows, cols)
+}
+
 // lowerAll takes deg off every cell of the given maps.
 func lowerAll(t *testing.T, f *tune.File, deg float64, ids ...string) {
 	t.Helper()
@@ -254,7 +265,7 @@ func TestKnockReadingsAboveZero(t *testing.T) {
 
 	// Without the fine learning channel such a row holds nothing this module
 	// can use, and it is counted as left out.
-	h := handLog("other way round", 300, map[string]func(i int) float64{
+	h := knockFixtureLog("other way round", 300, map[string]func(i int) float64{
 		logdata.RPM:  konst(4500),
 		logdata.Load: konst(2.0),
 		logdata.TPS:  konst(100),
@@ -300,7 +311,7 @@ func TestKnockRestoreNeedsEveryChannel(t *testing.T) {
 	}
 	run := func(name string, c map[string]func(i int) float64) *Proposal {
 		t.Helper()
-		p, err := Knock(cal, ref, []*logdata.Log{withReadings(handLog(name, 600, c))}, restoring())
+		p, err := Knock(cal, ref, []*logdata.Log{knockFixtureLog(name, 600, c)}, restoring())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -384,7 +395,7 @@ func TestNothingIsRestoredWhileATickedLogCannotBeUsed(t *testing.T) {
 		}
 	}
 	// A minute of quiet, warm running on a cell 2° below the reference.
-	complete := withReadings(handLog("complete", 600, cols()))
+	complete := knockFixtureLog("complete", 600, cols())
 	p, err := Knock(cal, ref, []*logdata.Log{complete}, restoring())
 	if err != nil {
 		t.Fatal(err)
@@ -417,7 +428,7 @@ func TestNothingIsRestoredWhileATickedLogCannotBeUsed(t *testing.T) {
 		{"has no engine speed column", without(logdata.RPM)},
 		{"has its engine speed column empty on every row", empty(logdata.RPM)},
 	} {
-		other := withReadings(handLog("other drive", 600, tc.cols))
+		other := knockFixtureLog("other drive", 600, tc.cols)
 		p, err := Knock(cal, ref, []*logdata.Log{complete, other}, restoring())
 		if err != nil {
 			t.Fatalf("a quiet log and one that %s: %v", tc.what, err)
@@ -555,7 +566,7 @@ func TestKnockRestoreDoesNotDependOnCellOrder(t *testing.T) {
 		return m
 	}
 
-	p, err := Knock(cal, ref, []*logdata.Log{withReadings(handLog("two cells", 600, cols(konst(0))))}, restoring())
+	p, err := Knock(cal, ref, []*logdata.Log{knockFixtureLog("two cells", 600, cols(konst(0)))}, restoring())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +604,10 @@ func TestKnockMirroredRestoreStaysWithinTheReference(t *testing.T) {
 	lowerBlock(t, f, model.SparkBase, 2)
 	lowerBlock(t, f, model.SparkBaseB, 2)
 	cal := model.Bind(f)
-	l := sim.NewEngine(cal, sim.DefaultTruth(), 52).Drive("quiet", sim.MixedDrive(3))
+	base := cal.Table(model.SparkBase)
+	c := quietCell(base)
+	c[logdata.RPM], c[logdata.Load] = konst(2800), konst(.82)
+	l := knockFixtureLog("quiet", 600, c)
 	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
 	if err != nil {
 		t.Fatal(err)
@@ -696,7 +710,7 @@ func TestKnockSummaryMatchesTheCells(t *testing.T) {
 // placed on the map, also when a row without engine speed lies between.
 func TestKnockStepAcrossARowWithoutEngineSpeed(t *testing.T) {
 	_, cal := synth(t)
-	l := handLog("pull", 200, map[string]func(i int) float64{
+	l := knockFixtureLog("pull", 200, map[string]func(i int) float64{
 		logdata.RPM: func(i int) float64 {
 			if i >= 100 && i <= 102 {
 				return math.NaN()
@@ -735,7 +749,7 @@ func TestKnockLogWithFineLearningOnly(t *testing.T) {
 	lowerAll(t, f, 2, model.SparkBase)
 	cal := model.Bind(f)
 	base := cal.Table(model.SparkBase)
-	l := handLog("fine only", 600, map[string]func(i int) float64{
+	l := knockFixtureLog("fine only", 600, map[string]func(i int) float64{
 		logdata.RPM:       konst(base.Y[9]),
 		logdata.Load:      konst(base.X[9]),
 		logdata.TPS:       konst(70),
@@ -777,7 +791,7 @@ func TestKnockBaseMapAtItsLowestValue(t *testing.T) {
 		}
 	}
 	cal = model.Bind(f)
-	l := handLog("pull", 200, map[string]func(i int) float64{
+	l := knockFixtureLog("pull", 200, map[string]func(i int) float64{
 		logdata.RPM:  konst(base.Y[9]),
 		logdata.Load: konst(base.X[9]),
 		logdata.TPS:  konst(100),
@@ -822,7 +836,7 @@ func TestKnockIsSeenWhateverTheTimeColumnLooksLike(t *testing.T) {
 		"no time at all":    func(i int) string { return fmt.Sprintf("row %d", i) },
 	} {
 		var b bytes.Buffer
-		b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+		b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),Ignition advance multiplier (fraction)\r\n")
 		for i := 0; i < 600; i++ {
 			rpm, load, tps, knock := 2500.0, 0.6, 20.0, 0.0
 			if i >= 300 && i < 380 {
@@ -868,13 +882,13 @@ func TestKnockRestoreNeedsRealTimes(t *testing.T) {
 	const ra, ca, rb, cb = 5, 4, 12, 12
 	build := func(header string, stamp func(i int) string) *logdata.Log {
 		var b bytes.Buffer
-		b.WriteString(header + "Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM,Front O2 Sensor #1 (V),Manifold Absolute Pressure (kPa)\r\n")
+		b.WriteString(header + "Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),Ignition advance multiplier (fraction),Wideband Lambda (lambda),Lambda target (lambda),Manifold Absolute Pressure (kPa),Boost target (kPa),Atmospheric Pressure (kPa),Injector duty (%)\r\n")
 		for i := 0; i < 200; i++ {
 			rpm, load := base.Y[ra], base.X[ca]
 			if i >= 100 && i < 104 { // 0.4 s on another cell
 				rpm, load = base.Y[rb], base.X[cb]
 			}
-			fmt.Fprintf(&b, "%s%.0f,%.3f,40,90,0,0,1,0.45,95\r\n", stamp(i), rpm, load)
+			fmt.Fprintf(&b, "%s%.0f,%.3f,40,90,0,0,1,0.80,0.80,190,190,100,55\r\n", stamp(i), rpm, load)
 		}
 		l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
 		if err != nil {
@@ -900,7 +914,7 @@ func TestKnockRestoreNeedsRealTimes(t *testing.T) {
 	// A time column that changes on every row: the cell with 19.6 s gets
 	// timing back, the cell with 0.4 s does not.
 	l := build("Time,", func(i int) string { return fmt.Sprintf("7/4/2026 3:30:%04.1f PM,", 20+float64(i)*0.1) })
-	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+	p, err := Knock(cal, ref, []*logdata.Log{qualifiedKnockFixture(cal, l)}, restoring())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -923,7 +937,7 @@ func TestKnockRestoreNeedsRealTimes(t *testing.T) {
 		if !l.TimeEstimated {
 			t.Errorf("%s: the log is not marked as having estimated times (%q)", tc.name, l.Warnings)
 		}
-		p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+		p, err := Knock(cal, ref, []*logdata.Log{qualifiedKnockFixture(cal, l)}, restoring())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -964,7 +978,7 @@ func TestKnockRestoreNeedsRealTimesInEveryPartOfALog(t *testing.T) {
 	base := cal.Table(model.SparkBase)
 	const ra, ca, rb, cb = 5, 4, 12, 12
 	var b bytes.Buffer
-	b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),Ignition advance multiplier (fraction),Wideband Lambda (lambda),Lambda target (lambda),Manifold Absolute Pressure (kPa),Boost target (kPa),Atmospheric Pressure (kPa),Injector duty (%)\r\n")
 	for i := 0; i < 660; i++ {
 		stamp, rpm, load := i, base.Y[ra], base.X[ca]
 		if i >= 600 {
@@ -973,7 +987,7 @@ func TestKnockRestoreNeedsRealTimesInEveryPartOfALog(t *testing.T) {
 		if i >= 650 {
 			rpm, load = base.Y[rb], base.X[cb]
 		}
-		fmt.Fprintf(&b, "%d,%.0f,%.3f,40,90,0,0,1\r\n", stamp, rpm, load)
+		fmt.Fprintf(&b, "%d,%.0f,%.3f,40,90,0,0,1,0.8,0.8,160,160,100,55\r\n", stamp, rpm, load)
 	}
 	l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
 	if err != nil {
@@ -982,7 +996,7 @@ func TestKnockRestoreNeedsRealTimesInEveryPartOfALog(t *testing.T) {
 	if !l.TimeEstimated {
 		t.Errorf("the log is not marked as having estimated times (notes %q)", l.Warnings)
 	}
-	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+	p, err := Knock(cal, ref, []*logdata.Log{qualifiedKnockFixture(cal, l)}, restoring())
 	if err != nil {
 		t.Fatal(err)
 	}

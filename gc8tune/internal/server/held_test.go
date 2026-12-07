@@ -2,10 +2,12 @@ package server
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"gc8tune/internal/autotune"
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/model"
 	"gc8tune/internal/tune"
 )
@@ -79,6 +81,29 @@ func why(h *autotune.HeldChange, part string) *autotune.Against {
 	return nil
 }
 
+// confirmWideband records for the one open log what the page asks of the
+// operator before a column counts as a wideband reading: which controller
+// it is, how it is calibrated, that it was recorded with this tune, and how
+// late it reads (oxygen.go).
+func confirmWideband(a *app, tune []byte) {
+	a.t.Helper()
+	var st struct {
+		Logs []logSummary `json:"logs"`
+	}
+	a.must("GET", "/api/state", nil, &st)
+	if len(st.Logs) != 1 || len(st.Logs[0].OxygenChoices) != 1 {
+		a.t.Fatalf("expected one open log with one column that can be a wideband: %+v", st.Logs)
+	}
+	l := st.Logs[0]
+	zero := 0.0
+	a.must("POST", "/api/logs/oxygen", oxygenRequest{
+		ID: l.ID, SourceSHA: l.SourceSHA, TuneSHA: sha(tune), Added: l.Added,
+		Column: l.OxygenChoices[0].Column, Key: logdata.ControllerLambda,
+		Controller: "separate made-up wideband controller", Calibration: "the test writes lambda directly",
+		Installation: "recorded with the tune of the test", Timing: "written on the row of its moment", Delay: &zero,
+	}, nil)
+}
+
 // index returns the place of v on an axis, or fails the test.
 func index(t *testing.T, axis []float64, v float64) int {
 	t.Helper()
@@ -109,13 +134,13 @@ func TestAHeldDutyChangeIsListedAndNeverApplied(t *testing.T) {
 	base := cal.WGBaseDuty(4000, 100)
 	pull := func(knock, lambda float64, target bool) []byte {
 		var b strings.Builder
-		b.WriteString("Time (s),Engine speed (rpm),Throttle position (%),Manifold absolute pressure (kPa),Wastegate duty (%),Wastegate duty integral (%),Atmospheric pressure (kPa),Coolant temperature (°C),Knock correction (°),Engine load (g/rev),Target lambda,Wideband lambda")
+		b.WriteString("Time (s),Engine speed (rpm),Throttle position (%),Manifold absolute pressure (kPa),Wastegate duty (%),Wastegate duty integral (%),Barometric pressure (kPa),Coolant temperature (°C),Feedback knock correction (deg),Fine learning knock correction (deg),Ignition advance multiplier (fraction),Engine load (g/rev),Lambda target (lambda),Wideband lambda (lambda),Injector duty cycle (%)")
 		if target {
-			b.WriteString(",Target boost (kPa)")
+			b.WriteString(",Boost target absolute (kPa)")
 		}
 		b.WriteString("\n")
 		for i := 0; i < 600; i++ {
-			fmt.Fprintf(&b, "%.1f,4000,100,215,%.2f,5,100,90,%g,2,0.8,%g", float64(i)/10, base+5, knock, lambda)
+			fmt.Fprintf(&b, "%.1f,4000,100,215,%.2f,5,100,90,%g,0,1,2,0.8,%g,55", float64(i)/10, base+5, knock, lambda)
 			if target {
 				b.WriteString(",215")
 			}
@@ -137,6 +162,7 @@ func TestAHeldDutyChangeIsListedAndNeverApplied(t *testing.T) {
 			a := newApp(t)
 			a.must("POST", "/api/tune?slot=current", cur, nil)
 			a.mustUploadAs("/api/logs", "pull.csv", tc.log)
+			confirmWideband(a, cur)
 			var ans heldAnswer
 			a.must("POST", "/api/autotune/run", map[string]any{"module": "boost"}, &ans)
 			ch, hc := ans.cell(model.WGBase, r, c)
@@ -201,24 +227,28 @@ func TestAHeldDutyChangeIsListedAndNeverApplied(t *testing.T) {
 
 // A minute of quiet, warm running in power mode at 4400 rpm and 1.94 g/rev
 // on a tune 2° below its reference there, logged as the owner's car is:
-// with the front oxygen sensor and no wideband. 4400 rpm is a row the ECU
-// reads up to 4800 rpm, below 5000 rpm, so the front sensor counts as a
-// reading of the mixture and timing is suggested. With boost 30 kPa above
-// its target the change is held; one row up, at 4800 rpm, a row the ECU
-// reads up to 5200 rpm, only a wideband counts and the change is held for
-// the lack of one.
+// with the front oxygen sensor and no wideband. As the analysis is set at
+// first only a wideband counts, and the change is held with a reason that
+// names the setting. 4400 rpm is a row the ECU reads up to 4800 rpm, below
+// 5000 rpm: with the setting on, the front sensor counts as a reading of
+// the mixture and timing is suggested. With boost 30 kPa above its target
+// the change is held; one row up, at 4800 rpm, a row the ECU reads up to
+// 5200 rpm, only a wideband counts whatever the setting, and the change is
+// held for the lack of one.
 func TestAHeldTimingChangeIsListedAndNeverApplied(t *testing.T) {
 	ref := plainTune()
 	for _, tc := range []struct {
 		name    string
+		narrow  bool // the front oxygen sensor is set to count below 5000 rpm
 		row     int
 		mapv    float64
 		holds   string
 		finding string
 	}{
-		{name: "clean, front sensor only", row: 9, mapv: 160},
-		{name: "boost above its target", row: 9, mapv: 190, holds: "30 kPa above its target", finding: "Timing not restored where the engine was at a limit"},
-		{name: "front sensor only at 4800 rpm", row: 10, mapv: 160, holds: "only the front oxygen sensor (a narrowband) read the mixture, on a cell the ECU reads at 5000 rpm or more", finding: "Timing not restored where a reading was missing"},
+		{name: "front sensor only, as the analysis is set at first", row: 9, mapv: 160, holds: "so a wideband is asked for. The setting \"" + autotune.NarrowSetting + "\" lets these rows count", finding: "Timing not restored where a reading was missing"},
+		{name: "clean, front sensor only and set to count", narrow: true, row: 9, mapv: 160},
+		{name: "boost above its target", narrow: true, row: 9, mapv: 190, holds: "30 kPa above its target", finding: "Timing not restored where the engine was at a limit"},
+		{name: "front sensor only at 4800 rpm", narrow: true, row: 10, mapv: 160, holds: "only the front oxygen sensor (a narrowband) read the mixture, on a cell the ECU reads at 5000 rpm or more", finding: "Timing not restored where a reading was missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const col = 9
@@ -227,13 +257,13 @@ func TestAHeldTimingChangeIsListedAndNeverApplied(t *testing.T) {
 			a.must("POST", "/api/tune?slot=current", cur, nil)
 			a.must("POST", "/api/tune?slot=reference", ref, nil)
 			var b strings.Builder
-			b.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Knock correction (°),Fine learning knock correction (°),Ignition advance multiplier,Front O2 sensor (V),Manifold absolute pressure (kPa),Target boost (kPa)\n")
+			b.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Feedback knock correction (deg),Fine learning knock correction (deg),Ignition advance multiplier (fraction),Front O2 sensor (V),Manifold absolute pressure (kPa),Boost target absolute (kPa),Barometric pressure (kPa),Injector duty cycle (%)\n")
 			for i := 0; i < 600; i++ {
-				fmt.Fprintf(&b, "%.1f,%g,%g,70,90,0,0,1,0.88,%g,160\n", float64(i)/10, base.Y[tc.row], base.X[col], tc.mapv)
+				fmt.Fprintf(&b, "%.1f,%g,%g,70,90,0,0,1,0.88,%g,160,100,55\n", float64(i)/10, base.Y[tc.row], base.X[col], tc.mapv)
 			}
 			a.mustUploadAs("/api/logs", "drive.csv", []byte(b.String()))
 			var ans heldAnswer
-			a.must("POST", "/api/autotune/run", map[string]any{"module": "knock", "options": map[string]any{"advance": true}}, &ans)
+			a.must("POST", "/api/autotune/run", map[string]any{"module": "knock", "options": map[string]any{"advance": true, "narrowbandBelow5000": tc.narrow}}, &ans)
 			ch, hc := ans.cell(model.SparkBase, tc.row, col)
 			var applied struct{ Result applyResult }
 			a.must("POST", "/api/autotune/apply", map[string]any{"module": "knock", "run": ans.View.Run, "rev": ans.View.Rev}, &applied)
@@ -301,4 +331,18 @@ func lowered(t *testing.T, tuneBytes []byte, r, c int) ([]byte, *model.Table) {
 		t.Fatal(err)
 	}
 	return f.Bytes(), model.Bind(f).Table(model.SparkBase)
+}
+
+// What holds a change for the lack of a wideband names the setting that
+// lets the front oxygen sensor count below 5000 rpm. The page offers it
+// under that name, for restoring timing and for raising duty.
+func TestThePageOffersTheFrontSensorSettingUnderTheNameTheReasonsQuote(t *testing.T) {
+	page, err := os.ReadFile("web/js/views/auto.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "narrowbandBelow5000: B('" + autotune.NarrowSetting + "'"
+	if n := strings.Count(string(page), want); n != 2 {
+		t.Errorf("the page holds %d setting(s) written %q, want one for the ignition analysis and one for the boost analysis", n, want)
+	}
 }

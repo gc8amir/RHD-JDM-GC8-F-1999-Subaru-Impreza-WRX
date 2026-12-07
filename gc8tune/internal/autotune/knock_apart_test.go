@@ -73,7 +73,7 @@ func mixedDriveWithTipIn(every float64, knock bool) *logdata.Log {
 	n := int(56/every+1e-9) + 1
 	tm := func(i int) float64 { return float64(i) * every }
 	since := func(i int) float64 { return tm(i) - 50 }
-	l := handLog("mixed drive", n, map[string]func(i int) float64{
+	l := knockFixtureLog("mixed drive", n, map[string]func(i int) float64{
 		logdata.RPM: func(i int) float64 { return 3600 + 200*math.Max(0, since(i)) },
 		logdata.Load: func(i int) float64 {
 			switch d := since(i); {
@@ -215,7 +215,7 @@ func TestNoTimingIsRestoredOnTheCellTheEngineCameFromBeforeAKnockStep(t *testing
 			return tc.read
 		}
 		drive := func(knock bool) *logdata.Log {
-			l := handLog("once a second", nq+6, map[string]func(i int) float64{
+			l := knockFixtureLog("once a second", nq+6, map[string]func(i int) float64{
 				logdata.RPM:  func(i int) float64 { return base.Y[where(i).row] },
 				logdata.Load: func(i int) float64 { return base.X[where(i).col] },
 				logdata.TPS:  konst(100),
@@ -292,7 +292,7 @@ func TestKnockStepAfterAReadingBeyondTheLastRowOfTheMapIsPlacedWhereTheRetardWas
 	if before <= top+400 {
 		t.Fatalf("the spark map of the test tune ends at %.0f rpm; this test needs a reading well above it", top)
 	}
-	l := handLog("pull to the red line, once a second", 26, map[string]func(i int) float64{
+	l := knockFixtureLog("pull to the red line, once a second", 26, map[string]func(i int) float64{
 		logdata.RPM: func(i int) float64 {
 			switch {
 			case i < 20:
@@ -352,7 +352,7 @@ func TestKnockStepAfterAReadingBeyondTheLastColumnOfTheMapIsPlacedWhereTheRetard
 	if before <= top+2*(base.X[1]-base.X[0]) {
 		t.Fatalf("the load axis of the test tune ends at %.2f g/rev; this test needs a reading well above it", top)
 	}
-	l := handLog("on boost, once a second", 16, map[string]func(i int) float64{
+	l := knockFixtureLog("on boost, once a second", 16, map[string]func(i int) float64{
 		logdata.RPM: konst(rpm),
 		logdata.Load: func(i int) float64 {
 			if i < 10 {
@@ -403,7 +403,7 @@ func TestKnockStepBetweenTwoReadingsCloseTogetherBeyondTheMapIsPlacedHalfWay(t *
 	_, cal := synth(t)
 	base := cal.Table(model.SparkBase)
 	last := len(base.Y) - 1
-	l := handLog("at the red line", 30, map[string]func(i int) float64{
+	l := knockFixtureLog("at the red line", 30, map[string]func(i int) float64{
 		logdata.RPM:  func(i int) float64 { return 7000 + 20*float64(i) },
 		logdata.Load: konst(2.26),
 		logdata.TPS:  konst(100),
@@ -463,7 +463,7 @@ func TestKnockStepIsPlacedHalfWayOnlyBetweenReadingsNoMoreThanACellApart(t *test
 		{name: "close together around the corner of four cells", rpm0: 3790, load0: 2.01, rpm1: 3810, load1: 2.03, wantRPM: 3800, wantLoad: 2.02, lose: [][2]int{{7, 9}, {7, 10}, {8, 9}, {8, 10}}},
 	} {
 		const n0 = 40
-		l := handLog(tc.name, n0+10, map[string]func(i int) float64{
+		l := knockFixtureLog(tc.name, n0+10, map[string]func(i int) float64{
 			logdata.RPM: func(i int) float64 {
 				if i < n0 {
 					return tc.rpm0
@@ -554,7 +554,7 @@ func TestKnockStepAcrossACornerTakesNoTimingOutOfACellWithoutARow(t *testing.T) 
 		{"a tenth of a column off the breakpoints", 3600, 1.956, 4000, 2.116, -5.6, [][2]int{{7, 9}, {7, 10}, {8, 10}}, [][2]int{{8, 9}}},
 	} {
 		const n1 = 40
-		l := handLog(tc.name, 50, map[string]func(i int) float64{
+		l := knockFixtureLog(tc.name, 50, map[string]func(i int) float64{
 			logdata.RPM: func(i int) float64 {
 				if i < n1 {
 					return tc.rpm0
@@ -615,8 +615,8 @@ func TestKnockStepAcrossACornerTakesNoTimingOutOfACellWithoutARow(t *testing.T) 
 
 // quietCell is quiet, warm running on the cell at 4400 rpm and 1.94 g/rev,
 // with the readings that rule out knock, a lean mixture and boost above its
-// target on every row: the wideband on the commanded mixture, and boost on
-// its logged target.
+// target on every row: the wideband on the commanded mixture, boost on its
+// logged target, the barometer and the injector duty.
 func quietCell(base *model.Table) map[string]func(i int) float64 {
 	return map[string]func(i int) float64{
 		logdata.RPM:          konst(base.Y[9]),
@@ -630,6 +630,8 @@ func quietCell(base *model.Table) map[string]func(i int) float64 {
 		logdata.Lambda:       konst(0.8),
 		logdata.MAP:          konst(190),
 		logdata.BoostTarget:  konst(190),
+		logdata.Baro:         konst(100),
+		logdata.InjDuty:      konst(55),
 	}
 }
 
@@ -649,7 +651,7 @@ func TestNothingIsRestoredWhileATickedLogCanBePlacedOnAlmostNoRow(t *testing.T) 
 	lowerAll(t, f, 2, model.SparkBase)
 	cal := model.Bind(f)
 	base := cal.Table(model.SparkBase)
-	complete := handLog("complete", 600, quietCell(base))
+	complete := knockFixtureLog("complete", 600, quietCell(base))
 	if p, err := Knock(cal, ref, []*logdata.Log{complete}, restoring()); err != nil {
 		t.Fatal(err)
 	} else if g := gainedAt(p)[[2]int{9, 9}]; g <= 0 {
@@ -687,7 +689,7 @@ func TestNothingIsRestoredWhileATickedLogCanBePlacedOnAlmostNoRow(t *testing.T) 
 		c := quietCell(base)
 		c[tc.key] = firstRowOnly(tc.v)
 		c[logdata.Knock], c[logdata.FineKnock] = tc.knock, tc.fine
-		other := handLog("other drive", 600, c)
+		other := knockFixtureLog("other drive", 600, c)
 		for _, logs := range [][]*logdata.Log{{complete, other}, {other, complete}} {
 			p, err := Knock(cal, ref, logs, restoring())
 			if err != nil {
@@ -744,7 +746,7 @@ func TestRetardOnOneRowThatCannotBePlacedRulesOutRestoring(t *testing.T) {
 			}
 			return 0
 		}
-		p, err := Knock(cal, ref, []*logdata.Log{handLog("drive", 600, c)}, restoring())
+		p, err := Knock(cal, ref, []*logdata.Log{knockFixtureLog("drive", 600, c)}, restoring())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -824,7 +826,7 @@ func TestEngineSpeedOrLoadMissingOnMoreThanOneRowInTenRulesOutRestoring(t *testi
 				return 0
 			}
 		}
-		p, err := Knock(cal, ref, []*logdata.Log{handLog("drive", n, c)}, restoring())
+		p, err := Knock(cal, ref, []*logdata.Log{knockFixtureLog("drive", n, c)}, restoring())
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -861,18 +863,18 @@ func TestRefusalWhenNoLogCanBeUsedNamesWhatIsMissing(t *testing.T) {
 		c := usable()
 		c[logdata.Knock] = konst(math.NaN())
 		delete(c, logdata.FineKnock)
-		return handLog(name, 100, c)
+		return knockFixtureLog(name, 100, c)
 	}
 	noKnock := func(name string) *logdata.Log {
 		c := usable()
 		delete(c, logdata.Knock)
 		delete(c, logdata.FineKnock)
-		return handLog(name, 100, c)
+		return knockFixtureLog(name, 100, c)
 	}
 	noSpeed := func(name string) *logdata.Log {
 		c := usable()
 		delete(c, logdata.RPM)
-		return handLog(name, 100, c)
+		return knockFixtureLog(name, 100, c)
 	}
 	const empty, general = "in %d of them the column is there but empty", "none of the logs has the channels this module needs"
 	for _, tc := range []struct {

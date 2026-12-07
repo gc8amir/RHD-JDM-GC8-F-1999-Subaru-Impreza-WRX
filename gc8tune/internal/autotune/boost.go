@@ -24,6 +24,11 @@ type BoostOptions struct {
 	MaxRaise   float64 `json:"maxRaise"`   // % duty; largest increase of a cell in one pass
 	Overshoot  float64 `json:"overshoot"`  // kPa above target that is reported as overshoot; the hold on raising duty does not depend on it
 	LimitGap   float64 `json:"limitGap"`   // kPa; warn when boost comes this close to the fuel-cut limit
+	// NarrowbandBelow5000 lets the stock front oxygen sensor count as the
+	// reading of the mixture on cells the ECU reads below 5000 rpm, where
+	// duty is to be raised. Off, only a qualified wideband counts. From
+	// 5000 rpm on only a wideband counts whatever this is set to.
+	NarrowbandBelow5000 bool `json:"narrowbandBelow5000"`
 }
 
 // DefaultBoostOptions lowers duty more readily than it raises it.
@@ -110,20 +115,89 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	// than its name says must not be learned from.
 	implausible := map[string]int{}
 	var usedLogs, mismatch, mismatchN int
-	var maxMAP, maxMAPBaro, maxMAPRpm float64
+	minCutGap := math.Inf(1)
+	var limitAt, baroAt, rpmAt, mapAt, timeAt float64
+	var logAt, unplaced string
+	holds := make(map[[2]int]string)
+	heldReasons := make(map[string]int)
+	fingerprint := WidebandTuneFingerprint(cal)
+	// high: the rows of the map the ECU reads at wideOnlyRPM or above, on
+	// which only a wideband counts whatever the settings (against.go).
+	high := reachesHigh(wg.Y)
+	// unplacedHigh: a row that cannot be placed and lacks nothing but a
+	// wideband, with the front oxygen sensor counting below wideOnlyRPM. It
+	// may lie on a row of the map on which that sensor does not count.
+	var unplacedHigh string
+	// Preserve a veto across recordings and transient rows. Every interpolation
+	// corner that contributed to an adverse observation keeps that evidence.
+	// strict is what holds the row on a cell on which only a wideband
+	// counts, low what holds it on the others (protectionSignals.rowHold).
+	mark := func(rev, throttle float64, strict, low string) {
+		nowhere := func() {
+			if low != "" {
+				unplaced = low
+			} else {
+				unplacedHigh = strict
+			}
+		}
+		if !inside(rev, 400, 10000) || !inside(throttle, -5, 105) {
+			nowhere()
+			return
+		}
+		cells, _, _, err := grid.Weights2(wg.Y, wg.X, rev, throttle)
+		if err != nil {
+			nowhere()
+			return
+		}
+		for _, cell := range cells {
+			reason := low
+			if high[cell.Row] {
+				reason = strict
+			}
+			if cell.Weight > 0 && reason != "" {
+				holds[[2]int{cell.Row, cell.Col}] = reason
+			}
+		}
+	}
 	var satSecs, creepSecs, creepRPM float64
 	satLo, satHi := math.Inf(1), math.Inf(-1)
 	var targetFromTune int
+	// Rows that read an engine speed below 400 rpm and boost at once, and
+	// the logs they are in.
+	stoppedBoost, stoppedLogs := 0, map[string]int{}
 
-	var side sideRows
-	defer func() { side.report(p, false) }()
+	side := sideRows{kept: "knock retard, fine knock learning or the ignition advance multiplier"}
+	defer func() { side.report(p, true) }()
 	for _, full := range logs {
 		// Rows that hold no engine channel are set aside.
-		l, _ := side.engine(p, full)
+		full = full.QualifiedWideband(fingerprint)
+		l, sourceRows := side.engine(p, full, logdata.Knock, logdata.FineKnock, logdata.IAM)
+		signals := newProtectionSignals(cal, l)
+		signals.nearTarget = opt.NearTarget
+		wide, why := protectionReadings(cal, full, sourceRows)
+		if why != "" {
+			unplaced = why
+		}
 		rpm, tps, mapv := l.Get(logdata.RPM), l.Get(logdata.TPS), l.Get(logdata.MAP)
 		baro, iat := l.Get(logdata.Baro), l.Get(logdata.IAT)
 		tgt, duty, integ := l.Get(logdata.BoostTarget), l.Get(logdata.WGDuty), l.Get(logdata.WGIntegral)
+		// Local cut headroom belongs to the pressure reading itself. The
+		// maximum pressure and the smallest local margin can be different rows.
+		for i, actual := range full.Get(logdata.MAP) {
+			b := at(full.Get(logdata.Baro), i)
+			if !inside(actual, 1, 500) || !(b > 50 && b < 110) {
+				continue
+			}
+			if c := full.Channel(logdata.Baro); c == nil || c.Derived {
+				continue
+			}
+			cut := cal.BoostCut(b)
+			if inside(cut, 1, 1000) && cut-actual < minCutGap {
+				minCutGap, limitAt, baroAt, rpmAt, mapAt, timeAt, logAt = cut-actual, cut, b, at(full.Get(logdata.RPM), i), actual, full.Time[i], full.Name
+			}
+		}
 		if rpm == nil || tps == nil || mapv == nil {
+			unplaced = "a selected log has no usable engine speed, throttle or manifold pressure"
 			p.find(Warn, "Log skipped", "%s lacks engine speed, throttle or manifold pressure.", l.Name)
 			continue
 		}
@@ -131,9 +205,6 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			p.find(Warn, "Log skipped", "%s has neither wastegate duty nor the wastegate correction, so there is nothing to learn the base duty from. Its boost readings are still used for the report.", l.Name)
 		}
 		usedLogs++
-		if tgt == nil {
-			targetFromTune++
-		}
 		pr := prepare(l, 1e9, 1e9)
 		rate := l.Rate(logdata.MAP)
 		inPull := false
@@ -149,6 +220,11 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			if l.Gap[i] {
 				flush()
 			}
+			if !(rpm[i] >= 0 && rpm[i] < 400) {
+				if strict, low := signals.rowHold(i, at(wide, i), opt.NarrowbandBelow5000); strict != "" {
+					mark(rpm[i], tps[i], strict, low)
+				}
+			}
 			if nan(rpm[i], tps[i], mapv[i]) {
 				p.Samples.reject("no reading")
 				continue
@@ -162,11 +238,23 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			if baro != nil && !nan(baro[i]) {
 				b = baro[i]
 			}
-			if mapv[i] > maxMAP {
-				maxMAP, maxMAPBaro, maxMAPRpm = mapv[i], b, rpm[i]
+			if rpm[i] < 400 {
+				// The engine was not running. Such a row is not asked what
+				// it holds against more duty (above), so it sizes nothing
+				// either, in either direction. An engine that is not
+				// running makes no boost: where the row shows boost all
+				// the same, the engine speed column is something else.
+				flush()
+				if mapv[i] > b+8 {
+					stoppedBoost++
+					stoppedLogs[l.Name]++
+				}
+				p.Samples.reject("engine not running")
+				continue
 			}
 			target := at(tgt, i)
-			if nan(target) {
+			if nan(target) || target <= 0 {
+				targetFromTune++
 				target = cal.BoostTargetComp(rpm[i], tps[i], b, at(iat, i))
 			}
 			if tps[i] < opt.MinTPS || nan(target) || target < b+8 {
@@ -220,6 +308,10 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 				mx := cal.WGMaxDuty(rpm[i], tps[i])
 				if math.Abs(baseNow+trim-d) > 3 && d > 0.5 && (nan(mx) || d < mx-0.5) {
 					mismatch++
+					const reason = "wastegate duty does not match this calibration and its logged correction"
+					mark(rpm[i], tps[i], reason, reason)
+					p.Samples.reject("wastegate controller mismatch")
+					continue
 				}
 			}
 			bn.tr += trim * dt
@@ -254,7 +346,7 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		}
 		flush()
 	}
-	if usedLogs == 0 {
+	if usedLogs == 0 && math.IsInf(minCutGap, 1) {
 		return nil, fmt.Errorf("none of the logs has the channels this module needs (engine speed, throttle and manifold pressure)")
 	}
 
@@ -267,6 +359,8 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		hi = 100
 	}
 	wmax := cal.Table(model.WGMax)
+	wgEnabled, enableKnown := cal.Scalar("wastegate_enable")
+	prop, controllerKnown := cal.Scalar("boost_prop_enable")
 	def := cal.Defs.Map(model.WGBase)
 	raised, lowered, capped, wanted := 0, 0, 0, 0
 	// Cells that would have gained duty and are held: by what was read at
@@ -274,6 +368,10 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	// is true of every cell (heldAll).
 	var held heldBy
 	heldAll := 0
+	// heldOnly counts the cells that only the readings on the cell itself
+	// hold (protection_evidence.go); the findings "Duty increase held" name
+	// their reasons.
+	heldOnly := 0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -294,9 +392,42 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			// engine speed, or everywhere, holds the cell: it is worked out
 			// like any other, and listed as held instead of suggested.
 			var why []Against
+			bySigns := false // held by what against.go noted on the cell
 			if d > 0 {
 				most = opt.MaxRaise
 				why = ag.held(moreDuty, speaks[r][c])
+				bySigns = len(why) > 0
+				// The second half of the rule (protection_evidence.go):
+				// every row the cell has a share in must hold clean
+				// readings of knock, learning, mixture and pressure with
+				// their targets, and the tune must show the wastegate under
+				// the control this analysis models. A cell is held when
+				// either half holds it.
+				veto := holds[[2]int{r, c}]
+				switch {
+				case controllerKnown && prop != 0:
+					// The proportional share of the duty is not in the
+					// logged correction, so how much duty the cell lacks
+					// is not known. It holds increases only: a correction
+					// that takes duty out is sized as on any other tune.
+					veto = "proportional boost control is enabled in this tune, and its share of the duty is not in the logged correction"
+				case !enableKnown || wgEnabled != 1 || !controllerKnown:
+					veto = "active wastegate control mode is unconfirmed"
+				case wmax == nil || !sameAxes(wg, wmax) || !inside(wmax.Z[r][c], 0, 100):
+					veto = "maximum wastegate duty for the candidate cell is unconfirmed"
+				}
+				if unplaced != "" {
+					veto = unplaced
+				} else if veto == "" && high[r] {
+					veto = unplacedHigh
+				}
+				if veto != "" {
+					heldReasons[veto]++
+					why = append(why, Against{What: veto})
+				}
+				if len(why) > 0 {
+					mc.Evidence[r][c].Hold = why[len(why)-1].What
+				}
 				if d > opt.MaxRaise {
 					d = opt.MaxRaise
 					reason += fmt.Sprintf("; increase limited to %s %% per pass", trimNum(opt.MaxRaise))
@@ -344,9 +475,13 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			}
 			if len(why) > 0 {
 				mc.Held = append(mc.Held, HeldChange{Row: r, Col: c, Old: old, Wanted: nv, Reason: reason, Why: why})
-				held.count(moreDuty, speaks[r][c])
-				if len(ag.barred(moreDuty)) > 0 {
-					heldAll++
+				if bySigns {
+					held.count(moreDuty, speaks[r][c])
+					if len(ag.barred(moreDuty)) > 0 {
+						heldAll++
+					}
+				} else {
+					heldOnly++
 				}
 				continue
 			}
@@ -383,13 +518,19 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	p.Extra = map[string]any{"byRpm": report}
 
 	// Findings.
-	if cut := cal.BoostCut(maxMAPBaro); maxMAP > 0 && !math.IsNaN(cut) && cut > 0 {
-		switch gap := cut - maxMAP; {
-		case gap <= 0:
-			p.find(Danger, "Boost reached the fuel-cut limit", "Manifold pressure peaked at %.0f kPa at %.0f rpm; the boost limit at that atmospheric pressure is %.0f kPa.", maxMAP, maxMAPRpm, cut)
-		case gap < opt.LimitGap:
-			p.find(Warn, "Boost close to the fuel-cut limit", "Manifold pressure peaked at %.0f kPa at %.0f rpm, %.0f kPa below the boost limit of %.0f kPa. A cold day adds boost; leave more room or lower the target.", maxMAP, maxMAPRpm, gap, cut)
+	if minCutGap < opt.LimitGap || minCutGap <= 0 {
+		where := fmt.Sprintf("%s at %.1f s", logAt, timeAt)
+		if !nan(rpmAt) {
+			where += fmt.Sprintf(", %.0f rpm", rpmAt)
 		}
+		if minCutGap <= 0 {
+			p.find(Danger, "Boost reached the fuel-cut limit", "At %s, manifold pressure was %.1f kPa against a local limit of %.1f kPa at %.1f kPa atmospheric pressure.", where, mapAt, limitAt, baroAt)
+		} else {
+			p.find(Warn, "Boost close to the fuel-cut limit", "At %s, manifold pressure %.1f kPa left %.1f kPa to the local limit of %.1f kPa.", where, mapAt, minCutGap, limitAt)
+		}
+	}
+	for _, why := range sortedKeys(heldReasons) {
+		p.find(Warn, "Duty increase held", "The increase was withheld on %d cell(s) (%s).", heldReasons[why], why)
 	}
 	for i, s := range shoots {
 		if i >= 3 {
@@ -425,6 +566,9 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		}
 		p.find(Warn, "Implausible readings left out", "%d sample(s) hold a value that no engine produces and were left out of everything: %s. If a whole column reads like that, it is not what its name says; check it in the log view.", total, strings.Join(parts, ", "))
 	}
+	if stoppedBoost > 0 {
+		p.find(Warn, "Engine speed column in doubt", "%d row(s) of %s read an engine speed below 400 rpm with the manifold pressure more than 8 kPa above the barometer. An engine that is not running makes no boost, so that column is not the engine speed in rpm (thousands of rpm, or another channel). Rows below 400 rpm size nothing and count for nothing here; check the column in the log view.", stoppedBoost, nameList(sortedKeys(stoppedLogs), 4))
+	}
 	if capped > 0 {
 		p.find(Info, "Held at the maximum duty table", "%d cell(s) could not be raised further because the maximum duty table is lower. That table is a deliberate ceiling; this module does not change it.", capped)
 	}
@@ -435,10 +579,10 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		p.find(Warn, "Boost above target with the wastegate fully open", "For %.1f s (around %.0f rpm) duty was at zero and boost was still more than %.0f kPa over target. That is boost creep: a mechanical limit of the wastegate, not something a table can fix.", creepSecs, creepRPM/creepSecs, opt.NearTarget)
 	}
 	if mismatchN > 20 && float64(mismatch) > 0.25*float64(mismatchN) {
-		p.find(Warn, "Logged duty does not match this tune", "In %d of %d samples the logged duty differs from this tune's base duty plus the logged correction by more than 3 %%. The log was probably recorded with a different tune; corrections learned from it may not apply to this one.", mismatch, mismatchN)
+		p.find(Warn, "Logged duty does not match this tune", "In %d of %d samples the logged duty differs from this tune's base duty plus the logged correction by more than 3 %%. Check the calibration and controller mode. The analysis excluded the inconsistent rows from sizing duty.", mismatch, mismatchN)
 	}
 	if targetFromTune > 0 {
-		p.find(Info, "Boost target not logged", "%d log(s) lack the boost target channel; the target was worked out from this tune's tables instead. Logging it is more reliable.", targetFromTune)
+		p.find(Info, "Boost target not logged", "%d row(s) lacked a usable logged boost target. The pressure report uses a target estimated from the current tune for those rows. They cannot justify an increase.", targetFromTune)
 	}
 	if p.Samples.Used == 0 {
 		p.find(Info, "No steady on-target boost", "No samples had boost steady and within %.0f kPa of target at more than %.0f %% throttle, so there is nothing to learn the base duty from. A third- or fourth-gear pull from low engine speed gives the most useful data.", opt.NearTarget, opt.MinTPS)
@@ -446,13 +590,13 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	switch {
 	case raised+lowered > 0:
 		p.Summary = fmt.Sprintf("Base wastegate duty would change in %d cell(s): %d lowered, %d raised.", raised+lowered, lowered, raised)
-		if held.n > 0 {
-			p.Summary += fmt.Sprintf(" %d more would have gained duty and are held: see the warnings.", held.n)
+		if n := held.n + heldOnly; n > 0 {
+			p.Summary += fmt.Sprintf(" %d more would have gained duty and are held: see the warnings.", n)
 		}
-	case held.n > 0:
-		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed. %d would have gained duty and are held, because readings in the logs, readings missing from them or a setting of the tune speak against more duty: see the warnings and the held changes listed with the map.", wanted, held.n)
+	case held.n+heldOnly > 0:
+		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed. %d would have gained duty and are held, because readings in the logs, readings missing from them or a setting of the tune speak against more duty: see the warnings and the held changes listed with the map.", wanted, held.n+heldOnly)
 	case wanted > 0:
-		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass) or the maximum duty table hold them.", wanted)
+		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass), the maximum duty table or the readings on the cell (see the warnings) leave each where it is.", wanted)
 	case p.Samples.Used > 0:
 		p.Summary = "The ECU's wastegate correction is within the deadband wherever boost was on target; no change suggested."
 	default:

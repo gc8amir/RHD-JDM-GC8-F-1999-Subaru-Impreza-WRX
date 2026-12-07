@@ -132,8 +132,14 @@ finding.
   ticked, pauses, slow logs, rows without engine speed or load, a time column
   that cannot be trusted, the edges and corners of the map, map copies. The
   same goes for a lean mixture and for boost over target or near the fuel
-  cut (`against.go`), and for the line at 5000 rpm from which the front
-  oxygen sensor no longer counts (`reachesHigh`).
+  cut. Two sets of rules decide, and a change goes through only where both
+  let it: what the logs show at an engine speed (`against.go`) and the
+  readings on each row of a cell (`protection_evidence.go`). By default only
+  a wideband whose source was confirmed for the recording and the open tune
+  counts as a reading of the mixture (`logdata/oxygen.go`). The setting
+  "Count the front oxygen sensor below 5000 rpm" lets the stock front sensor
+  count on cells the ECU reads below 5000 rpm (`reachesHigh`); from 5000 rpm
+  on only a wideband counts whatever the setting.
 - Airflow and fuelling (`MAF`, `Fuel`): a wideband that reads more than 4 %
   leaner than commanded in power mode for half a second or more is never
   used to take airflow or fuel away, holds the cells it lies on, and is
@@ -143,10 +149,13 @@ finding.
 - Boost (`Boost`): no wastegate duty is added at an engine speed where the
   logs show boost over target, knock, a lean mixture or boost near the fuel
   cut, nor on a cell where a row cannot rule these out: no knock retard
-  reading, no reading of the mixture that counts there (from 5000 rpm on
-  only a wideband), no usable manifold pressure, or boost without a logged
-  target (`against.go`). Held changes are listed with the map and are never
-  among the suggestions.
+  reading, no reading of the mixture that counts there (a wideband; with the
+  setting, the front sensor on cells read below 5000 rpm), no usable
+  manifold pressure, or boost without a logged target (`against.go`), nor
+  on a cell where a row lacks one of the readings of
+  `protection_evidence.go`. A row that reads an engine speed below 400 rpm
+  sizes nothing. Held changes are listed with the map and are never among
+  the suggestions.
 - Settings (`limits.go`): no setting, however it is typed or sent, may turn
   a correction around or lift a limit. Send values straight to
   `/api/autotune/run`.

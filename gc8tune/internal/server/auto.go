@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"gc8tune/internal/autotune"
 	"gc8tune/internal/logdata"
@@ -42,7 +43,15 @@ type proposalView struct {
 
 // resultLog is one of the logs a result was worked out from.
 type resultLog struct {
-	Name string `json:"name"`
+	// ID is the log's number among the open logs when the analysis read
+	// it, and Added the time it was read at. The result names a log by its
+	// place in this list (Against.LogN, KnockEvent.SourceIndex), not by its
+	// name, which two logs can share; the page shows a moment of it only
+	// while Now is "open" and an open log holds both this number and this
+	// time.
+	ID    int       `json:"id"`
+	Added time.Time `json:"added"`
+	Name  string    `json:"name"`
 	// Samples is the number of samples the log held when the analysis read
 	// it, whatever it holds now.
 	Samples int `json:"samples"`
@@ -50,10 +59,6 @@ type resultLog struct {
 	// for one that was read again since (also when it was closed after
 	// that), and "closed" for one that was closed without that.
 	Now string `json:"now"`
-	// ID is the log's number among the open logs while it is open as it
-	// was then, and 0 otherwise. The result names a log by its place in
-	// this list (Against.LogN), not by its name, which two logs can share.
-	ID int `json:"id,omitempty"`
 }
 
 func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
@@ -125,6 +130,22 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	if len(logs) == 0 {
 		return nil, errors.New("open at least one log first")
 	}
+	// Identical imported bytes under two filenames represent one drive.
+	seen := map[string]*logdata.Log{}
+	unique := make([]*logdata.Log, 0, len(logs))
+	for _, l := range logs {
+		if l.SourceSHA != "" {
+			if prior := seen[l.SourceSHA]; prior != nil {
+				if prior.WidebandKey != l.WidebandKey || prior.WidebandTune != l.WidebandTune || prior.SSMRecording != l.SSMRecording {
+					return nil, errors.New("duplicate copies of the recording have different source interpretations; select one original")
+				}
+				continue
+			}
+			seen[l.SourceSHA] = l
+		}
+		unique = append(unique, l)
+	}
+	logs = unique
 	// readsRef is set by an analysis that reads the reference tune.
 	readsRef := false
 	set := func(dst any) error {
@@ -148,6 +169,9 @@ func (s *session) runModule(module string, logs []*logdata.Log, rawOpt json.RawM
 	case "knock":
 		opt := autotune.DefaultKnockOptions()
 		if err = set(&opt); err == nil {
+			if opt.Advance && s.reference != nil && s.reference.ViewOnly != "" {
+				return nil, fmt.Errorf("cannot restore timing from this reference: %s", s.reference.ViewOnly)
+			}
 			readsRef = true
 			p, err = autotune.Knock(cur, s.refCal(), logs, opt)
 		}
@@ -189,7 +213,11 @@ func (s *session) entriesOf(logs []*logdata.Log) []usedLog {
 	for _, l := range logs {
 		for _, e := range s.logs {
 			if e.Log == l {
-				used = append(used, usedLog{ID: e.ID, Name: e.Name, Samples: l.Len()})
+				var proof *oxygenEvidence
+				if e.Oxygen != nil && s.current != nil && e.Oxygen.TuneSHA == s.current.SHA {
+					proof = e.Oxygen
+				}
+				used = append(used, usedLog{ID: e.ID, Added: e.Added, Name: e.Name, Samples: l.Len(), SHA: l.SourceSHA, OxygenVersion: s.oxygenVersions[l.SourceSHA], Oxygen: proof})
 				break
 			}
 		}
@@ -204,6 +232,9 @@ func (s *session) entriesOf(logs []*logdata.Log) []usedLog {
 // from the log as it was. A log that is read again a second time is noted
 // once, with the first reason.
 func (s *session) noteReadAgain(e *logEntry, columns bool) {
+	if hash := e.Log.SourceSHA; hash != "" && s.oxygenSources[hash] != nil {
+		s.setOxygen(hash, nil)
+	}
 	for p, used := range s.madeFrom {
 		for _, u := range used {
 			if u.ID == e.ID && !s.wasReadAgain(p, e.ID) {
@@ -221,16 +252,16 @@ func (s *session) wasReadAgain(p *autotune.Proposal, id int) bool {
 func (s *session) from(p *autotune.Proposal) []resultLog {
 	out := []resultLog{}
 	for _, u := range s.madeFrom[p] {
-		now, id := "closed", 0
+		now := "closed"
 		for _, e := range s.logs {
 			if e.ID == u.ID {
-				now, id = "open", e.ID
+				now = "open"
 			}
 		}
 		if s.wasReadAgain(p, u.ID) {
-			now, id = "read again", 0
+			now = "read again"
 		}
-		out = append(out, resultLog{Name: u.Name, Samples: u.Samples, Now: now, ID: id})
+		out = append(out, resultLog{ID: u.ID, Added: u.Added, Name: u.Name, Samples: u.Samples, Now: now})
 	}
 	return out
 }
@@ -280,6 +311,9 @@ func (s *session) outdated(p *autotune.Proposal) string {
 		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " were"
 	}
 	var said []string
+	if s.staleOxygen(s.madeFrom[p]) {
+		said = append(said, "The oxygen source evidence for a recording changed after this result was calculated.")
+	}
 	if len(folder) > 0 {
 		said = append(said, list(folder)+" read again from the log folder after this result was worked out.")
 	}

@@ -51,15 +51,20 @@ type slot struct {
 	Demo   bool
 	Loaded time.Time
 	// ViewOnly says why the tune can be looked at but not worked on: it
-	// names a ROM or a car the program was not made for. Empty for a tune
+	// names an unexpected ROM or car, or contains an unqualified table layout. Empty for a tune
 	// that can be worked on.
 	ViewOnly string
 }
 
 // viewOnly says why a tune can be looked at but not worked on, or "".
-func viewOnly(f *tune.File) string {
-	what := defSet.Unexpected(f)
+func viewOnly(cal *model.Cal) string {
+	what := defSet.Unexpected(cal.Tune)
 	if what == "" {
+		for _, issue := range cal.Report.Issues {
+			if issue.Kind == defs.ShapeMismatch {
+				return fmt.Sprintf("The layout of %q is unverified (%s). The file can be looked at and compared here. It cannot be edited, no analysis is run on it and no draft is written from it.", issue.MapID, issue.Message)
+			}
+		}
 		return ""
 	}
 	cars := make([]string, len(defSet.Cars))
@@ -87,6 +92,7 @@ type editGroup struct {
 	Source string        `json:"source"`
 	Time   time.Time     `json:"time"`
 	Cells  []tune.Change `json:"cells"`
+	From   []usedLog     `json:"-"`
 }
 
 type logEntry struct {
@@ -99,16 +105,19 @@ type logEntry struct {
 	// Raw holds the bytes of the file the log was read from, so that it
 	// can be read again when what one of its columns is gets set by hand.
 	// Nil for a log the program made itself, which is read as written.
-	Raw []byte
+	Raw    []byte
+	Oxygen *oxygenEvidence
 }
 
 type writtenDraft struct {
-	Path   string    `json:"path"`
-	Report string    `json:"report"`
-	SHA    string    `json:"sha256"`
-	Time   time.Time `json:"time"`
-	Cells  int       `json:"cells"`
-	data   []byte
+	Path             string    `json:"path"`
+	Report           string    `json:"report"`
+	SHA              string    `json:"sha256"`
+	Time             time.Time `json:"time"`
+	Cells            int       `json:"cells"`
+	data             []byte
+	sources          []usedLog
+	OxygenSuperseded bool `json:"oxygenSuperseded,omitempty"`
 }
 
 // session is everything the user has open. It is guarded by Server.mu.
@@ -122,8 +131,10 @@ type session struct {
 	undo, redo []editGroup
 	nextGroup  int
 
-	logs    []*logEntry
-	nextLog int
+	logs           []*logEntry
+	nextLog        int
+	oxygenSources  map[string]*oxygenEvidence
+	oxygenVersions map[string]int
 
 	proposals map[string]*autotune.Proposal
 	// runs numbers the results of the analyses, so that a request to
@@ -149,9 +160,13 @@ type session struct {
 // usedLog is a log as an analysis read it: the entry it was open under, its
 // name and the number of samples it held then.
 type usedLog struct {
-	ID      int
-	Name    string
-	Samples int
+	Added         time.Time
+	ID            int
+	Name          string
+	Samples       int
+	SHA           string
+	OxygenVersion int
+	Oxygen        *oxygenEvidence
 }
 
 // readNote is a log that was read again after a result was worked out from
@@ -192,7 +207,7 @@ func (s *session) refNow() refNote {
 // holds, and its step would be taken for one from a screen that shows the
 // draft as it is. So no number is used twice in one run of the program.
 func newSession(before *session) *session {
-	s := &session{proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{},
+	s := &session{oxygenSources: map[string]*oxygenEvidence{}, oxygenVersions: map[string]int{}, proposals: map[string]*autotune.Proposal{}, runs: map[*autotune.Proposal]int{},
 		madeFrom: map[*autotune.Proposal][]usedLog{}, readAgain: map[*autotune.Proposal][]readNote{},
 		refFor: map[*autotune.Proposal]refNote{}}
 	if before != nil {
@@ -220,7 +235,7 @@ func (s *session) loadTune(which, name string, data []byte) error {
 	if !cal.Supported() {
 		return fmt.Errorf("this tool is built for calibration %s only; the file is for %q (car %q)", defSet.Calibration, f.CalID(), f.CarID())
 	}
-	sl := &slot{File: f, Cal: cal, Name: name, SHA: sha(data), Demo: isDemo(f), Loaded: time.Now(), ViewOnly: viewOnly(f)}
+	sl := &slot{File: f, Cal: cal, Name: name, SHA: sha(data), Demo: isDemo(f), Loaded: time.Now(), ViewOnly: viewOnly(cal)}
 	switch which {
 	case "current":
 		// What belongs to the demonstration goes with it. Its reference and
@@ -912,6 +927,9 @@ func (s *session) applyProposal(module string, only map[string]map[[2]int]bool, 
 	if err != nil {
 		return nil, err
 	}
+	if len(ch) > 0 {
+		s.undo[len(s.undo)-1].From = s.madeFrom[p]
+	}
 	res.Changes = ch
 	if res.Overwritten > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d cells held a value the draft had been given since the analysis started from the current tune, by hand or by another step. They now hold the suggestion instead, as asked. Undo puts them back.", res.Overwritten))
@@ -989,6 +1007,7 @@ func (s *session) logsByID(ids []int) ([]*logdata.Log, error) {
 func (s *session) addLog(name, source, key string, l *logdata.Log, raw []byte) *logEntry {
 	s.nextLog++
 	e := &logEntry{ID: s.nextLog, Name: name, Source: source, Log: l, Added: time.Now(), Key: key, Raw: raw}
+	s.bindOxygen(e)
 	s.logs = append(s.logs, e)
 	return e
 }

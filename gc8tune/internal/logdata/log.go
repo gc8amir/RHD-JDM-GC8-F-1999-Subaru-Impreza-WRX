@@ -14,21 +14,31 @@ const StandardBaro = 101.325
 
 // Channel is one column of a log.
 type Channel struct {
-	Name     string    // column name as written in the file, without units
-	SrcUnits string    // units as written in the file
-	Key      string    // canonical key, or "" when the column is not mapped
-	Units    string    // units of Data: canonical when Key is set, else SrcUnits
-	Note     string    // conversion or assumption applied while importing
-	Derived  bool      // computed from other channels rather than read from the file
-	ByHand   bool      // what the column is read as was set by hand (Options.Mapping), not by its name
-	Data     []float64 // one value per sample; NaN when missing
+	// Conflicting wideband observations at an original timestamp, including
+	// conflicts whose other row disappears when interleaved rows are filtered.
+	timeConflict    []bool
+	Name            string    // column name as written in the file, without units
+	SrcUnits        string    // units as written in the file
+	Key             string    // canonical key, or "" when the column is not mapped
+	Units           string    // units of Data: canonical when Key is set, else SrcUnits
+	Note            string    // conversion or assumption applied while importing
+	Derived         bool      // computed from other channels rather than read from the file
+	ByHand          bool      // what the column is read as was set by hand (Options.Mapping), not by its name
+	UnverifiedScale bool      // scale inferred by magnitude (display only)
+	Data            []float64 // one value per sample; NaN when missing
 }
 
 // Log is a time series of channels sampled together.
 type Log struct {
-	Name string
-	Time []float64 // seconds from the first sample, never decreasing
-	Gap  []bool    // Gap[i] reports a discontinuity between sample i-1 and i
+	Name             string
+	SourceSHA        string    // SHA-256 of the original CSV bytes
+	SSMRecording     bool      // created from the diagnostic link
+	WidebandTune     string    // current tune SHA-256 when this sensor was verified
+	WidebandKey      string    // canonical candidate selected during verification
+	ExternalWideband bool      // verified independent external controller
+	WidebandDelay    *float64  // documented sensor and transport delay in seconds
+	Time             []float64 // seconds from the first sample, never decreasing
+	Gap              []bool    // Gap[i] reports a discontinuity between sample i-1 and i
 	// Restart[i] is set where a new recording begins at sample i (the time
 	// in the file went backwards). How long lies between sample i-1 and i
 	// is then not known, whatever Time says. Nil when there is none.
@@ -41,7 +51,10 @@ type Log struct {
 	// nothing that needs that as evidence is drawn from the log.
 	TimeEstimated bool
 
-	byKey map[string]*Channel
+	// sourceRepeats records rows that shared their time with the preceding
+	// row before coarse clocks were spread for display.
+	sourceRepeats []bool
+	byKey         map[string]*Channel
 }
 
 // Len returns the number of samples.
@@ -75,6 +88,22 @@ func (l *Log) Get(key string) []float64 {
 		return c.Data
 	}
 	return nil
+}
+
+// EvidenceIAM returns a calibrated 0..1 ignition multiplier. A scale guessed
+// from a CSV column's magnitude cannot establish full ignition authority.
+func (l *Log) EvidenceIAM() []float64 {
+	c := l.Channel(IAM)
+	if c == nil || c.Derived || c.UnverifiedScale {
+		return nil
+	}
+	// Live and synthetic channels can be built without going through CSV validation.
+	for _, v := range c.Data {
+		if v < 0 || v > 1 {
+			return nil
+		}
+	}
+	return c.Data
 }
 
 // Has reports whether the log has every listed canonical channel.
@@ -238,7 +267,12 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	if len(rows) == n || len(rows) == 0 {
 		return l, nil
 	}
-	out := &Log{Name: l.Name, Warnings: l.Warnings, TimeEstimated: l.TimeEstimated}
+	copyLog := *l
+	out := &copyLog
+	out.byKey, out.Channels, out.Restart = nil, nil, nil
+	if l.sourceRepeats != nil {
+		out.sourceRepeats = make([]bool, len(rows))
+	}
 	out.Time = make([]float64, len(rows))
 	out.Gap = make([]bool, len(rows))
 	if l.Restart != nil {
@@ -250,8 +284,14 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 			// The first row that is left is where the log starts.
 			continue
 		}
+		if out.sourceRepeats != nil {
+			out.sourceRepeats[k] = true
+		}
 		// A break anywhere since the row before is a break before this row.
 		for j := rows[k-1] + 1; j <= i; j++ {
+			if out.sourceRepeats != nil && !l.sourceRepeats[j] {
+				out.sourceRepeats[k] = false
+			}
 			if l.Gap != nil && l.Gap[j] {
 				out.Gap[k] = true
 			}
@@ -263,6 +303,12 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	for _, c := range l.Channels {
 		cc := *c
 		cc.Data = Pick(c.Data, rows)
+		if c.timeConflict != nil {
+			cc.timeConflict = make([]bool, len(rows))
+			for k, i := range rows {
+				cc.timeConflict[k] = c.timeConflict[i]
+			}
+		}
 		out.Add(&cc)
 	}
 	return out, rows
@@ -301,7 +347,7 @@ const Bridge = 0.5
 // recording the row belongs to, where there is no reading on one side, and
 // where the readings on the two sides are further apart than that.
 func (l *Log) Shifted(key string, delay float64) []float64 {
-	val, _, _ := l.shifted(key, delay)
+	val, _, _, _ := l.shifted(key, delay)
 	return val
 }
 
@@ -318,16 +364,79 @@ func (l *Log) Shifted(key string, delay float64) []float64 {
 // a recording is one of the two for at least one row, unless it was taken
 // in the first delay seconds of the recording.
 func (l *Log) ShiftedRange(key string, delay float64) (lo, hi []float64) {
-	_, lo, hi = l.shifted(key, delay)
+	_, lo, hi, _ = l.shifted(key, delay)
 	return lo, hi
 }
 
-func (l *Log) shifted(key string, delay float64) (val, lo, hi []float64) {
+// ValidLambda is the supported measurement range for correction sizing.
+func ValidLambda(v float64) bool { return v >= 0.5 && v <= 1.6 }
+
+// WidebandEvidence returns the delay-aligned value for sizing, the observed
+// range for warnings, and the leaner endpoint for qualifying a reduction.
+// Sizing and qualification need a direct reading or a bracket no wider than
+// Bridge. A lone nearby sample may warn of a problem but cannot clear a cut.
+func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float64) {
+	value, lo, hi, qualified = l.shifted(Lambda, delay)
+	for i, v := range qualified {
+		if math.IsNaN(v) || !ValidLambda(lo[i]) || !ValidLambda(hi[i]) {
+			qualified[i] = math.NaN()
+			value[i] = math.NaN()
+		}
+	}
+	return
+}
+
+// Interleaved controller and ECU rows can share a timestamp. Empty
+// peer fields are ordinary. Distinct observations at the same instant
+// have no unique measured value for sizing or proving a safe margin.
+func (l *Log) conflictingTimes(v []float64) []bool {
+	var conflict []bool
+	for start := 0; start < len(v); {
+		end := start + 1
+		for end < len(v) && (l.Gap == nil || !l.Gap[end]) && (l.Time[end] == l.Time[start] || (l.sourceRepeats != nil && l.sourceRepeats[end])) {
+			end++
+		}
+		if end > start+1 {
+			first := math.NaN()
+			for _, x := range v[start:end] {
+				if math.IsNaN(x) {
+					continue
+				}
+				if math.IsNaN(first) {
+					first = x
+					continue
+				}
+				if x != first {
+					if conflict == nil {
+						conflict = make([]bool, len(v))
+					}
+					for j := start; j < end; j++ {
+						conflict[j] = true
+					}
+					break
+				}
+			}
+		}
+		start = end
+	}
+	return conflict
+}
+
+func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float64) {
 	v := l.Get(key)
 	if v == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	n := len(v)
+	var conflict []bool
+	if key == Lambda {
+		conflict = l.Channel(key).timeConflict
+		if conflict == nil {
+			conflict = l.conflictingTimes(v)
+		}
+	}
+	agrees := func(i int) bool { return conflict == nil || !conflict[i] }
+	qualified = make([]float64, n)
 	val, lo, hi = make([]float64, n), make([]float64, n), make([]float64, n)
 	// Segment boundaries: a shifted lookup never crosses a gap.
 	segEnd := make([]int, n) // last index of the segment containing i
@@ -371,10 +480,13 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi []float64) {
 	nan := math.NaN()
 	j := 0
 	for i := 0; i < n; i++ {
-		val[i], lo[i], hi[i] = nan, nan, nan
+		val[i], lo[i], hi[i], qualified[i] = nan, nan, nan, nan
 		if delay == 0 && !math.IsNaN(v[i]) {
 			// The row's own reading, whatever the clock says.
 			val[i], lo[i], hi[i] = v[i], v[i], v[i]
+			if agrees(i) {
+				qualified[i] = v[i]
+			}
 			continue
 		}
 		t := l.Time[i] + delay
@@ -417,6 +529,9 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi []float64) {
 		if a >= 0 && l.Time[a] >= t {
 			// A reading at exactly that time.
 			val[i], lo[i], hi[i] = v[a], v[a], v[a]
+			if agrees(a) {
+				qualified[i] = v[a]
+			}
 			continue
 		}
 		if a >= 0 && (nearA || t-l.Time[a] <= Bridge) {
@@ -428,6 +543,9 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi []float64) {
 			} else {
 				lo[i], hi[i] = math.Min(lo[i], v[b]), math.Max(hi[i], v[b])
 			}
+		}
+		if a >= 0 && b >= 0 && agrees(a) && agrees(b) && l.Time[b]-l.Time[a] <= Bridge && lo[i] > 0 {
+			qualified[i] = hi[i]
 		}
 		switch {
 		case a < 0 || b < 0:
@@ -442,7 +560,7 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi []float64) {
 			val[i] = v[a] + f*(v[b]-v[a])
 		}
 	}
-	return val, lo, hi
+	return val, lo, hi, qualified
 }
 
 // derive fills in channels that can be computed from the ones present. Each
@@ -459,12 +577,15 @@ func (l *Log) derive() {
 	}
 	baro := l.Get(Baro)
 	baroAt := func(i int) float64 {
-		if baro != nil && !math.IsNaN(baro[i]) && baro[i] > 50 && baro[i] < 110 {
+		if baro == nil {
+			return StandardBaro
+		}
+		if baro[i] > 50 && baro[i] < 110 {
 			return baro[i]
 		}
-		return StandardBaro
+		return math.NaN()
 	}
-	baroNote := "logged atmospheric pressure"
+	baroNote := "logged atmospheric pressure; rows without a valid reading are blank"
 	if baro == nil {
 		baroNote = "standard atmosphere (101.3 kPa); no atmospheric pressure channel in the log"
 	}

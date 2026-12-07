@@ -6,39 +6,44 @@ import "strings"
 // on the fixed units listed with them; importers convert whatever a log file
 // uses into this vocabulary.
 const (
-	RPM          = "rpm"           // engine speed, rpm
-	Load         = "load"          // engine load, g/rev
-	MAF          = "maf"           // mass airflow, g/s
-	MAFVolts     = "maf_v"         // MAF sensor voltage, V
-	MAP          = "map"           // manifold absolute pressure, kPa
-	Boost        = "boost"         // manifold pressure relative to atmosphere, kPa
-	Baro         = "baro"          // atmospheric pressure, kPa
-	TPS          = "tps"           // throttle opening, %
-	ECT          = "ect"           // coolant temperature, °C
-	IAT          = "iat"           // intake air temperature, °C
-	Battery      = "batt"          // battery voltage, V
-	Speed        = "vss"           // vehicle speed, km/h
-	Gear         = "gear"          // gear number
-	Ignition     = "ign"           // total ignition timing, ° BTDC
-	Knock        = "knock"         // feedback knock correction, ° (negative = retard)
-	FineKnock    = "fine_knock"    // fine learning knock correction, °
-	IAM          = "iam"           // ignition advance multiplier, 0..1
-	STFT         = "stft"          // short-term fuel correction, %
-	LTFT         = "ltft"          // long-term fuel learning, %
-	Lambda       = "lambda"        // measured lambda (wideband)
-	LambdaTarget = "lambda_target" // commanded lambda
-	O2Front      = "o2"            // front narrow-band O2 sensor, V
-	InjPW        = "inj_pw"        // injector pulse width, ms
-	InjDuty      = "inj_duty"      // injector duty cycle, %
-	WGDuty       = "wg_duty"       // wastegate / boost solenoid duty, %
-	BoostTarget  = "boost_target"  // target manifold absolute pressure, kPa
-	KnockLevel   = "knock_level"   // knock sensor signal level, raw
-	WGIntegral   = "wg_integral"   // wastegate duty correction added by the boost control, %
-	WGMaxDuty    = "wg_max"        // wastegate duty ceiling in effect, %
-	IgnBase      = "ign_base"      // ignition timing from the base maps before corrections, °BTDC
-	IdleDuty     = "idle_duty"     // idle air valve duty, %
-	IdleSwitch   = "idle_sw"       // closed-throttle (idle) switch, 0/1
-	NeutralSw    = "neutral_sw"    // neutral position switch, 0/1
+	RPM                  = "rpm"                    // engine speed, rpm
+	Load                 = "load"                   // engine load, g/rev
+	MAF                  = "maf"                    // mass airflow, g/s
+	MAFVolts             = "maf_v"                  // MAF sensor voltage, V
+	MAP                  = "map"                    // manifold absolute pressure, kPa
+	Boost                = "boost"                  // manifold pressure relative to atmosphere, kPa
+	Baro                 = "baro"                   // atmospheric pressure, kPa
+	TPS                  = "tps"                    // throttle opening, %
+	ECT                  = "ect"                    // coolant temperature, °C
+	IAT                  = "iat"                    // intake air temperature, °C
+	Battery              = "batt"                   // battery voltage, V
+	Speed                = "vss"                    // vehicle speed, km/h
+	Gear                 = "gear"                   // gear number
+	Ignition             = "ign"                    // total ignition timing, ° BTDC
+	Knock                = "knock"                  // feedback knock correction, ° (negative = retard)
+	FineKnock            = "fine_knock"             // fine learning knock correction, °
+	IAM                  = "iam"                    // ignition advance multiplier, 0..1
+	STFT                 = "stft"                   // short-term fuel correction, %
+	LTFT                 = "ltft"                   // long-term fuel learning, %
+	Lambda               = "lambda"                 // measured lambda (wideband)
+	ControllerLambda     = "controller_lambda"      // named wideband controller, pending verification
+	UnspecifiedLambda    = "unspecified_lambda"     // generic or manually designated mixture reading
+	FrontLambda          = "front_af_lambda"        // ECU-converted front sensor, pending wiring and curve verification
+	DiagnosticLambda     = "ssm_front_lambda"       // unverified diagnostic A/F signal
+	LambdaTarget         = "lambda_target"          // commanded lambda
+	FrontControllerVolts = "front_controller_volts" // projectLAMBDA filtered wideband input voltage
+	O2Front              = "o2"                     // front narrow-band O2 sensor, V
+	InjPW                = "inj_pw"                 // injector pulse width, ms
+	InjDuty              = "inj_duty"               // injector duty cycle, %
+	WGDuty               = "wg_duty"                // wastegate / boost solenoid duty, %
+	BoostTarget          = "boost_target"           // target manifold absolute pressure, kPa
+	KnockLevel           = "knock_level"            // knock sensor signal level, raw
+	WGIntegral           = "wg_integral"            // wastegate duty correction added by the boost control, %
+	WGMaxDuty            = "wg_max"                 // wastegate duty ceiling in effect, %
+	IgnBase              = "ign_base"               // ignition timing from the base maps before corrections, °BTDC
+	IdleDuty             = "idle_duty"              // idle air valve duty, %
+	IdleSwitch           = "idle_sw"                // closed-throttle (idle) switch, 0/1
+	NeutralSw            = "neutral_sw"             // neutral position switch, 0/1
 )
 
 // Info describes a canonical channel.
@@ -70,7 +75,12 @@ var Known = []Info{
 	{STFT, "Fuel correction (short term)", "%"},
 	{LTFT, "Fuel learning (long term)", "%"},
 	{Lambda, "Lambda (wideband)", "λ"},
+	{ControllerLambda, "External controller lambda", "λ"},
+	{UnspecifiedLambda, "Unidentified lambda", "λ"},
+	{FrontLambda, "Front A/F sensor lambda", "λ"},
+	{DiagnosticLambda, "Diagnostic front A/F signal", "λ"},
 	{LambdaTarget, "Lambda target", "λ"},
+	{FrontControllerVolts, "Front controller input voltage (filtered)", "V"},
 	{O2Front, "Front O2 sensor", "V"},
 	{InjPW, "Injector pulse width", "ms"},
 	{InjDuty, "Injector duty cycle", "%"},
@@ -139,7 +149,11 @@ func init() {
 	alias(IAM, "iam", "ignition advance multiplier", "advance multiplier", "ignition advance multiplier 4 byte", "ignition advance multiplier 1 byte", "dynamic advance multiplier", "dam")
 	alias(STFT, "stft", "a/f correction #1", "af correction 1", "a/f correction 1", "a/f correction", "af correction", "short term fuel trim", "short term fuel trim b1", "fuel trim short term", "fuel correction", "air fuel correction 1", "air/fuel correction #1")
 	alias(LTFT, "ltft", "a/f learning #1", "af learning 1", "a/f learning 1", "a/f learning", "af learning", "long term fuel trim", "long term fuel trim b1", "fuel trim long term", "fuel learning", "air fuel learning 1", "air/fuel learning #1")
-	alias(Lambda, "lambda", "wideband", "wideband lambda", "wideband o2", "wideband a/f", "wideband afr", "afr", "a/f ratio", "air fuel ratio", "a/f sensor #1", "af sensor 1", "a/f sensor 1", "measured lambda", "lambda measured", "wbo2")
+	alias(UnspecifiedLambda, "lambda", "afr", "a/f ratio", "air fuel ratio", "measured lambda", "lambda measured", "oxygen sensor lambda", "lambda ratio")
+	// Older live recordings used the canonical display name "Lambda (wideband)".
+	alias(DiagnosticLambda, "Lambda (wideband)")
+	alias(ControllerLambda, "wideband", "wideband lambda", "wideband o2", "wideband a/f", "wideband afr", "wbo2")
+	alias(FrontLambda, "a/f sensor #1", "af sensor 1", "a/f sensor 1")
 	alias(LambdaTarget, "lambda target", "target lambda", "commanded lambda", "fuel target", "commanded fuel final", "commanded afr", "target afr", "afr target", "primary open loop map enrichment final", "final fueling base", "lambda commanded", "pe target", "power enrichment target")
 	alias(O2Front, "front o2", "front o2 sensor", "front o2 sensor #1", "o2 sensor", "o2", "front oxygen sensor", "o2 sensor #1", "front o2 voltage")
 	alias(InjPW, "injector pulse width", "ipw", "fuel injector #1 pulse width", "fuel injector 1 pulse width", "injector pw", "injection pulse width", "fuel injection #1 pulse width", "injector pulsewidth", "pulse width")
@@ -154,12 +168,13 @@ func init() {
 	alias(FineKnock, "ignition advance - fine learn", "fine learn")
 	alias(STFT, "fuel trim - short term", "fuel trim - short term #1")
 	alias(LTFT, "fuel trim - long term", "fuel trim - long term #1")
+	alias(FrontControllerVolts, "oxygen sensor voltage - front #2")
 	alias(O2Front, "oxygen sensor voltage - front", "oxygen sensor voltage - front #1")
-	alias(Lambda, "air/fuel sensor #1", "air/fuel sensor 1")
+	alias(FrontLambda, "air/fuel sensor #1", "air/fuel sensor 1")
 	// A wideband controller logged beside the ECU through that program's
 	// auxiliary input. With several sensors on one controller only the
 	// first is taken; the others stay available under their own names.
-	alias(Lambda, "lambda ratio", "oxygen sensor lambda", "aem lambda ratio", "aem lambda ratio (lambda mode)",
+	alias(ControllerLambda, "aem lambda ratio", "aem lambda ratio (lambda mode)",
 		"innovate lambda ratio 1", "innovate lambda ratio", "plx lambda ratio", "zt-2 lambda ratio")
 	alias(LambdaTarget, "power mode - fuel ratio target", "fuel ratio target")
 	alias(WGDuty, "wastegate duty cycle")

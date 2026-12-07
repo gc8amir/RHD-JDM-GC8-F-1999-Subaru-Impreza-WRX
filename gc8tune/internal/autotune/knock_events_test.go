@@ -32,7 +32,7 @@ func findingText(p *Proposal, title string) string {
 func pullCSV(t *testing.T, rows int, stamp func(i int) float64, knock func(i int) float64) *logdata.Log {
 	t.Helper()
 	var b bytes.Buffer
-	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM (0..1)\r\n")
 	for i := 0; i < rows; i++ {
 		k := ""
 		if v := knock(i); !math.IsNaN(v) {

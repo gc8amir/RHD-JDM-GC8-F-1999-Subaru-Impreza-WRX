@@ -31,6 +31,12 @@ func TestNormalizeAndAliases(t *testing.T) {
 		}
 	}
 	for _, k := range Known {
+		if k.Key == Lambda {
+			if KeyFor(k.Key) != UnspecifiedLambda || KeyFor(k.Name) != DiagnosticLambda {
+				t.Fatal("reading an exported or generic lambda heading must not certify a physical sensor")
+			}
+			continue
+		}
 		if KeyFor(k.Name) != k.Key {
 			t.Errorf("display name %q does not map back to %q", k.Name, k.Key)
 		}
@@ -86,7 +92,7 @@ func TestParseCSVConversions(t *testing.T) {
 	if got := l.Get(ECT); got == nil || !near(got[0], 90, 1e-9) {
 		t.Errorf("ect °F→°C = %v", got)
 	}
-	if got := l.Get(Lambda); got == nil || !near(got[0], 1.0, 1e-9) || !near(got[2], 0.8, 1e-9) {
+	if got := l.Get(ControllerLambda); got == nil || !near(got[0], 1.0, 1e-9) || !near(got[2], 0.8, 1e-9) {
 		t.Errorf("lambda from AFR = %v", got)
 	}
 	if got := l.Get(Knock); got == nil || got[2] != -2 {
@@ -210,8 +216,11 @@ func TestMappingOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := l.Get(Lambda); got == nil || got[1] != 0.8 {
+	if got := l.Get(UnspecifiedLambda); got == nil || got[1] != 0.8 {
 		t.Errorf("mapped lambda = %v", got)
+	}
+	if l.Has(Lambda) {
+		t.Error("manual mapping promoted an unverified reading")
 	}
 	if l.Has(RPM) {
 		t.Error("rpm should have been unmapped")
@@ -323,7 +332,7 @@ func TestLookalikeColumnsAreNotAdopted(t *testing.T) {
 	if l.Get(Knock) != nil {
 		t.Error("a knock correction column with positive values was adopted as knock retard")
 	}
-	if !warned(l, "above zero") {
+	if !warned(l, "composite SSM") {
 		t.Errorf("no warning explains why the column is not used: %v", l.Warnings)
 	}
 	kept := false
@@ -336,10 +345,10 @@ func TestLookalikeColumnsAreNotAdopted(t *testing.T) {
 		t.Error("the column should stay available under its own name, unchanged")
 	}
 
-	// The same name with values that never go positive is retard.
+	// Nonpositive values still cannot identify the signal as feedback retard.
 	l = parse("Time (s),Engine Speed (rpm),Knock Correction (deg)\r\n0,3000,0\r\n0.1,3100,-2\r\n0.2,3200,-4\r\n0.3,3300,0\r\n")
-	if k := l.Get(Knock); k == nil || k[2] != -4 {
-		t.Errorf("a knock correction column without positive values should be used as it is, got %v", k)
+	if k := l.Get(Knock); k != nil {
+		t.Errorf("an unidentified composite knock signal was adopted as feedback retard: %v", k)
 	}
 	// A "retard" column written with positive numbers is turned round, not rejected.
 	l = parse("Time (s),Engine Speed (rpm),Knock Retard (deg)\r\n0,3000,0\r\n0.1,3100,2\r\n0.2,3200,4\r\n0.3,3300,0\r\n")
@@ -348,7 +357,7 @@ func TestLookalikeColumnsAreNotAdopted(t *testing.T) {
 	}
 	// A single stray positive reading in a long log is tolerated.
 	var b strings.Builder
-	b.WriteString("Time (s),Engine Speed (rpm),Knock Correction (deg)\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Feedback Knock Correction (deg)\r\n")
 	for i := 0; i < 400; i++ {
 		v := "0"
 		if i == 200 {
@@ -416,7 +425,7 @@ func TestVendorLoggerNames(t *testing.T) {
 		{"Wastegate Duty Integral", "%", WGIntegral, 5, 5},
 		{"Boost Target", "kPa", BoostTarget, 180, 180},
 		{"Power Mode - Fuel Ratio Target", "λ", LambdaTarget, 0.78, 0.78},
-		{"Innovate Lambda Ratio 1", "λ", Lambda, 0.8, 0.8},
+		{"Innovate Lambda Ratio 1", "λ", ControllerLambda, 0.8, 0.8},
 		{"Idle Duty Cycle", "%", IdleDuty, 30, 30},
 		{"Idle Switch", "", IdleSwitch, 0, 0},
 		{"Neutral Switch", "", NeutralSw, 0, 0},
@@ -470,10 +479,13 @@ func TestVendorLoggerNames(t *testing.T) {
 		}
 	}
 	// The wideband names of the other supported controllers.
-	for _, n := range []string{"AEM Lambda Ratio", "AEM Lambda Ratio (Lambda Mode)", "PLX Lambda Ratio", "ZT-2 Lambda Ratio", "Air/Fuel Sensor #1"} {
-		if KeyFor(n) != Lambda {
+	for _, n := range []string{"AEM Lambda Ratio", "AEM Lambda Ratio (Lambda Mode)", "PLX Lambda Ratio", "ZT-2 Lambda Ratio"} {
+		if KeyFor(n) != ControllerLambda {
 			t.Errorf("%q is not recognised as a wideband reading", n)
 		}
+	}
+	if KeyFor("Air/Fuel Sensor #1") != FrontLambda {
+		t.Error("front sensor lost its distinct attribution")
 	}
 	// Further sensors of one controller are not silently taken as the first.
 	if k := KeyFor("Innovate Lambda Ratio 2"); k != "" {
@@ -491,17 +503,17 @@ func TestLinesUnderTheHeader(t *testing.T) {
 		warn      bool
 		rpmUnits  string
 	}{
-		{"blank line", "Time,RPM,Load\n\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
-		{"comment", "Time,RPM,Load\n# recorded today\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
-		{"stray word", "Time,RPM,Load\nx\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, true, ""},
-		{"short units row", "Time,RPM,Load\ns,rpm\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, true, ""},
-		{"units row", "Time,RPM,Load\ns,rpm,g/rev\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, "rpm"},
-		{"units row with a trailing comma", "Time,RPM,Load\ns,rpm,g/rev,\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, "rpm"},
-		{"trailing comma in the header only", "Time,RPM,Load,\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
-		{"trailing comma in the rows only", "Time,RPM,Load\n0.0,1000,0.5,\n0.1,1100,0.6,\n", 2, false, ""},
-		{"trailing comma everywhere", "Time,RPM,Load,\n0.0,1000,0.5,\n0.1,1100,0.6,\n", 2, false, ""},
-		{"last value empty", "Time,RPM,Load\n0.0,1000,\n0.1,1100,0.6\n", 2, false, ""},
-		{"header is the last line but one", "Time,RPM,Load\n0.0,1000,0.5\n", 1, false, ""},
+		{"blank line", "Time (s),RPM,Load\n\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
+		{"comment", "Time (s),RPM,Load\n# recorded today\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
+		{"stray word", "Time (s),RPM,Load\nx\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, true, ""},
+		{"short units row", "Time (s),RPM,Load\ns,rpm\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, true, ""},
+		{"units row", "Time (s),RPM,Load\ns,rpm,g/rev\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, "rpm"},
+		{"units row with a trailing comma", "Time (s),RPM,Load\ns,rpm,g/rev,\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, "rpm"},
+		{"trailing comma in the header only", "Time (s),RPM,Load,\n0.0,1000,0.5\n0.1,1100,0.6\n", 2, false, ""},
+		{"trailing comma in the rows only", "Time (s),RPM,Load\n0.0,1000,0.5,\n0.1,1100,0.6,\n", 2, false, ""},
+		{"trailing comma everywhere", "Time (s),RPM,Load,\n0.0,1000,0.5,\n0.1,1100,0.6,\n", 2, false, ""},
+		{"last value empty", "Time (s),RPM,Load\n0.0,1000,\n0.1,1100,0.6\n", 2, false, ""},
+		{"header is the last line but one", "Time (s),RPM,Load\n0.0,1000,0.5\n", 1, false, ""},
 	}
 	for _, c := range cases {
 		l, err := ParseCSV("x.csv", []byte(c.src), Options{})
@@ -534,7 +546,7 @@ func TestLinesUnderTheHeader(t *testing.T) {
 	}
 	// The time column is still found, and clock times still read, when only
 	// that column is kept as text.
-	l, err := ParseCSV("c.csv", []byte("Time,RPM\n\n12:00:00.0,1000\n12:00:00.5,1100\n12:00:01.0,1200\n"), Options{})
+	l, err := ParseCSV("c.csv", []byte("Time (s),RPM\n\n12:00:00.0,1000\n12:00:00.5,1100\n12:00:01.0,1200\n"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,12 +558,12 @@ func TestLinesUnderTheHeader(t *testing.T) {
 // Whatever bytes a file holds, reading it must end in a log or an error.
 func FuzzParseCSV(f *testing.F) {
 	for _, s := range []string{
-		"Time,RPM,Load\n0.0,1000,0.5\n0.1,1100,0.6\n",
-		"Time,RPM,Load\n\n0.0,1000,0.5\n",
+		"Time (s),RPM,Load\n0.0,1000,0.5\n0.1,1100,0.6\n",
+		"Time (s),RPM,Load\n\n0.0,1000,0.5\n",
 		"Time (ms);Engine Speed (rpm)\n0;1000\n100;1100\n",
 		"a\tb\n1\t2\n",
-		"Time,\"Knock, Feedback\"\ns,°\n0,0\n1,-1.4\n",
-		"Time,RPM\n12:00:00,1\n11:59:59,2\n",
+		"Time (s),\"Knock, Feedback\"\ns,°\n0,0\n1,-1.4\n",
+		"Time (s),RPM\n12:00:00,1\n11:59:59,2\n",
 		",,\n,,\n1,2,3\n",
 		"\"\n\"\"\n1,2\n",
 	} {

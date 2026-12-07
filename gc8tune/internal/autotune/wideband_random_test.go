@@ -202,7 +202,7 @@ func (lp *leanPull) logs(cal *model.Cal, lean bool) []*logdata.Log {
 		}
 		add(pc, logdata.Lambda, wb)
 	}
-	pull := columnLog("pull", pt, pc)
+	pull := nominalMixtureProtection(columnLog("pull", pt, pc))
 	if lp.form == "merged" {
 		pull = lp.merge(pull)
 	}

@@ -256,8 +256,12 @@ func (sv *Server) readAgainWith(norm string) (reread, failed []string) {
 			failed = append(failed, err.Error())
 			continue
 		}
+		if hash := e.Log.SourceSHA; hash != "" && sv.s.oxygenSources[hash] == nil && (mappedOxygen(e.Log, norm) || mappedOxygen(l, norm)) {
+			sv.s.setOxygen(hash, nil)
+		}
 		sv.s.noteReadAgain(e, true)
 		e.Log, e.Added = l, time.Now()
+		sv.s.bindOxygen(e)
 		reread = append(reread, e.Name)
 	}
 	return reread, failed
