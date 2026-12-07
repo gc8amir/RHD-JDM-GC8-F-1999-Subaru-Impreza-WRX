@@ -429,13 +429,14 @@ type connectRequest struct {
 	Reconnect bool `json:"reconnect"`
 	// Device is the Bluetooth device the page listed Port as the outgoing
 	// port of, when it did. A port Windows lists as anything else when it
-	// is to be opened is not opened (see bindIdentity).
+	// is to be opened is not opened (see bindIdentity). For the port of the
+	// link that is up, active counts instead (see connect).
 	Device string `json:"device,omitempty"`
-	// active is, for a request without Device, what Windows' records said
-	// of Port while the ECU first answered on the link this request
-	// replaces, when that link is on the same port (see connect). It
-	// stands in for Device: a window that did not choose the port, asking
-	// for other values on the link that is up, opens no other device.
+	// active is what Windows' records said of Port while the ECU first
+	// answered on the link this request replaces, when that link is on the
+	// same port (see connect). It stands in for Device: a window asking for
+	// other values on the link that is up opens no other device, whether it
+	// sends no device or another one.
 	active portIdentity
 }
 
@@ -524,12 +525,18 @@ func (sv *Server) connect(req connectRequest) error {
 			return errors.New(simNotKept)
 		}
 	}
-	if req.Device == "" && req.Port != SimPort {
+	if req.Port != SimPort {
 		// The link this request replaces, on the same port, says what the
-		// port is to be (connectRequest.active).
+		// port is to be (connectRequest.active), whatever device the
+		// window that sent it remembers for the port: a request for the
+		// port of the link that is up changes what that link reads, and
+		// another device is connected to once the link is off (Codex's
+		// review of 20:37 UTC on issue 26: a window that remembered B at
+		// A's number had B opened, and recorded, once B had that number
+		// back).
 		l.mu.Lock()
 		if c := l.cur; c != nil && l.st.State != "off" && strings.EqualFold(l.st.Port, req.Port) {
-			req.active = c.ident
+			req.active, req.Device = c.ident, ""
 		}
 		l.mu.Unlock()
 	}

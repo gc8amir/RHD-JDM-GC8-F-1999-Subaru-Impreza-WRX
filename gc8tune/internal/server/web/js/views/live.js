@@ -116,14 +116,19 @@ export default {
     // with a note. Where it chooses none, the port and its device are kept
     // as mem.unconfirmed and asked about again by the next list, until a
     // list chooses a port for them, or a port is chosen by hand or by
-    // "Find the tuner" (Codex's review of line 23ay). A chosen port that is
-    // no longer listed, and of which nothing is said, is chosen afresh, as
-    // on a page just opened (own false).
+    // "Find the tuner" (Codex's review of line 23ay). So are the port the
+    // ECU last answered on and its device, which the program remembers,
+    // where a list chooses no port for them on a page just opened
+    // (r.withheld; Codex's review of 20:37 UTC on issue 26), marked as
+    // remembered: the next list asks about them by what the program
+    // remembers, as this one did. A chosen port that is no longer listed,
+    // and of which nothing is said, is chosen afresh, as on a page just
+    // opened (own false).
     async function loadPorts(own = true) {
       const seq = ++portsSeq;
       const pick = !own ? null
         : mem.port ? (mem.port !== 'sim' ? { port: mem.port, device: mem.portDevice || '' } : null)
-        : mem.unconfirmed || null;
+        : mem.unconfirmed && !mem.unconfirmed.remembered ? mem.unconfirmed : null;
       const kept = pick ? pick.port : '';
       const device = pick ? pick.device : '';
       const query = kept ? '?port=' + encodeURIComponent(kept) + (device ? '&device=' + encodeURIComponent(device) : '') : '';
@@ -148,8 +153,13 @@ export default {
           // Bluetooth port comes next, then the one port there is.
           const real = ports.filter((p) => !p.sim);
           const outgoing = real.filter((p) => p.bluetooth === 'outgoing');
+          const w = r.withheld;
+          mem.unconfirmed = null;
           if (r.last && real.some((p) => p.name === r.last)) { mem.port = r.last; lastNote = r.lastNote || ''; }
-          else if (r.lastNote) { mem.port = ''; lastNote = r.lastNote; }
+          else if (r.lastNote) {
+            mem.port = ''; lastNote = r.lastNote;
+            if (w && w.port && w.device) mem.unconfirmed = { port: w.port, device: w.device, remembered: true };
+          }
           else if (outgoing.length === 1) mem.port = outgoing[0].name;
           else mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
         }

@@ -363,5 +363,80 @@ const outage = 'COM5, chosen on this page, was listed as the outgoing port of a 
   check(c.length === 1 && c[0].port === 'COM5' && !('device' in c[0]), 'find in the outage, then COM5 by hand: sent ' + JSON.stringify(c));
 }
 
+// Codex's review of 20:37 UTC on issue 26: a page opened afresh while
+// Windows cannot be asked. The program remembers A on COM7, chooses no
+// port, and says for which port and device it chose none (withheld). COM7
+// chosen by hand, which the list cannot say anything of, goes with A.
+const outageLast = 'The ECU last answered on COM7, the outgoing port of a Bluetooth device. Windows could not be asked now which device each port belongs to, so whether COM7 is still that device\'s cannot be checked, and no port is chosen. Choose "Look again" or "Find the tuner".';
+const movedLast = 'The ECU last answered on COM7. Windows now lists the outgoing port of the same Bluetooth device as COM9, so COM9 is chosen.';
+const withheld = { port: 'COM7', device: A };
+{
+  const { root, calls } = await mount([
+    { ports: [plain('COM7'), plain('COM9'), sim], last: '', lastNote: outageLast, withheld },
+    { ports: [out('COM7', B), out('COM9', A), sim], last: 'COM9', lastNote: 'COM7 was chosen on this page. Windows now lists the outgoing port of the same Bluetooth device as COM9, so COM9 is chosen.' },
+  ]);
+  check(chosen(root) === '' && texts(root).includes(outageLast), 'afresh in the outage: chosen ' + chosen(root));
+  await choose(root, 'COM7');
+  await press(root, 'Connect');
+  let c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM7' && c[0].device === A, 'afresh in the outage, COM7 by hand: sent ' + JSON.stringify(c));
+  await press(root, 'Look again');
+  check(lists(calls)[1] === asked('COM7', A) && chosen(root) === 'COM9', 'afresh in the outage, COM7 by hand, then: asked ' + lists(calls)[1] + ', chosen ' + chosen(root));
+}
+
+// Look again on that page asks by what the program remembers, as the page
+// did when it was opened: A is on COM9 by then, and COM9 is chosen and
+// sent with A.
+{
+  const { root, calls } = await mount([
+    { ports: [plain('COM7'), plain('COM9'), sim], last: '', lastNote: outageLast, withheld },
+    { ports: [out('COM7', B), out('COM9', A), sim], last: 'COM9', lastNote: movedLast },
+  ]);
+  await press(root, 'Look again');
+  check(lists(calls)[1] === '/api/live/ports' && chosen(root) === 'COM9' && texts(root).includes(movedLast), 'afresh, then Look again: asked ' + lists(calls)[1] + ', chosen ' + chosen(root));
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM9' && c[0].device === A, 'afresh, then Look again: sent ' + JSON.stringify(c));
+}
+
+// On that page COM9 is the first port chosen by hand: it goes without A,
+// and so does COM7 chosen after it.
+{
+  const { root, calls } = await mount([
+    { ports: [plain('COM7'), plain('COM9'), sim], last: '', lastNote: outageLast, withheld },
+  ]);
+  await choose(root, 'COM9');
+  await choose(root, 'COM7');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM7' && !('device' in c[0]), 'afresh, another port first: sent ' + JSON.stringify(c));
+}
+
+// The list says COM7 is none of Windows' Bluetooth serial ports now (a USB
+// adapter has the number): COM7 chosen by hand goes without A.
+{
+  const { root, calls } = await mount([
+    { ports: [usb('COM7'), plain('COM9'), sim], last: '', lastNote: outageLast, withheld },
+  ]);
+  await choose(root, 'COM7');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM7' && !('device' in c[0]), 'afresh, USB on the number: sent ' + JSON.stringify(c));
+}
+
+// The next list finds A on COM9, while it cannot read the records of COM7:
+// A goes with COM9, and COM7 chosen by hand then goes without A.
+{
+  const { root, calls } = await mount([
+    { ports: [plain('COM7'), plain('COM9'), sim], last: '', lastNote: outageLast, withheld },
+    { ports: [plain('COM7'), out('COM9', A), sim], last: 'COM9', lastNote: movedLast },
+  ]);
+  await press(root, 'Look again');
+  await choose(root, 'COM7');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM7' && !('device' in c[0]), 'afresh, A found on COM9, then COM7 by hand: sent ' + JSON.stringify(c));
+}
+
 process.exit(bad ? 1 : 0);
 `

@@ -26,7 +26,15 @@ func (sv *Server) hPorts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	last, lastNote := rememberedPort(choice, ports, inv)
-	writeJSON(w, 200, map[string]any{"ports": ports, "params": allParams(), "last": last, "lastNote": lastNote, "note": note})
+	out := map[string]any{"ports": ports, "params": allParams(), "last": last, "lastNote": lastNote, "note": note}
+	// The port and the device for which no port was chosen: the page sends
+	// that device with that port when the port is chosen by hand while the
+	// list cannot say what it is (Codex's review of 20:37 UTC on issue 26:
+	// on a page opened afresh, the remembered device was not sent then).
+	if last == "" && lastNote != "" && choice.device != "" {
+		out["withheld"] = map[string]string{"port": choice.port, "device": choice.device}
+	}
+	writeJSON(w, 200, out)
 }
 
 // portChoice is a port to be chosen again in the port list: the one the

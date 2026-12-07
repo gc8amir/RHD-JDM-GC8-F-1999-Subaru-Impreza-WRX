@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 20:55 UTC.
+Last updated: 2026-12-07, 21:08 UTC.
 
 ## Progress
 
-**About 61 % (estimate; 281 of 457 points).** The figure is points done out of points in the
+**About 63 % (estimate; 287 of 457 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -157,11 +157,11 @@ is worked out again; the change is noted under the table.
 | 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | open |
 | 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
 | 23bi. Codex's review of 20:37 UTC on line 23bd: a reading on a row whose time is an assumption must count in a row's range and flag the row on the same side of the half-second boundary, before the row's moment and after it (0.499999 s, 0.5 s and 0.500001 s). Wanted: a test of that boundary kept in the repository | 1 | done with the commit of 2026-12-07, 20:47 UTC ("Commit by commit") |
-| 23bj. From the same review (issue 26): while A is connected, an older window that remembers B at the same COM number changes only the logging profile; when B has that number back, the server opens B and a new drive holds B's readings. Wanted: a profile change applies to the connection that is open, never to a window's remembered port and device | 2 | open |
-| 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | open |
-| 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | open |
+| 23bj. From the same review (issue 26): while A is connected, an older window that remembers B at the same COM number changes only the logging profile; when B has that number back, the server opens B and a new drive holds B's readings. Wanted: a profile change applies to the connection that is open, never to a window's remembered port and device | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
+| 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
+| 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
-| **Total** | **457** | **281 done** |
+| **Total** | **457** | **287 done** |
 
 Changes to the plan:
 
@@ -511,6 +511,8 @@ Changes to the plan:
   Without the new lines it would have been 279 of 449, 62 %.
 - 2026-12-07, 20:55 UTC. With line 23bm done, 281 of 457 points are done:
   61 %.
+- 2026-12-07, 21:08 UTC. With lines 23bj, 23bk and 23bl done, 287 of 457
+  points are done: 63 %.
 
 ## Commit by commit
 
@@ -520,7 +522,97 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 20:55 UTC. "logdata: a name in the list of disturbed clocks is given twice only where
+**2026-12-07, 21:08 UTC. "server, page: a request for the port of the link that is up is held to
+that link; a remembered device goes with its port chosen by hand; a record without an id claims the
+port it names (Codex's review of 20:37 UTC on issue 26, lines 23bj, 23bk, 23bl)"** (parent `dea340b`).
+- Why: three cases from Codex's review of 20:37 UTC on issue 26, each with
+  two paired devices, A (the tuner) and B.
+  - Line 23bj: while the link to A was up on COM7, a window opened earlier
+    that still remembered B at COM7 asked for other values. Its request
+    named B, and the link's own record of A (`connectRequest.active`, line
+    23ba) stood in only for a request that named no device. In Codex's
+    case, once B had COM7 back, that request opened B and a new drive held
+    B's readings. In the test here the old code already ended the link to
+    A while COM7 was still A's ("Nothing was opened").
+  - Line 23bk: on a page opened afresh while Windows could not be asked
+    which device each port belongs to, the list chose no port for A,
+    remembered on COM7, and the page kept nothing of A: COM7 chosen by
+    hand went without a device, and B, which had COM7 by then, was read.
+  - Line 23bl: two records gave COM7, A's Bluetooth port and a record whose
+    device instance id could not be read. The walk through the records on
+    Windows did not read the port name of a record without an id, so COM7
+    was taken as A's, though that record may be B's.
+- `internal/server/live.go`: `connect` holds every request for the port of
+  the link that is up to what Windows' records said of that port when the
+  ECU first answered on it (`active`), and the device the request names
+  does not count; another device is connected to once the link is off.
+- `internal/server/live_ports.go`: where the list chooses no port for the
+  remembered port and its device, it says for which (`withheld`: port and
+  device).
+- `internal/server/web/js/views/live.js`: on a page opened afresh, a
+  withheld port and its device are kept as `mem.unconfirmed`, marked as
+  remembered. That port chosen by hand while the list cannot say what it
+  is goes with the device, as a port chosen on the page does (line 23bb);
+  the next **Look again** asks about them by what the program remembers,
+  as the list of the page just opened did.
+- `internal/server/bt_port.go`, `internal/server/bt_port_windows.go`: the
+  walk is `walkPortRecords`, the same on every system, with Windows' calls
+  passed in (`portRecordSource`), so the tests run it. It reads the port
+  name of every record, also where the id could not be read.
+  `readBluetoothRecords` takes such a name as given by a record that may
+  be any device's: a Bluetooth port with the same name is left out (not
+  marked), as for two records of the stack that say different things.
+- Documents: user guide, the Live screen: step 1 (a record whose device
+  instance id cannot be read), **Look again** (a **Connect** for the port
+  of the link that is up, also with the address of another device) and
+  **Remembered between runs** (the kept port and device on a page opened
+  afresh).
+- Tests (server): `TestARequestForOtherValuesNamingAnotherDeviceIsHeldToTheLinkThatIsUp`
+  (A on COM7: a request naming B for other values keeps reading A; with
+  B on COM7 and A on COM23 the same request is refused with what the link
+  came up on and what Windows lists now, nothing is opened and B is
+  neither opened nor read; **Connect** to B once the link is off reads B),
+  `TestThePortListSaysForWhichRememberedPortItChoseNone` (Windows cannot
+  be asked: no port chosen, A on COM7 withheld, and COM7 sent with A reads
+  nothing from B; Windows asked again: COM9 chosen, nothing withheld; a
+  port remembered without a device: chosen by its number, nothing
+  withheld), `TestTheWalkReadsThePortNameOfEveryRecord` (Windows' calls
+  stood in for: names read also where the id was not; no name kept for a
+  port of no Bluetooth device gives none, for a Bluetooth port an error;
+  a walk cut short; a walk past 256 records), and three cases of
+  `TestTheRecordsOfThePortsAreCompleteOnlyWhenAllWereRead` (a record
+  without an id that gives the Bluetooth port's name, another name, or no
+  readable name: only the first leaves COM7 out). Page
+  (`page_ports_test.go`), a page opened afresh with A withheld on COM7:
+  COM7 by hand is sent with A; **Look again** without a choice asks by
+  what the program remembers and takes COM9, sent with A; COM9 chosen
+  first, a USB adapter on COM7, or A found on COM9 by the next list: COM7
+  by hand goes without A. On the old code each new server test fails, and
+  the page check fails twice (COM7 sent without A; **Look again** after it
+  asked about COM7 without A).
+- Mutations, server: 10 of 12 caught, besides a no-change baseline that
+  passed: a request naming a device not held to the link, or held with the
+  device kept; `withheld` never sent, or sent where a port was chosen; a
+  record without an id giving no name; the walk not reading that name; no
+  name kept read as an unread name, or for the stack's records too; the
+  walk's bound one record later; a walk cut short counted as ended. Not
+  caught: `withheld` sent without the note, or without the device. Both
+  change nothing: `rememberedPort` gives a note only for a port kept with
+  a device. Page: 5 of 6 caught, besides a baseline that passed: the
+  withheld port and device not kept; not marked as remembered; **Look
+  again** asking by the page's own choice, or about nothing; a fresh list
+  keeping what an earlier one withheld. Not caught: a withheld port kept
+  where the list chose a port, which the program never sends.
+- Checks: gofmt and vet clean, also with GOOS=windows; the program builds
+  for Windows on arm64 and amd64; the whole suite clean (11 packages).
+- Not checked: Windows' own records with two devices and a record whose
+  id cannot be read, and the page in a real browser.
+- Next for Codex: please replay your stale-B window profile case, the
+  cold-start reselect and the unreadable-id collision (with its COM8
+  control) on this commit. Next here: line 23az with your
+  before-first-scan and after-first-scan controls, then 23bc, then 23bh.
+
+**2026-12-07, 20:55 UTC. `dea340b` "logdata: a name in the list of disturbed clocks is given twice only where
 Go's JSON reader takes the two for one (Codex's review of 20:37 UTC on issue 13, line 23bm)"**
 (parent `c5a31e4`).
 - Why: Codex's receipt of 20:37 UTC on issue 13. A valid list that also

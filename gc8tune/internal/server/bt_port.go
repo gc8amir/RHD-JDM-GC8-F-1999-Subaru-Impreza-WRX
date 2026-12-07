@@ -1,6 +1,9 @@
 package server
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // btPort is what Windows says about a COM port of its own Bluetooth serial
 // service. Pairing a device that offers a serial port gives two such ports:
@@ -86,6 +89,59 @@ type portRecord struct {
 	nameErr error
 }
 
+// maxPortDevices bounds the walk through the present ports. A walk that
+// reaches it is cut short, and what it read is incomplete.
+const maxPortDevices = 256
+
+// errTooManyPorts ends a walk through more present ports than
+// maxPortDevices.
+var errTooManyPorts = errors.New("more present ports than the walk reads")
+
+// portRecordSource is how a walk reads the records of the present ports
+// (systemBluetoothPorts on Windows): next moves to record i and says
+// whether there is one (false at the walk's normal end) or what cut the
+// walk short; id and name read the device instance id and the port name of
+// the record moved to; noName says whether an error of name says that
+// Windows keeps no port name for the device.
+type portRecordSource struct {
+	next   func(i int) (bool, error)
+	id     func() (string, error)
+	name   func() (string, error)
+	noName func(error) bool
+}
+
+// walkPortRecords reads the records of src, up to maxPortDevices, and says
+// what ended the walk (nil for its normal end). The port name of every
+// record is read, not only of those of the Bluetooth serial service, and
+// also where the record's id could not be read: a name another record
+// gives too leaves it unknown which device the port leads to
+// (readBluetoothRecords; Codex's review of 20:37 UTC on issue 26: the name
+// of a record whose id could not be read was not read, and the port of the
+// service with that name was taken as its device's). A record of no port
+// of Windows' Bluetooth stack for which Windows keeps no name gives none.
+func walkPortRecords(src portRecordSource) ([]portRecord, error) {
+	var records []portRecord
+	for i := 0; ; i++ {
+		more, err := src.next(i)
+		if err != nil {
+			return records, err
+		}
+		if !more {
+			return records, nil
+		}
+		if i == maxPortDevices {
+			return records, errTooManyPorts
+		}
+		var r portRecord
+		r.id, r.idErr = src.id()
+		r.name, r.nameErr = src.name()
+		if r.nameErr != nil && !isBluetoothInstance(r.id) && src.noName(r.nameErr) {
+			r.name, r.nameErr = "", nil
+		}
+		records = append(records, r)
+	}
+}
+
 // readBluetoothRecords sorts the records of the present ports into a
 // btInventory. end is what ended the walk through them: nil for its normal
 // end (Windows said there were no more), anything else for a walk cut
@@ -95,8 +151,9 @@ type portRecord struct {
 // does not know, a port name that could not be read, or a port of that
 // service without a port name leaves it incomplete. So does a port name
 // given to two records that say different things, where one of them is a
-// record of Windows' Bluetooth stack: whichever device the port leads to,
-// it is not known, and that port is left out. Two records of the same
+// record of Windows' Bluetooth stack, or may be one: a record whose id
+// could not be read may be any device's. Whichever device the port leads
+// to, it is not known, and that port is left out. Two records of the same
 // Bluetooth port, or two of other devices, are no such clash.
 func readBluetoothRecords(records []portRecord, end error) btInventory {
 	inv := btInventory{ports: map[string]btPort{}, known: true, complete: end == nil}
@@ -111,9 +168,23 @@ func readBluetoothRecords(records []portRecord, end error) btInventory {
 	}
 	claims := map[string]map[claim]bool{}
 	var names []string
+	add := func(name string, c claim) {
+		name = strings.ToUpper(name)
+		if claims[name] == nil {
+			claims[name] = map[claim]bool{}
+			names = append(names, name)
+		}
+		claims[name][c] = true
+	}
 	for _, r := range records {
 		if r.idErr != nil {
 			inv.complete = false
+			// Which device the record is cannot be told: the name it
+			// gives is claimed as by a record of the stack of a form not
+			// understood ("?" is no device instance id).
+			if r.nameErr == nil && r.name != "" {
+				add(r.name, claim{id: "?", stack: true})
+			}
 			continue
 		}
 		bt, ok := parseBluetoothInstance(r.id)
@@ -134,12 +205,7 @@ func readBluetoothRecords(records []portRecord, end error) btInventory {
 		if !ok {
 			c = claim{id: strings.ToUpper(r.id), stack: stack}
 		}
-		name := strings.ToUpper(r.name)
-		if claims[name] == nil {
-			claims[name] = map[claim]bool{}
-			names = append(names, name)
-		}
-		claims[name][c] = true
+		add(r.name, c)
 	}
 	for _, name := range names {
 		cs := claims[name]
