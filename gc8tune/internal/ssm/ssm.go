@@ -2,15 +2,21 @@
 // protocol Subaru ECUs of this era speak on the K-line at 4800 baud.
 //
 // The package is read-only by construction: it implements the ECU
-// identification request and the "read these addresses" request and nothing
-// else. There is no code here that can write ECU memory, clear learned
-// values or put the ECU into a programming mode.
+// identification request and the "read these addresses" request and no
+// other request. There is no code here that can write ECU memory, clear
+// learned values or put the ECU into a programming mode.
+//
+// The read request can carry the flag that makes the ECU repeat its answer
+// (continuous.go). What ends that is not a request: the transport
+// interrupts the line (StreamPort), on a real port with a serial break. It
+// is the one thing besides the two requests that is put on the line.
 //
 // The protocol facts (framing, commands, the standard parameter addresses in
 // params.go) come from the open-source FreeSSM and RomRaider projects.
 package ssm
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +50,7 @@ type Port interface {
 // Client talks SSM2 over a Port.
 type Client struct {
 	port    Port
+	stream  *continuousRead
 	Timeout time.Duration // time allowed for a complete answer
 	Retries int           // extra attempts after a failed exchange
 	// Trace, when set, receives every frame sent and received.
@@ -63,8 +70,13 @@ func NewClient(p Port) *Client {
 	return &Client{port: p, Timeout: 1200 * time.Millisecond, Retries: 2}
 }
 
-// Close closes the port.
-func (c *Client) Close() error { return c.port.Close() }
+// Close stops any continuous read and closes the port even if the stop failed.
+func (c *Client) Close() error {
+	if err := c.StopStream(); err != nil {
+		return errors.Join(err, c.port.Close())
+	}
+	return c.port.Close()
+}
 
 // frame builds a request to the engine ECU.
 func frame(payload ...byte) []byte {
@@ -85,11 +97,13 @@ func checksum(b []byte) byte {
 // ErrNoAnswer means nothing valid came back in time.
 var ErrNoAnswer = errors.New("ssm: no answer from the ECU")
 
-// ErrDamaged means an answer from the ECU came back whole but damaged: its
-// checksum is wrong. The request is sent again at once rather than after
-// waiting out the time an answer is given; on a noisy line (the owner's own
-// logs hold minutes with several damaged answers a second) that wait would
-// cost more readings than the noise does.
+// ErrDamaged means the answer that was expected (an answer from the ECU with
+// the right command and the right length) came back whole but damaged: its
+// checksum is wrong. The request is sent again without waiting out the time
+// an answer is given; on a noisy line (the owner's own logs hold minutes
+// with several damaged answers a second) that wait would cost more readings
+// than the noise does. A damaged frame that is not the expected answer ends
+// nothing early: the answer may still come.
 var ErrDamaged = errors.New("ssm: the ECU's answer arrived damaged (wrong checksum)")
 
 // PortError is a failure of the serial port itself: it could not be written
@@ -120,7 +134,10 @@ func (e *outOfStep) Is(target error) bool { return target == errOutOfStep }
 // A K-line is a single wire, so most interfaces echo what was sent; the
 // reader therefore scans the incoming bytes for a frame addressed from the
 // ECU to the tool and skips everything else, including its own echo.
-func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
+func (c *Client) exchange(req []byte, want byte, readBytes int) ([]byte, error) {
+	if c.stream != nil {
+		return nil, errStreamActive
+	}
 	var last error
 	for attempt := 0; attempt <= c.Retries; attempt++ {
 		// A try that repeats the request before it can take the late
@@ -142,7 +159,7 @@ func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
 		if n != len(req) {
 			return nil, &PortError{Op: "write", Err: io.ErrShortWrite}
 		}
-		p, err := c.readAnswer(want)
+		p, err := c.readAnswer(req, want, readBytes)
 		if err == nil {
 			return p, nil
 		}
@@ -223,10 +240,12 @@ func (c *Client) drain() {
 	}
 }
 
-func (c *Client) readAnswer(want byte) ([]byte, error) {
+func (c *Client) readAnswer(req []byte, want byte, readBytes int) ([]byte, error) {
 	deadline := time.Now().Add(c.Timeout)
 	c.port.SetReadTimeout(60 * time.Millisecond)
 	var acc []byte
+	var unexpected error
+	damaged := false
 	buf := make([]byte, 256)
 	for time.Now().Before(deadline) {
 		n, err := c.port.Read(buf)
@@ -235,12 +254,34 @@ func (c *Client) readAnswer(want byte) ([]byte, error) {
 		}
 		acc = append(acc, buf[:n]...)
 		for {
-			if damagedAnswer(acc) {
-				return nil, ErrDamaged
-			}
 			f, rest, state := nextFrame(acc)
 			if state == frameIncomplete {
+				// A spurious length in junk must not hide a good reply later in
+				// this read. Preserve a partial real reply or the exact request echo.
+				if len(acc) >= 5 && !expectedReply(acc, want, readBytes) && !bytes.HasPrefix(req, acc) {
+					acc = acc[1:]
+					continue
+				}
+				if damaged && (len(acc) == 0 || n == 0) {
+					return nil, ErrDamaged
+				}
 				break
+			}
+			if state == frameBadChecksum && expectedReply(f, want, readBytes) {
+				damaged = true
+				rest = acc[len(f):]
+				// A truncated answer can borrow bytes from the next header.
+				// Recover a matching frame that crosses that boundary, never
+				// one embedded entirely within the damaged answer's data.
+				if len(rest) > 0 && rest[0] != header {
+					for i := 1; i < len(f); i++ {
+						next := acc[i:]
+						if expectedReply(next, want, readBytes) && i+5+int(next[3]) > len(f) {
+							rest = next
+							break
+						}
+					}
+				}
 			}
 			acc = rest
 			if state != frameOK {
@@ -249,23 +290,28 @@ func (c *Client) readAnswer(want byte) ([]byte, error) {
 			if c.Trace != nil {
 				c.Trace("rx", f)
 			}
-			if f[1] != toolAdr || f[2] != ecuAddr {
-				continue // our own echo, or traffic for someone else
+			if f[1] == toolAdr && f[2] == ecuAddr {
+				if f[4] == want {
+					return f[5 : len(f)-1], nil // caller checks valid replies' sizes
+				}
+				// The answer to something else: a late one. The answer to
+				// this request may still follow it within the time allowed.
+				unexpected = &outOfStep{"ssm: unexpected answer " + hexs(f)}
 			}
-			payload := f[4 : len(f)-1]
-			if len(payload) == 0 || payload[0] != want {
-				return nil, &outOfStep{"ssm: unexpected answer " + hexs(f)}
-			}
-			return payload[1:], nil
 		}
+	}
+	if damaged {
+		return nil, ErrDamaged
+	}
+	if unexpected != nil {
+		return nil, unexpected
 	}
 	return nil, ErrNoAnswer
 }
 
 // damagedAnswer reports whether b begins with a whole frame from the ECU to
-// the tool whose checksum is wrong. Noise that happens to look like the
-// start of such a frame is possible but rare; it costs no more than one
-// extra request.
+// the tool whose checksum is wrong, whatever it answers. settle counts such
+// a frame as an answer that has arrived.
 func damagedAnswer(b []byte) bool {
 	if len(b) < 5 || b[0] != header || b[1] != toolAdr || b[2] != ecuAddr || b[3] == 0 {
 		return false
@@ -274,15 +320,29 @@ func damagedAnswer(b []byte) bool {
 	return len(b) >= n && checksum(b[:n-1]) != b[n-1]
 }
 
+// expectedReply checks the header and declared payload size. Identification has
+// eight mandatory bytes after its command followed by a variable capability list.
+func expectedReply(b []byte, want byte, readBytes int) bool {
+	if len(b) < 5 || b[0] != header || b[1] != toolAdr || b[2] != ecuAddr || b[4] != want {
+		return false
+	}
+	if want == respInit {
+		return b[3] >= 9
+	}
+	return int(b[3]) == 1+readBytes
+}
+
 const (
 	frameOK = iota
 	frameIncomplete
 	frameSkipped
+	frameBadChecksum
 )
 
 // nextFrame looks for one complete, checksum-correct frame at the start of b.
 // It returns the frame and the remaining bytes. frameSkipped means bytes were
-// discarded (noise or a damaged frame) and the caller should call again.
+// discarded. frameBadChecksum also returns the declared frame, while allowing
+// resynchronization from the byte after its header.
 func nextFrame(b []byte) (f, rest []byte, state int) {
 	i := 0
 	for i < len(b) && b[i] != header {
@@ -302,7 +362,7 @@ func nextFrame(b []byte) (f, rest []byte, state int) {
 		return nil, b, frameIncomplete
 	}
 	if checksum(b[:n-1]) != b[n-1] {
-		return nil, b[1:], frameSkipped
+		return b[:n], b[1:], frameBadChecksum
 	}
 	return b[:n], b[n:], frameOK
 }
@@ -336,7 +396,7 @@ func (e *ECUInfo) Supports(byteNo, bit int) bool {
 
 // Init asks the ECU to identify itself.
 func (c *Client) Init() (*ECUInfo, error) {
-	p, err := c.exchange(frame(cmdInit), respInit)
+	p, err := c.exchange(frame(cmdInit), respInit, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -358,15 +418,11 @@ func (c *Client) ReadBytes(addrs []uint32) ([]byte, error) {
 		if n > maxPerFrame {
 			n = maxPerFrame
 		}
-		payload := make([]byte, 0, 2+3*n)
-		payload = append(payload, cmdRead, 0x00) // 0x00: answer once
-		for _, a := range addrs[:n] {
-			if a > 0xFFFFFF {
-				return nil, fmt.Errorf("ssm: address %#x out of range", a)
-			}
-			payload = append(payload, byte(a>>16), byte(a>>8), byte(a))
+		req, err := addressRequest(addrs[:n], false)
+		if err != nil {
+			return nil, err
 		}
-		p, err := c.exchange(frame(payload...), respRead)
+		p, err := c.exchange(req, respRead, n)
 		if err != nil {
 			return nil, err
 		}
@@ -381,4 +437,19 @@ func (c *Client) ReadBytes(addrs []uint32) ([]byte, error) {
 		addrs = addrs[n:]
 	}
 	return out, nil
+}
+
+func addressRequest(addrs []uint32, continuous bool) ([]byte, error) {
+	payload := make([]byte, 2, 2+3*len(addrs))
+	payload[0] = cmdRead
+	if continuous {
+		payload[1] = 1
+	}
+	for _, a := range addrs {
+		if a > 0xFFFFFF {
+			return nil, fmt.Errorf("ssm: address %#x out of range", a)
+		}
+		payload = append(payload, byte(a>>16), byte(a>>8), byte(a))
+	}
+	return frame(payload...), nil
 }

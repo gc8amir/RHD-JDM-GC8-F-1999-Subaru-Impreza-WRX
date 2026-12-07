@@ -209,7 +209,7 @@ func (sv *Server) holdLinkLocked(stop chan struct{}, why string) {
 	cur := *l.cur
 	oldStop, ended, closePort := l.stop, l.ended, l.closePort
 	l.stop, l.ended, l.closePort = nil, nil, nil
-	l.client, l.wire = nil, nil
+	l.client, l.wire, l.acquisition = nil, nil, nil
 	now := time.Now()
 	if l.rec != nil && l.rec.lostAt.IsZero() {
 		l.rec.lostAt = now
@@ -283,15 +283,17 @@ func (sv *Server) waitToRetry(stop chan struct{}, req connectRequest, h *holding
 	return true
 }
 
-// resumeAt is called with the first reading after the link was lost,
-// before it is added: the stretch without readings is noted, and the
-// reading is where the saved log has a gap (see recordingLog).
-func (r *recording) resumeAt(now time.Time) {
+// resumeAt is called with every reading before it is added. With the first
+// one after the link was lost it notes the stretch without readings and
+// reports true: that reading is where the saved log has a gap (see addScan
+// and recordingLog).
+func (r *recording) resumeAt(now time.Time) bool {
 	if r.lostAt.IsZero() {
-		return
+		return false
 	}
-	r.outages = append(r.outages, outage{From: r.lostAt.Sub(r.start).Seconds(), To: now.Sub(r.start).Seconds(), Row: len(r.t)})
+	r.outages = append(r.outages, outage{From: r.lostAt.Sub(r.start).Seconds(), To: now.Sub(r.start).Seconds(), Row: r.samples()})
 	r.lostAt = time.Time{}
+	return true
 }
 
 // outageNote says when the link was lost during a recording, or "" when it

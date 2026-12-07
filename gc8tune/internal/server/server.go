@@ -42,6 +42,7 @@ var webFS embed.FS
 
 // Config sets up a Server.
 type Config struct {
+	ContinuousPort string                              // exact serial port selected for a manually requested parked continuous-mode test
 	DataDir        string                              // drafts and recorded logs are written below this folder
 	WatchDir       string                              // folder to look for the vendor program's logs in
 	Token          string                              // secret the browser must present; generated when empty
@@ -138,6 +139,7 @@ func New(cfg Config) (*Server, error) {
 		log.Printf("live settings not read: %v", err)
 	}
 	sv.routes()
+	go recoverLiveCaptures(cfg.DataDir)
 	go sv.watchLoop()
 	return sv, nil
 }
@@ -288,6 +290,8 @@ func (sv *Server) routes() {
 		writeJSON(w, 200, sv.live.status())
 	})
 	post("/api/live/record", sv.hRecord)
+	get("/api/live/history", sv.hRecordingHistory)
+	get("/api/live/history/download", sv.hRecordingDownload)
 	get("/api/live/codes", sv.hCodes)
 	get("/api/live/stream", sv.hStream)
 }

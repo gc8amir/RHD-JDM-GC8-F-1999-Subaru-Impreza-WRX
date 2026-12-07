@@ -3,6 +3,7 @@
 import * as api from '../api.js';
 import { h, clear, add, icon, fmtSig, fmtDuration, plural } from '../util.js';
 import { sparkline } from '../charts.js';
+import { recordingHistory } from '../recording-history.js';
 
 const HISTORY = 240;
 const hist = new Map();   // parameter id → recent values; kept while the page is open
@@ -53,8 +54,11 @@ export default {
     const page = h('div', { class: 'page' });
     host.append(page);
     const connectCard = h('div', { class: 'card' });
+    const scanAge = h('p', { id: 'live-scan-age', class: 'small' });
     const tilesHost = h('div');
     const recordCard = h('div', { class: 'card' });
+    const savedHistory = recordingHistory();
+    let lastSaved = app.state.live?.lastRecording?.saved || '';
     const codesCard = h('div', { class: 'card' });
     let ports = [];
     let tiles = [];
@@ -63,8 +67,25 @@ export default {
     let busy = false;
     let finding = false;
     let settingsNote = '';
+    let ageTimer = null;
 
     const st = () => app.state.live || { state: 'off', params: [] };
+
+    function updateSavedHistory() {
+      const saved = st().lastRecording?.saved || '';
+      if (saved && saved !== lastSaved) savedHistory.saved();
+      lastSaved = saved;
+    }
+
+    function paintScanAge() {
+      const completed = app.liveSample?.completedAtMs;
+      let text = 'Waiting for first scan';
+      if ((st().state === 'on' || st().state === 'silent') && Number.isFinite(completed)) {
+        const seconds = Math.floor(Math.max(0, Date.now() - completed) / 1000);
+        text = `Last scan completed ${seconds === 0 ? 'less than 1 s' : fmtDuration(seconds)} ago`;
+      }
+      if (scanAge.textContent !== text) scanAge.textContent = text;
+    }
 
     async function loadPorts() {
       try {
@@ -87,8 +108,9 @@ export default {
     // for this ECU last time, or the standard set; with forget it asks for
     // the standard set and forgets that choice. 'selected' reads the values
     // ticked on this page, 'all-supported' every standard value the ECU
-    // advertises.
-    async function connect(profile = mem.profile, forget = false) {
+    // advertises. With record, a recording starts with the first complete
+    // reading.
+    async function connect(profile = mem.profile, { forget = false, record: recordOnConnect = false } = {}) {
       const current = st();
       const port = current.state === 'on' || current.state === 'silent' ? current.port : mem.port;
       if (!port) { app.toast('info', 'Choose a port first.'); return; }
@@ -99,6 +121,8 @@ export default {
       const request = profile === 'all-supported'
         ? { port, profile, reconnect: mem.reconnect }
         : { port, params, unverified: mem.unverified || retainUnconfirmed, reconnect: mem.reconnect, standard: !!forget };
+      if (recordOnConnect) request.recordOnConnect = true;
+      if (mem.continuous) request.continuous = true;
       busy = true;
       drawConnect();
       const s = await app.run(() => api.post('/api/live/connect', request));
@@ -108,7 +132,7 @@ export default {
     }
 
     async function disconnect() {
-      // A recording that is still running is stopped, saved and opened first.
+      // Finish an active recording before releasing the connection.
       if (st().recording) await record(false);
       const s = await app.run(() => api.post('/api/live/disconnect'));
       if (s) app.state.live = s;
@@ -128,8 +152,10 @@ export default {
       }
       if (on) { app.state.live = r.live; drawRecord(); return; }
       app.setState(r.state);
-      if (!r.log) {
-        // nothing was kept; the program says why
+      updateSavedHistory();
+      if (r.saved && !r.log) {
+        app.toast('info', r.note || 'Recording saved. Download the CSV from Saved recordings.');
+      } else if (!r.log) {
         app.toast('info', r.note || 'The recording was not kept.');
       } else {
         const size = `${r.log.samples.toLocaleString('en-US')} samples, ${fmtDuration(r.log.duration)}`;
@@ -149,7 +175,10 @@ export default {
       const size = `${(r.samples || 0).toLocaleString('en-US')} readings`;
       let kind = 'ok';
       let text;
-      if (r.saved) text = `The last recording (${size}) was saved and is open under Logs. File: ${r.saved}`;
+      if (r.saved) {
+        kind = r.note ? 'info' : 'ok';
+        text = `The last recording (${size}) was saved to ${r.saved}. ${r.note || ''}`;
+      }
       else if (!r.name) { kind = 'info'; text = `The last recording (${size}) was not kept. ${r.note || ''}`; }
       else if (r.sim) { kind = 'info'; text = `The last recording (${size}) is open under Logs as ${r.name}. ${r.note || ''}`; }
       else { kind = 'danger'; text = `The last recording (${size}) is open under Logs as ${r.name}, but no file holds it. ${r.note || ''}`; }
@@ -211,8 +240,13 @@ export default {
       const on = s.state === 'on' || s.state === 'silent';
       // up is any state in which the link holds or wants its port.
       const up = on || s.state === 'connecting' || s.state === 'reconnecting';
+      paintScanAge();
+      if (on && ageTimer === null && !dead) ageTimer = setInterval(paintScanAge, 500);
+      if (!on && ageTimer !== null) { clearInterval(ageTimer); ageTimer = null; }
       clear(connectCard);
       const displayPort = up ? s.port : mem.port;
+      const ownTune = app.state.current && !app.state.current.demo;
+      const simBlocked = ownTune && ports.some((p) => p.name === displayPort && p.sim);
       const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; drawConnect(); } } },
         h('option', { value: '', text: 'Choose a port…', selected: !displayPort }),
         ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === displayPort })));
@@ -228,12 +262,20 @@ export default {
               mem.params?.length ? h('option', { value: 'selected', selected: mem.profile === 'selected', text: 'My selected channels' }) : null)) : null,
           h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: loadPorts } }),
           h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding, title: 'Ask every serial port to identify the ECU, and choose the one that answers. Nothing else is sent.', on: { click: findTuner } }),
-          up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : h('button', { class: 'primary', disabled: busy || finding || !mem.port, text: 'Connect', on: { click: () => connect() } })),
+          up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : [
+            h('button', { disabled: busy || finding || !mem.port, text: 'Connect', title: 'Monitor without starting a recording.', on: { click: () => connect() } }),
+            h('button', { class: 'primary', disabled: busy || finding || !mem.port || simBlocked, text: 'Connect and record',
+              title: simBlocked ? 'Simulated recordings are disabled while your own tune is open.' : 'Start recording the selected channels as soon as the ECU is identified.',
+              on: { click: () => connect(mem.profile, { record: true }) } })]),
         h('div', { class: 'row', style: { marginTop: '6px' } },
           h('label', { class: 'check small', title: 'If the Bluetooth link drops, the program keeps trying the same port for up to 5 minutes, waiting longer between attempts, and goes on with a recording that was running, with a gap where there are no readings. After the tuner has lost power, Windows can take about 20 s before it lets it connect again.' },
             h('input', { type: 'checkbox', checked: mem.reconnect, disabled: up, on: { change: (e) => { mem.reconnect = e.target.checked; } } }), 'Reconnect by itself if the link drops'),
           h('label', { class: 'check small', title: 'A few values are read from addresses taken from open-source definitions for related ECUs that could not be confirmed for this one. They may show nonsense.' },
-            h('input', { type: 'checkbox', checked: mem.unverified, disabled: up, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too')),
+            h('input', { type: 'checkbox', checked: mem.unverified, disabled: up, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too'),
+          h('label', { class: 'check small', title: 'The ECU is asked once and then keeps answering by itself, which can give more readings a second. Only for a set of values that fits one request, only on the port named with -continuous-port when the program was started, and with the car parked.' },
+            h('input', { type: 'checkbox', checked: !!mem.continuous, disabled: up, on: { change: (e) => { mem.continuous = e.target.checked; drawConnect(); } } }), 'Try continuous reads (parked)')),
+        !up && mem.continuous ? h('p', { class: 'small muted',
+          text: 'The simulated car supports this test. For a parked physical check, start gc8tune with -continuous-port followed by the exact port name. Choose channels that fit in one request.' }) : null,
         (up ? s.profile : mem.profile) === 'all-supported' ? h('p', { class: 'small muted',
           text: 'Includes every standard channel this app defines and the ECU advertises. Tuning analyses still require verified measurements.' }) : null,
         settingsNote ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: settingsNote })) : null,
@@ -244,12 +286,14 @@ export default {
           h('strong', { text: 'Requested channels omitted' }),
           h('ul', null, s.omitted.map((p) => h('li', { text: p.name + ' — ' + p.reason }))),
           !up ? h('button', { class: 'quiet small', disabled: busy || finding || !mem.port,
-            text: 'Connect using standard channels', on: { click: () => { mem.params = null; connect('standard', true); } } }) : null)) : null,
+            text: 'Connect using standard channels', on: { click: () => { mem.params = null; connect('standard', { forget: true }); } } }) : null)) : null,
         lastRecording(s),
         on ? h('dl', { class: 'kv small' },
           h('dt', { text: 'ECU firmware id' }), h('dd', null, h('code', { text: s.romId || '–' }), ' ', s.romCheck === 'match' ? h('span', { class: 'status' }, icon('ok'), s.romNote) : s.romCheck === 'mismatch' ? h('span', { class: 'status' }, icon('danger'), s.romNote) : h('span', { class: 'muted', text: s.romNote || '' })),
           h('dt', { text: 'Reading' }), h('dd', { id: 'live-rate', text: rateText(s) }),
           s.restored ? [h('dt', { text: 'Link lost and back' }), h('dd', { text: `${plural(s.restored, 'time')} since Connect` })] : null) : null,
+        on || s.state === 'connecting' ? scanAge : null,
+        on && s.acquisitionMode ? h('p', { class: 'small', text: ({ polling: 'Polling.', qualifying: 'Qualifying continuous reads.', continuous: 'Continuous reads.' }[s.acquisitionMode] || '') + (s.acquisitionNote ? ' ' + s.acquisitionNote : '') }) : null,
         on ? chooser(s) : null,
         h('details', { class: 'acc', open: !on, style: { marginTop: '10px' } },
           h('summary', null, h('b', { text: 'Connecting through the projectLAMBDA Bluetooth tuner' })),
@@ -258,15 +302,16 @@ export default {
             h('li', { text: 'Windows creates two COM ports for it. Use the one listed as "Outgoing" (Bluetooth settings → More Bluetooth settings → COM Ports), or press "Find the tuner": it asks every port to identify the ECU and chooses the one that answers. The port that answered is remembered for next time.' }),
             h('li', { text: 'Close projectLAMBDA first. Only one program can hold the port at a time; flashing and live tuning stay in projectLAMBDA.' }),
             h('li', { text: 'Choose the port above and connect.' })),
-          h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
+          h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. With "Try continuous reads" on, the read request asks the ECU to repeat its answer, and a serial break, a signal on the line that carries no data, ends that. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
           h('p', { class: 'small muted', text: 'The reading rate depends on the channels you select. After connecting, check the measured readings per second shown above.' }),
           h('p', { class: 'small muted', text: 'The diagnostic knock signal and front A/F reading are displayed for inspection. Their interpretation on this ECU is unverified, so recordings cannot supply feedback knock retard or calibrated wideband lambda. A vendor log can supply identified feedback retard and a separately verified controller can supply measured lambda.' }))]);
     }
 
     function rateText(s, sample) {
       const ms = sample?.lastPollMs ?? s.lastPollMs;
-      const elapsed = ms > 0 ? ` · last scan ${Math.round(ms)} ms` : '';
-      const requests = s.requestsPerPoll ? ` · ${plural(s.requestsPerPoll, 'request')} per scan` : '';
+      const receivingFrames = s.acquisitionMode === 'continuous' || s.acquisitionMode === 'qualifying';
+      const elapsed = ms > 0 ? ` · ${receivingFrames ? 'host read' : 'last scan'} ${Math.round(ms)} ms` : '';
+      const requests = s.acquisitionMode === 'continuous' ? ' · streamed frames' : s.acquisitionMode === 'qualifying' ? ' · qualification frames' : s.requestsPerPoll ? ` · ${plural(s.requestsPerPoll, 'request')} per scan` : '';
       return `${plural((s.params || []).length, 'value')} at ${fmtSig(sample?.rate ?? s.rate ?? 0, 2)} scans/s${requests}${elapsed} · ${(sample?.n ?? s.polls ?? 0).toLocaleString('en-US')} scans, ${plural(s.errors || 0, 'missed scan')}`;
     }
 
@@ -285,7 +330,7 @@ export default {
             text: s.profile === 'all-supported' ? 'Reading all ECU-advertised standard channels' :
               s.recording ? 'End recording and read all ECU-advertised standard channels' : 'Read all ECU-advertised standard channels',
             on: { click: () => connect('all-supported') } }),
-          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => { mem.params = null; connect('standard', true); } } })));
+          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => { mem.params = null; connect('standard', { forget: true }); } } })));
     }
 
     function drawTiles() {
@@ -310,6 +355,7 @@ export default {
     }
 
     function paintTiles() {
+      paintScanAge();
       const sample = app.liveSample;
       const s = st();
       if (!sample || !tiles.length || !s.params) return;
@@ -338,7 +384,7 @@ export default {
       const ownTune = !!cur && !cur.demo;
       const blocked = (s.sim && ownTune && !s.recording) || !on;
       const about = !s.sim
-        ? 'The recording is saved as a CSV file in the data folder and opened under Logs, where the analyses can use it like any other log. Record with the tune that is currently in the car open here.'
+        ? 'Find the complete CSV under Saved recordings. Open the tune currently in the car before recording for analysis.'
         : (ownTune
           ? 'The simulated car is not recorded while a tune of your own is open: its values are made up, and a recording would sit among your logs like a drive that happened. To try recording, choose "Try it with demonstration data" on the start page.'
           : 'A recording of the simulated car is demonstration data: it is opened under Logs, it is not saved to a file, and it is closed when you open a tune of your own.');
@@ -346,7 +392,8 @@ export default {
         h('div', { class: 'row' }, h('h3', { text: 'Record a log' }),
           s.recording ? [h('span', { class: 'status' }, h('span', { class: 'dot rec' }), 'Recording'), h('span', { id: 'live-rec', class: 'num', text: `${(s.recSamples || 0).toLocaleString('en-US')} samples` })] : null,
           h('span', { class: 'spacer' }),
-          s.recording ? h('button', { class: 'primary', text: 'Stop and open as a log', on: { click: () => record(false) } }) : h('button', { text: 'Start recording', disabled: blocked, on: { click: () => record(true) } })),
+          s.recording ? h('button', { class: 'primary', text: 'Stop recording', on: { click: () => record(false) } }) : h('button', { text: 'Start recording', disabled: blocked, on: { click: () => record(true) } })),
+        s.recError ? h('div', { class: 'notice danger', text: s.recError }) : null,
         h('p', { class: 'small muted', text: about })]);
     }
 
@@ -375,19 +422,23 @@ export default {
       drawCodes();
     }
 
-    add(page, [connectCard, tilesHost, recordCard, codesCard]);
+    add(page, [connectCard, tilesHost, recordCard, savedHistory.panel, codesCard]);
     drawAll();
     loadPorts();
 
     const off = app.onLive((kind) => {
       if (kind === 'sample') paintTiles();
-      else { if (st().state === 'off') mem.codes = null; drawAll(); }
+      else {
+        if (st().state === 'off') mem.codes = null;
+        updateSavedHistory();
+        drawAll();
+      }
     });
 
     return {
-      update() { drawRecord(); },
+      update() { updateSavedHistory(); if (st().state === 'off') drawConnect(); drawRecord(); },
       retheme() { paintTiles(); },
-      destroy() { dead = true; off(); },
+      destroy() { dead = true; clearInterval(ageTimer); off(); savedHistory.destroy(); },
     };
   },
 };

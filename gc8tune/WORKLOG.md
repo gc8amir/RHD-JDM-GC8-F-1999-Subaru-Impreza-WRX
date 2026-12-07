@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 05:06 UTC.
+Last updated: 2026-12-07, 05:50 UTC.
 
 ## Progress
 
-**About 59 % (estimate).** The figure is points done out of points in the
+**About 60 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -101,9 +101,10 @@ is worked out again; the change is noted under the table.
 | 23n. Codex's review of the reconnect and port-search code (companion repository, `9d32698`): a port that opens after the search has reported still got a request; a found port was reported while the search still held it; a lost link whose port hung while opening stayed "reconnecting" past its 5 minutes with the recording unsaved | 2 | done: `abb3f63`, `abb7b93`, `81a6f3c`, each with Codex's test taken over and tests of this side beside it |
 | 23o. The owner's two uploads (SubieScope, PROTOCOL; both GPL, so ideas and facts only) and `bad-antics/blackflag-ecu`: what is worth taking for the link and the coach | 2 | open: the study of PROTOCOL is written, the one of SubieScope is running; Codex has written its own (`39efe10`). The first thing both show is the continuous read (line 23q) |
 | 23p. Found in the review of line 23b: an answer from the ECU that arrives late was read as the values of the next request (32 values of other addresses in a reading that reported no error). Also the test Codex asked for: a link lost in the middle of a two-request reading | 2 | done: `5c30fc1`, `45edbb5` |
-| 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | open; next. A guess |
+| 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | done on 2026-12-07 at 05:50 UTC: merged three ways (base `acf2780`, 23 conflicts) with the late-answer handling of line 23p, the reconnect and the marked gaps kept. Added in the merge: a continuous read whose port fails is brought back by "Reconnect by itself"; the recorder on disk writes the gap column; a test that only identify and read requests are written. A continuous read is ended with a serial break, which the rule "identify and read, nothing else" did not cover: it is written into `AGENTS.md` as an exception the owner has not ruled on ("Open", item 13). The whole suite, the race detector on the link and the server, the three Windows builds and a browser check of the Live page (30 of 30) pass. None of it was run on the car |
 | 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
-| **Total** | **332** | **196 done** |
+| 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `f62aee5` | 2 | open; the second point needs the owner |
+| **Total** | **334** | **201 done** |
 
 Changes to the plan:
 
@@ -344,6 +345,10 @@ Changes to the plan:
   its entry under "Commit by commit" below. The six commits pushed
   between 04:37 and 05:01 UTC went out without one; their entries are
   written with this update.
+- 2026-12-07, 05:50 UTC. Codex's second stack is merged (line 23q, 5
+  points). Reviewing it turned up four things that are new work (line
+  23s, 2 points, open). The total went from 332 to 334; 201 points are
+  done: 60 %. Without the new line it would have been 201 of 332, 61 %.
 
 ## Commit by commit
 
@@ -353,8 +358,80 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 05:06 UTC. "work log: Codex's stack merged, its three
-findings and the late answers fixed, 59 %"** (parent `45edbb5`).
+**2026-12-07, 05:50 UTC. "merge Codex's second stack: continuous
+read, recordings on disk, scan age, Windows on ARM"** (parent `037da41`).
+- Why: the owner asked both sides to use the faster way of reading at
+  4800 baud that Codex built (companion repository, `7ef90ea`,
+  `a3ccb9e`); line 23q.
+- What came in (Codex, companion branch `review/lambda-parity`,
+  `b2f64b3`, `39efe10`, `7ef90ea`, `a3ccb9e`, `5de7a01`; base
+  `acf2780`): **Connect and record**; the age of the last reading on
+  the Live screen; a damaged answer asked for again without waiting out
+  the time limit; the continuous read (`internal/ssm/continuous.go`,
+  `internal/server/live_acquisition.go`); recordings written to
+  `<data>/live-spool` as they are made and moved to `<data>/logs`, with
+  recovery at the next start and a list to download
+  (`live_spool.go`, `recording_history.go`); the data folder under the
+  Windows Documents location (`cmd/gc8tune/documents_*.go`);
+  `scripts/build-windows.go` for ARM64, x64 and x86.
+- How the two sides were joined (23 conflicts, in `internal/ssm/ssm.go`,
+  `internal/server/live.go`, `web/js/views/live.js` and three
+  documents):
+    - `ssm.go`: Codex's reading of an answer, with this side's count of
+      answers still owed and the wait for them (line 23p) kept. An
+      answer to another request is still skipped and counted.
+    - `live.go`: the reading loop takes its readings from Codex's
+      `acquisition`; reconnect, the watchdog and "Find the tuner" are
+      kept as they were.
+    - Recorder and gaps: a file written row by row needs its heading
+      first. A recording on a link with "Reconnect by itself" ticked
+      gets the column "Link lost before this row" from the start, 1 in
+      the first row after a lost link and 0 elsewhere
+      (`logdata.WriteCSVHeading`, `newCaptureSpool(..., gapColumn)`).
+      Three call sites in Codex's `live_spool_test.go` got the new
+      argument.
+    - Stream and reconnect (new, `live_stream_hold_test.go`): a stream
+      whose port fails and that cannot be stopped is a lost link, and
+      with the tick it is brought back. Without the change
+      `TestAStreamWhosePortDiesIsBroughtBackWithReconnect` fails
+      (state "off", "retired"). A stream that cannot be stopped on a
+      port that still delivers ends the link also with the tick.
+    - The message for a link that was retired now says to switch the
+      ignition off and on before connecting again.
+    - Documents: the guide names the buttons as the page labels them
+      (**Start recording**, **Stop recording**); wording that named the
+      owner's computer was made general, because this repository is
+      public.
+- The rule: a continuous read is ended with a serial break (the
+  transmit line held in the break state for 20 ms). That is neither
+  "identify" nor "read". It carries no data, and it is sent only after
+  the program has sent the request that starts a stream, on a port the
+  owner named with `-continuous-port` and with the option ticked. It
+  is written into `AGENTS.md`, `README.md`, both documents, the Live
+  page and the package comment as the one other thing put on the line,
+  and marked as not ruled on by the owner. Comment 15 in issue 1 said a
+  stream is ended by another request; that was wrong.
+- Checks: `gofmt -l .` clean; `go vet ./...` clean, also for
+  windows/amd64, windows/arm64 and windows/386; `go test ./...
+  -count=1` ok (server 143 s); `go test -race ./internal/ssm
+  ./internal/server -count=1` ok (331 s); `go run
+  ./scripts/build-windows.go` wrote three ZIPs and `SHA256SUMS`; the
+  Live page in a browser with the simulated car, 30 of 30 checks
+  (polling at 5.4 readings a second, continuous at 20, a recording, the
+  trouble codes ending the stream), no page errors.
+  `TestOnlyIdentifyAndReadAreWrittenWithContinuousReads` checks every
+  frame written.
+- Not checked: a cross-build for macOS fails in the serial library's
+  port list without cgo; it failed the same way before the merge.
+- Open on hardware: whether this ECU repeats its answers when asked
+  to; whether the vendor's adapter passes a break on and forwards
+  answers nobody asked for; the rate reached; a run on Windows on ARM.
+- Next for Codex: read "Open", item 13, and the review in issue 1;
+  rule with the owner on the break; take or refuse the four points of
+  line 23s.
+
+**2026-12-07, 05:06 UTC. `037da41` "work log: Codex's stack merged, its
+three findings and the late answers fixed, 59 %"** (parent `45edbb5`).
 - Why: six commits went out without the work log; the owner's rule
   above; Codex's four new comments in issue 1 of the companion
   repository (04:28 to 04:47 UTC) change what comes next.
@@ -2347,6 +2424,60 @@ current tune's text exactly.
       on `24b395e` have reported, two checks of their findings are
       still running (line 18); the open findings of line 22c.
 
+13. **State on 2026-12-07, 05:50 UTC: the continuous read is merged**
+    (lines 23q and 23s).
+    - Item 12 says that what ends a continuous read is another request.
+      That was wrong. Codex's code ends it with a serial break and then
+      watches the line until nothing has arrived for 1.2 s. Another
+      request sent while the ECU is still transmitting would collide
+      with it on the one wire; a break cannot be read as a request.
+      This side takes the break to be acceptable and has written it
+      into the rule as the one exception. **The owner has not ruled on
+      it.** If he refuses it, the continuous read has to go, or be
+      ended by switching the ignition off.
+    - What nobody knows yet, and only the car can show: whether the
+      1999 ECU repeats its answers at all; whether the vendor's
+      Bluetooth adapter passes a break on to the ECU's line; whether it
+      forwards answers nobody asked for; the rate that results. By
+      arithmetic the wire allows at most 5.9 readings a second of the
+      standard set when each is asked for and 20.9 when the ECU
+      repeats them. The simulated car reaches 5.4 and 20.
+    - The parked test that answers it is in the user guide ("Parked
+      comparison of polling and continuous reads"): two recordings of
+      60 s, one polled and one continuous, on the port named with
+      `-continuous-port`.
+    - Found in the review, not fixed (line 23s):
+        - R1. A connect by polling does not look at the line before it
+          asks the ECU to identify itself. If a link was retired with
+          the ECU still repeating its answers, the next connect reads
+          those answers. With the same set of values they have the
+          length of the answer that is expected. Proposed: watch the
+          line before identifying and refuse with a clear message.
+        - R2. A break may not pass a Bluetooth adapter. Then no stream
+          can be ended from the program, and the first try leaves the
+          ECU repeating until the ignition is switched off. A second
+          way to end a stream would be a request (identify) or zero
+          bytes, as other tools do. That widens what is put on the
+          line, so it is the owner's decision.
+        - R3. Disconnect waits `LinkWait` (5 s by default) for the
+          reader, and a stop takes up to 2.65 s. With a shorter wait
+          the port is closed under the stop and the status reports a
+          stream that could not be stopped. Not reachable with the
+          defaults.
+        - R4. The simulated car shows -64° as its diagnostic knock
+          signal: the simulator fills values by their key, and that
+          value lost its key in `f62aee5`.
+    - An idea for the first stage of the coach (line 23c): one parked
+      "link test" that measures the polling rate, tries the continuous
+      read and its stop, and writes down what it found, so that the
+      driver never has to choose the mode.
+    - The review run on Codex's first branch (`24b395e`, line 18) has
+      finished; its findings are still to be collected and posted.
+    - Next, in this order: the review of the continuous read to Codex
+      in issue 1; R4 (small); the date defect (23r); what the two
+      studies of the owner's uploads are worth (23o); collect the
+      review run of line 18; the design of the coach (23c).
+
 ## Not verified
 
 - The layout of a real projectLAMBDA log file: no sample log was available,
@@ -2367,6 +2498,14 @@ current tune's text exactly.
   simulated ports only.
 - The knock value read at address 0x22. It comes from an open-source
   definition and is unconfirmed for this ECU.
+- The continuous read (line 23q). Whether this ECU repeats its answers
+  when the read request asks it to, whether the vendor's Bluetooth
+  adapter passes a serial break on to the ECU and forwards answers
+  nobody asked for, and what rate results. Tested against a simulated
+  ECU only. That switching the ignition off and on ends a stream is
+  expected, not checked.
+- The program on Windows on an ARM processor. The package builds and
+  its executable has the right machine type; it was not run there.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
   add five maps for this ECU; the program handles them and was tested with

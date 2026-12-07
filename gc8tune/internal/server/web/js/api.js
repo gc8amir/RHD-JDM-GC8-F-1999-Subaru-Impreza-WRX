@@ -44,3 +44,4 @@ export const streamURL = () => `/api/live/stream?t=${encodeURIComponent(token)}`
 // A written draft is named by the SHA-256 of its file, never by its place in
 // a list: the link then gives that file or nothing.
 export const downloadURL = (sha256) => `/api/draft/download?sha=${encodeURIComponent(sha256)}&t=${encodeURIComponent(token)}`;
+export const recordingDownloadURL = (name) => `/api/live/history/download?name=${encodeURIComponent(name)}&t=${encodeURIComponent(token)}`;

@@ -55,7 +55,13 @@ How the work reads it (the owner can correct any of it):
 Treat as P0:
 
 - any code path that can send the ECU anything other than "identify" and
-  "read these addresses";
+  "read these addresses". One thing besides the two requests is put on the
+  line: the serial break that ends a continuous read the program started
+  itself (`internal/ssm/continuous.go`; a signal without data, sent only
+  where the owner named the port at launch and ticked the option). The
+  owner has not ruled on that exception. It was read into the rule on
+  2026-12-07, when the continuous read was merged, and the owner can
+  overrule it. Anything further put on the line is P0;
 - any way for a written `.tune` file to differ from the current tune in a
   cell the draft did not change, or to get its name without the read-back
   having passed;

@@ -63,6 +63,7 @@ func TestAllSupportedUsesThisECUAndRecordsItsChannels(t *testing.T) {
 		request := map[string]any{"port": "COM7"}
 		if tc.profile != "" {
 			request["profile"] = tc.profile
+			request["recordOnConnect"] = true
 		}
 		a.must("POST", "/api/live/connect", request, nil)
 		waitForPolls(t, a, 2)
@@ -82,10 +83,25 @@ func TestAllSupportedUsesThisECUAndRecordsItsChannels(t *testing.T) {
 		if status.RequestsPerPoll != plan.Requests() || status.LastPollMS <= 0 {
 			t.Fatalf("profile %q, thin %v: got %d requests per poll and %.3f ms; want %d requests and measured time", tc.profile, tc.thin, status.RequestsPerPoll, status.LastPollMS, plan.Requests())
 		}
-		a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+		if tc.profile == "" {
+			if status.Recording {
+				t.Fatal("reconnecting without recordOnConnect started a recording")
+			}
+			a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+		} else if !status.Recording || status.RecSamples != status.Polls || status.LastRecording != nil {
+			t.Fatalf("record-on-connect missed a scan or carried an earlier outcome: %+v", status)
+		}
 		waitForPolls(t, a, 3)
 		var recording recordResult
 		a.must("POST", "/api/live/record", map[string]any{"on": false}, &recording)
+		if tc.profile != "" {
+			waitForPolls(t, a, 1)
+			var monitor liveStatus
+			a.must("GET", "/api/live/status", nil, &monitor)
+			if monitor.Recording || monitor.LastRecording == nil || monitor.LastRecording.Saved != recording.Saved {
+				t.Fatalf("manual Stop did not leave the link monitoring: %+v", monitor)
+			}
+		}
 		data, err := os.ReadFile(recording.Saved)
 		if err != nil {
 			t.Fatal(err)
@@ -120,10 +136,16 @@ func TestAllSupportedUsesThisECUAndRecordsItsChannels(t *testing.T) {
 	empty := ssm.NewSimECU()
 	empty.Caps = nil
 	next <- empty
-	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "profile": "all-supported"}, nil)
+	previous := a.sv.live.status().LastRecording
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "profile": "all-supported", "recordOnConnect": true}, nil)
 	st := waitLink(t, a, "empty ECU capability reply", func(st linkStatus) bool { return st.State == "off" && st.Error != "" })
 	if len(st.Params) != 0 || st.Polls != 0 || !strings.Contains(st.Error, "did not advertise") {
 		t.Fatalf("empty capability reply: %+v", st)
+	}
+	var failed liveStatus
+	a.must("GET", "/api/live/status", nil, &failed)
+	if failed.Recording || previous == nil || failed.LastRecording == nil || *failed.LastRecording != *previous {
+		t.Fatalf("an unusable plan changed the recording outcome: %+v", failed)
 	}
 	// Manual selection can still opt into the separate display-only IAM
 	// definition. The Live status retains its unverified label and empty key.

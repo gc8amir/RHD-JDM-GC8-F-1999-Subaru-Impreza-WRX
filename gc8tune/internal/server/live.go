@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -52,22 +53,37 @@ type portInfo struct {
 // which of the tuner's two ports is the outgoing one ("Find the tuner" asks
 // them, see live_find.go).
 func (sv *Server) listPorts() []portInfo {
-	var out []portInfo
 	if sv.cfg.ListPorts != nil {
-		for _, n := range sv.cfg.ListPorts() {
-			out = append(out, portInfo{Name: n})
+		return availablePorts(nil, sv.cfg.ListPorts())
+	}
+	details, detailErr := enumerator.GetDetailedPortsList()
+	var names []string
+	// Windows exposes registered COM names and device descriptions through
+	// separate APIs. A successful description lookup can omit a paired port.
+	if detailErr != nil || runtime.GOOS == "windows" {
+		names, _ = serial.GetPortsList()
+	}
+	return availablePorts(details, names)
+}
+
+func availablePorts(details []*enumerator.PortDetails, names []string) []portInfo {
+	var out []portInfo
+	seen := make(map[string]bool)
+	for _, d := range details {
+		if d.Name == "" || seen[d.Name] {
+			continue
 		}
-	} else if det, err := enumerator.GetDetailedPortsList(); err == nil {
-		for _, d := range det {
-			p := portInfo{Name: d.Name, Detail: strings.TrimSpace(d.Product)}
-			if d.IsUSB {
-				p.Detail = strings.TrimSpace(fmt.Sprintf("USB %s:%s %s", d.VID, d.PID, d.Product))
-			}
-			out = append(out, p)
+		p := portInfo{Name: d.Name, Detail: strings.TrimSpace(d.Product)}
+		if d.IsUSB {
+			p.Detail = strings.TrimSpace(fmt.Sprintf("USB %s:%s %s", d.VID, d.PID, d.Product))
 		}
-	} else if names, err := serial.GetPortsList(); err == nil {
-		for _, n := range names {
-			out = append(out, portInfo{Name: n})
+		out = append(out, p)
+		seen[p.Name] = true
+	}
+	for _, name := range names {
+		if name != "" && !seen[name] {
+			out = append(out, portInfo{Name: name})
+			seen[name] = true
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -104,25 +120,28 @@ type omittedLiveParam struct {
 }
 
 type liveStatus struct {
-	State      string             `json:"state"`             // off, connecting, on, silent, reconnecting
-	Profile    string             `json:"profile,omitempty"` // the profile asked for: "" or "all-supported"
-	Port       string             `json:"port"`
-	Sim        bool               `json:"sim"`
-	Error      string             `json:"error,omitempty"`
-	ROMID      string             `json:"romId,omitempty"`
-	SSMID      string             `json:"ssmId,omitempty"`
-	ROMCheck   string             `json:"romCheck,omitempty"` // match, mismatch, none
-	ROMNote    string             `json:"romNote,omitempty"`
-	Params     []liveParam        `json:"params"`            // being read
-	Available  []liveParam        `json:"available"`         // what the ECU says it supports, and the unconfirmed definitions
-	Omitted    []omittedLiveParam `json:"omitted,omitempty"` // asked for by id and not read, each with the reason
-	Rate       float64            `json:"rate"`              // readings per second
-	Polls      int                `json:"polls"`
-	Errors     int                `json:"errors"`
-	Recording  bool               `json:"recording"`
-	RecSamples int                `json:"recSamples"`
-	RecSeconds float64            `json:"recSeconds"`
-	CodeFormat bool               `json:"codeFormat"` // trouble codes can be decoded
+	AcquisitionMode string             `json:"acquisitionMode,omitempty"` // polling, qualifying, continuous, stopped
+	AcquisitionNote string             `json:"acquisitionNote,omitempty"`
+	State           string             `json:"state"`             // off, connecting, on, silent, reconnecting
+	Profile         string             `json:"profile,omitempty"` // the profile asked for: "" or "all-supported"
+	Port            string             `json:"port"`
+	Sim             bool               `json:"sim"`
+	Error           string             `json:"error,omitempty"`
+	ROMID           string             `json:"romId,omitempty"`
+	SSMID           string             `json:"ssmId,omitempty"`
+	ROMCheck        string             `json:"romCheck,omitempty"` // match, mismatch, none
+	ROMNote         string             `json:"romNote,omitempty"`
+	Params          []liveParam        `json:"params"`            // being read
+	Available       []liveParam        `json:"available"`         // what the ECU says it supports, and the unconfirmed definitions
+	Omitted         []omittedLiveParam `json:"omitted,omitempty"` // asked for by id and not read, each with the reason
+	Rate            float64            `json:"rate"`              // readings per second
+	Polls           int                `json:"polls"`
+	Errors          int                `json:"errors"`
+	Recording       bool               `json:"recording"`
+	RecSamples      int                `json:"recSamples"`
+	RecSeconds      float64            `json:"recSeconds"`
+	RecError        string             `json:"recError,omitempty"` // the recording can no longer be written
+	CodeFormat      bool               `json:"codeFormat"`         // trouble codes can be decoded
 	// Reconnect says that the link reconnects by itself when its port
 	// fails or stops answering (see live_hold.go).
 	Reconnect bool `json:"reconnect,omitempty"`
@@ -142,7 +161,7 @@ type liveStatus struct {
 
 // lastRecording is the outcome of a recording.
 type lastRecording struct {
-	Name    string `json:"name,omitempty"`  // as listed under Logs; empty when it was not kept
+	Name    string `json:"name,omitempty"`  // analysis or history filename; empty when no capture was kept
 	Samples int    `json:"samples"`         // readings in it
 	Saved   string `json:"saved,omitempty"` // the file that holds it, when one was written
 	Note    string `json:"note,omitempty"`  // why no file holds it, or why it was not kept
@@ -160,6 +179,7 @@ type recording struct {
 	// that ended with the link back (see live_hold.go).
 	lostAt  time.Time
 	outages []outage
+	spool   *captureSpool // real link recordings append directly to disk
 }
 
 // wireLock is the lock of one link's port: one request on the wire at a time.
@@ -192,10 +212,14 @@ type live struct {
 	ended  chan struct{}
 	subs   map[chan []byte]bool
 	rec    *recording
+	// recNumber identifies the most recent start, including while its file is being saved.
+	recNumber uint64
 	// wire is the lock of the current link's port. Every link has a lock of
 	// its own: a request of a link that was given up, stuck on a port that
 	// does not come back, holds up nothing of the link connected after it.
-	wire wireLock
+	wire              wireLock
+	acquisition       *acquisition
+	interruptionError string // guarded by mu; carried through an explicit disconnect
 	// closePort closes the port of the current link, once. Disconnect uses
 	// it when the link's reader does not let go of the port in time.
 	closePort func()
@@ -214,6 +238,7 @@ type live struct {
 	cur *linkInfo
 	// restored counts the times the link came back by itself since Connect.
 	restored int
+	ownTune  bool // the open tune belongs to the owner, so simulator recordings are blocked
 }
 
 func newLive() *live {
@@ -235,7 +260,10 @@ func (l *live) status() liveStatus {
 	}
 	if l.rec != nil {
 		st.Recording = true
-		st.RecSamples = len(l.rec.t)
+		st.RecSamples = l.rec.samples()
+		if l.rec.spool != nil && l.rec.spool.fault != nil {
+			st.RecError = l.rec.spool.fault.Error()
+		}
 		st.RecSeconds = time.Since(l.rec.start).Seconds()
 	}
 	st.LastRecording = l.lastRec
@@ -273,10 +301,13 @@ func (l *live) unsubscribe(ch chan []byte) {
 }
 
 type connectRequest struct {
+	Continuous bool     `json:"continuous"` // try the continuous read (see live_acquisition.go)
 	Port       string   `json:"port"`
 	Profile    string   `json:"profile"`
 	Params     []string `json:"params"`
 	Unverified bool     `json:"unverified"`
+	// RecordOnConnect starts a recording with the first complete reading.
+	RecordOnConnect bool `json:"recordOnConnect"`
 	// Standard asks for the standard set of values, and forgets the values
 	// chosen for this ECU before (see live_settings.go).
 	Standard bool `json:"standard"`
@@ -301,30 +332,22 @@ func romCheck(ecu, tuneROM string, open bool) (string, string) {
 	return "mismatch", fmt.Sprintf("The ECU reports firmware id %s; the open tune is for %s. Do not assume this tune belongs to this ECU.", got, want)
 }
 
-// setTune tells the link which tune is open as the current tune (nil for
-// none). While a link is up, a status event goes out with the comparison
-// against that tune, so that every window shows it.
-func (l *live) setTune(f *tune.File) {
+// showTune passes the current tune to the live link while the session lock
+// is held. Every window sees the new ROM comparison when the link is up.
+func (sv *Server) showTune() {
+	l := sv.live
+	current := sv.s.current
 	l.mu.Lock()
-	l.tuneROM, l.tuneOpen = "", f != nil
-	if f != nil {
-		l.tuneROM = f.RomID()
+	l.tuneROM, l.tuneOpen = "", current != nil
+	l.ownTune = current != nil && !current.Demo
+	if current != nil {
+		l.tuneROM = current.File.RomID()
 	}
 	up := l.st.State == "on" || l.st.State == "silent"
 	l.mu.Unlock()
 	if up {
 		l.publish("status", l.status())
 	}
-}
-
-// showTune passes the current tune to the live link. It is called with the
-// session lock held by every request that opens or replaces the current tune.
-func (sv *Server) showTune() {
-	var f *tune.File
-	if sv.s.current != nil {
-		f = sv.s.current.File
-	}
-	sv.live.setTune(f)
 }
 
 // connect opens the port and starts reading in the background.
@@ -348,8 +371,16 @@ func (sv *Server) connect(req connectRequest) error {
 	}
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
-	sv.disconnectLocked()
 	l := sv.live
+	if req.RecordOnConnect && req.Port == SimPort {
+		l.mu.Lock()
+		blocked := l.ownTune
+		l.mu.Unlock()
+		if blocked {
+			return errors.New(simNotKept)
+		}
+	}
+	sv.disconnectLocked()
 	l.mu.Lock()
 	l.restored = 0
 	l.mu.Unlock()
@@ -404,7 +435,7 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, d
 		d.closeNow()
 		return "", true
 	}
-	d.client = ssm.NewClient(port)
+	d.client = ssm.NewClient(candidatePort(port, req.Port, sv.cfg.ContinuousPort))
 	for try := 0; try < 3 && d.info == nil; try++ {
 		select {
 		case <-stop:
@@ -476,7 +507,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				return
 			}
 			l.st = liveStatus{State: "off", Port: req.Port, Profile: req.Profile, Error: msg, Omitted: omitted}
-			l.client, l.cur = nil, nil
+			l.client, l.cur, l.acquisition = nil, nil, nil
 			l.mu.Unlock()
 			l.publish("status", l.status())
 		}
@@ -485,20 +516,12 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		// because with the link off the page offers no way to stop it.
 		endWith := func(msg string) {
 			fail(msg)
-			l.mu.Lock()
-			recording := current() && l.rec != nil
-			l.mu.Unlock()
-			if recording {
-				func() {
-					defer func() {
-						if v := recover(); v != nil {
-							log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
-						}
-					}()
-					sv.stopRecording()
-				}()
-				l.publish("status", l.status())
-			}
+			defer func() {
+				if v := recover(); v != nil {
+					log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
+				}
+			}()
+			sv.stopLinkRecording(stop)
 		}
 		var d dialed
 		// This loop runs on its own, outside any request. A fault in it
@@ -615,6 +638,8 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		for _, p := range ssm.Available(info, true) {
 			st.Available = append(st.Available, paramView(p))
 		}
+		source := newAcquisition(client, plan, req.Continuous)
+		st.AcquisitionMode, st.AcquisitionNote = source.mode, source.note
 		wire := newWireLock()
 		l.mu.Lock()
 		if !current() {
@@ -622,13 +647,32 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			closeNow()
 			return
 		}
+		// A different tune may have been opened during identification.
+		if hold == nil && req.RecordOnConnect && st.Sim && l.ownTune {
+			l.mu.Unlock()
+			closeNow()
+			fail(simNotKept)
+			return
+		}
 		if hold != nil {
 			l.restored++
 		}
 		st.Restored = l.restored
 		st.RequestsPerPoll = plan.Requests()
-		l.st, l.client, l.info, l.plan, l.wire = st, client, info, plan, wire
+		l.st, l.client, l.info, l.plan, l.wire, l.acquisition = st, client, info, plan, wire, source
 		l.cur = &linkInfo{req: req, romID: info.ROMID, params: ids}
+		l.interruptionError = ""
+		// "Connect and record" starts a recording with the link. A link
+		// that came back goes on with the recording that was running, and
+		// starts none.
+		if hold == nil && req.RecordOnConnect {
+			if err := sv.armRecordingLocked(); err != nil {
+				l.mu.Unlock()
+				closeNow()
+				fail(err.Error())
+				return
+			}
+		}
 		l.mu.Unlock()
 		startupTimer.Stop()
 		holdTimer.Stop()
@@ -646,6 +690,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 
 		start := time.Now()
 		lastPoll := start
+		var cadence streamCadence
 		misses := 0
 		// Readings in a row that failed on the port itself (see
 		// portFaultLimit).
@@ -654,6 +699,14 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		closePort := func() {
 			wire.lock()
 			defer wire.unlock()
+			if err := source.stop("Disconnected."); err != nil {
+				log.Printf("closing %s: %v", req.Port, err)
+				l.mu.Lock()
+				if l.acquisition == source {
+					l.interruptionError = err.Error()
+				}
+				l.mu.Unlock()
+			}
 			closeNow()
 		}
 		// A request can stop coming back (a write to a port whose
@@ -712,14 +765,44 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			turn.Add(1)
 			// The lock is released on the way out whatever happens inside,
 			// so a fault while reading cannot leave the link locked.
-			var pollStart time.Time
-			vals, err := func() ([]float64, error) {
+			var readDuration time.Duration
+			var mode, modeNote string
+			var fatal error
+			var portLost *ssm.PortError
+			vals, now, err := func() ([]float64, time.Time, error) {
 				wire.lock()
 				defer wire.unlock()
-				pollStart = time.Now()
-				return client.Poll(plan)
+				select {
+				case <-stop:
+					return nil, time.Time{}, errors.New("link closed")
+				default:
+				}
+				pollStart := time.Now()
+				values, at, readErr := source.next()
+				readDuration = time.Since(pollStart)
+				mode, modeNote, fatal, portLost = source.mode, source.note, source.fatal, source.portLost
+				return values, at, readErr
 			}()
-			now := time.Now()
+			if fatal != nil {
+				// A continuous read that could not be ended retires the
+				// link: nothing more may be asked on a line that may still
+				// carry answers. Where the port itself failed, that is a
+				// lost link like any other, and with Reconnect it is
+				// brought back (see live_hold.go); a new link checks the
+				// line anew. Where the port still delivers and the ECU
+				// could not be made to stop, bringing the link back would
+				// only start the same again, so the link ends.
+				if portLost != nil && req.Reconnect {
+					why := fmt.Sprintf("the serial port %s stopped working during continuous reading (%v)", req.Port, portLost.Err)
+					sv.markLost(stop, why)
+					closePort()
+					go sv.holdLink(stop, why)
+					return
+				}
+				endWith(fatal.Error())
+				closePort()
+				return
+			}
 			// What this reading does to the status is worked out with the
 			// lock held, and the lock is released on the way out whatever
 			// happens inside.
@@ -731,6 +814,12 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				if !current() {
 					return false, false
 				}
+				modeChanged := l.st.AcquisitionMode != mode || l.st.AcquisitionNote != modeNote
+				if mode != l.st.AcquisitionMode {
+					cadence = streamCadence{}
+					l.st.Rate = 0
+				}
+				l.st.AcquisitionMode, l.st.AcquisitionNote = mode, modeNote
 				if err != nil {
 					l.st.Errors++
 					misses++
@@ -748,14 +837,18 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 						l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying. If the readings do not come back with the ignition on, disconnect and connect again."
 						return true, true
 					}
-					return true, false
+					return true, modeChanged
 				}
-				recovered := l.st.State == "silent"
+				recovered := l.st.State == "silent" || modeChanged
 				misses, portFaults = 0, 0
 				l.st.State, l.st.Error = "on", ""
 				l.st.Polls++
-				l.st.LastPollMS = now.Sub(pollStart).Seconds() * 1000
-				if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
+				l.st.LastPollMS = readDuration.Seconds() * 1000
+				if mode == "continuous" || mode == "qualifying" {
+					if hz, ready := cadence.observe(now); ready {
+						l.st.Rate = hz
+					}
+				} else if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
 					inst := 1 / dt
 					if l.st.Rate == 0 {
 						l.st.Rate = inst
@@ -767,16 +860,12 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				l.last, l.lastAt = vals, now
 				recN := 0
 				if l.rec != nil {
-					if len(vals) == len(l.rec.cols) {
-						l.rec.resumeAt(now)
-						l.rec.t = append(l.rec.t, now.Sub(l.rec.start).Seconds())
-						for i := range vals {
-							l.rec.cols[i] = append(l.rec.cols[i], vals[i])
-						}
-					}
-					recN = len(l.rec.t)
+					if l.rec.addScan(now, vals) {
+						recovered = true
+					} // publish first storage fault
+					recN = l.rec.samples()
 				}
-				sample = map[string]any{"t": now.Sub(start).Seconds(), "v": Floats(vals), "n": l.st.Polls, "rate": l.st.Rate, "lastPollMs": l.st.LastPollMS, "rec": recN}
+				sample = map[string]any{"t": now.Sub(start).Seconds(), "completedAtMs": now.UnixMilli(), "v": Floats(vals), "n": l.st.Polls, "rate": l.st.Rate, "lastPollMs": l.st.LastPollMS, "rec": recN}
 				return true, recovered
 			}()
 			if !mine {
@@ -847,8 +936,7 @@ func (l *live) expireStartup(stop chan struct{}, port string) {
 }
 
 // disconnect stops reading and closes the port. A recording that is still
-// running is kept: it is saved and opened as a log, as if it had been
-// stopped by hand. (One with fewer than two readings holds nothing to keep.)
+// running is finalized just as it would be on a manual Stop.
 func (sv *Server) disconnect() {
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
@@ -915,11 +1003,15 @@ func (sv *Server) endLinkLocked(port, why string) {
 		sv.stopRecording()
 	}
 	l.mu.Lock()
+	if why == "" && l.interruptionError != "" {
+		why, port = l.interruptionError, l.st.Port
+	}
+	l.interruptionError = ""
 	l.st = liveStatus{State: "off"}
 	if why != "" {
 		l.st.Port, l.st.Error = port, why
 	}
-	l.client, l.wire, l.rec, l.cur = nil, nil, nil, nil
+	l.client, l.wire, l.rec, l.cur, l.acquisition = nil, nil, nil, nil, nil
 	l.mu.Unlock()
 	l.publish("status", l.status())
 }
@@ -937,42 +1029,81 @@ const simLogNote = "Recorded from the built-in simulated car, not from an ECU: e
 // simNotSaved is what the page is told in place of a file name.
 const simNotSaved = "It came from the simulated car, so it is demonstration data: it is not saved to a file, and it is closed when a tune of your own is opened."
 
-// ownTune reports whether the current tune is one of the owner's, as
-// opposed to none or the demonstration.
-func (sv *Server) ownTune() bool {
-	sv.mu.Lock()
-	defer sv.mu.Unlock()
-	return sv.s.current != nil && !sv.s.current.Demo
-}
-
-// startRecording begins a recording of the values being read. The simulated
-// car is not recorded while a tune of the owner's is open.
-func (sv *Server) startRecording() error {
-	if sv.live.status().Sim && sv.ownTune() {
-		return errors.New(simNotKept)
-	}
-	return sv.live.startRecording()
-}
-
 // startRecording begins a recording. Every window is told by a status event,
 // so that each of them offers "Stop" from then on.
-func (l *live) startRecording() error {
+func (sv *Server) startRecording() error {
+	l := sv.live
 	l.mu.Lock()
-	if l.st.State != "on" && l.st.State != "silent" {
+	if l.stop == nil || (l.st.State != "on" && l.st.State != "silent") {
 		l.mu.Unlock()
 		return errors.New("connect first")
+	}
+	if l.st.Sim && l.ownTune {
+		l.mu.Unlock()
+		return errors.New(simNotKept)
 	}
 	if l.rec != nil {
 		l.mu.Unlock()
 		return errors.New("already recording")
 	}
-	r := &recording{start: time.Now(), sim: l.st.Sim, params: l.plan.Params}
-	r.cols = make([][]float64, len(r.params))
-	l.rec = r
-	l.lastRec = nil
+	err := sv.armRecordingLocked()
 	l.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	l.publish("status", l.status())
 	return nil
+}
+
+// armRecordingLocked starts the normal recorder on the identified link's
+// exact polling plan. Both manual Start and record-on-connect use it.
+func (sv *Server) armRecordingLocked() error {
+	l := sv.live
+	r := &recording{start: time.Now(), sim: l.st.Sim, params: l.plan.Params}
+	if r.sim {
+		r.cols = make([][]float64, len(r.params))
+	} else {
+		var err error
+		// A link that reconnects by itself can lose readings in the middle
+		// of a recording; its file has a column that marks where.
+		r.spool, err = newCaptureSpool(sv.cfg.DataDir, r.start, r.params, l.st.Reconnect)
+		if err != nil {
+			return fmt.Errorf("cannot start a disk recording: %w", err)
+		}
+	}
+	l.rec = r
+	l.recNumber++
+	l.lastRec = nil
+	return nil
+}
+
+func (r *recording) samples() int {
+	if r.spool != nil {
+		return r.spool.rows
+	}
+	return len(r.t)
+}
+
+// addScan reports a new storage fault so every open window receives it.
+func (r *recording) addScan(at time.Time, vals []float64) bool {
+	// Several frames can arrive in one driver read before manual Record.
+	if at.Before(r.start) || len(vals) != len(r.params) {
+		return false
+	}
+	gap := r.resumeAt(at)
+	stamp := at.Sub(r.start).Seconds()
+	if r.spool != nil {
+		if r.spool.fault == nil {
+			r.spool.fault = r.spool.append(stamp, vals, gap)
+			return r.spool.fault != nil
+		}
+		return false
+	}
+	r.t = append(r.t, stamp)
+	for i, value := range vals {
+		r.cols[i] = append(r.cols[i], value)
+	}
+	return false
 }
 
 // recordingLog turns a finished recording into a log in this tool's CSV
@@ -981,7 +1112,8 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 	if len(r.t) < 2 {
 		return nil, errors.New("the recording holds no readings")
 	}
-	lg := &logdata.Log{Name: name, SSMRecording: true, Time: r.t, Gap: make([]bool, len(r.t))}
+	lg := captureLayout(r.params)
+	lg.Name, lg.Time, lg.Gap = name, r.t, make([]bool, len(r.t))
 	// Where the link was lost the log has a gap, however short the
 	// stretch: the file marks it, so that it is a gap whenever the log is
 	// opened again.
@@ -990,12 +1122,8 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 			lg.Gap[o.Row] = true
 		}
 	}
-	for i, p := range r.params {
-		ch := &logdata.Channel{Name: p.Name, Units: p.Units, SrcUnits: p.Units, Data: r.cols[i]}
-		if info, ok := logdata.InfoFor(p.Key); ok {
-			ch.Name, ch.Key = info.Name, p.Key
-		}
-		lg.Add(ch)
+	for i, ch := range lg.Channels {
+		ch.Data = r.cols[i]
 	}
 	var buf bytes.Buffer
 	if err := logdata.WriteCSV(&buf, lg); err != nil {
@@ -1017,32 +1145,55 @@ var errNotRecording = errors.New("not recording")
 // closed, when no page is there to show an answer. A status event tells
 // every window that the recording has ended.
 //
-// A recording stopped before it held two readings has nothing to keep. That
-// is said in the note; it is not an error, because the recording has ended
-// all the same.
+// Real disk recordings retain even a single complete scan. Opening a log in
+// the analysis session requires two scans and enough room for the whole CSV.
 func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
+	return sv.stopLinkRecording(nil)
+}
+
+// With a link token, a retiring worker may stop only its own recorder.
+func (sv *Server) stopLinkRecording(stop chan struct{}) (e *logEntry, saved, note string, err error) {
 	l := sv.live
 	l.mu.Lock()
+	if stop != nil && l.stop != stop {
+		l.mu.Unlock()
+		return nil, "", "", errNotRecording
+	}
+	number := l.recNumber
 	r := l.rec
 	l.rec = nil
 	l.mu.Unlock()
 	if r == nil {
 		return nil, "", "", errNotRecording
 	}
-	if len(r.t) < 2 {
-		note = fmt.Sprintf("It was stopped after %d reading(s), before it held the two a log needs, so there was nothing to keep.", len(r.t))
+	n := r.samples()
+	if n == 0 || (r.spool == nil && n < 2) {
+		note = fmt.Sprintf("It was stopped after %d reading(s), before it held the two a log needs, so there was nothing to keep.", n)
+		if r.spool != nil {
+			if r.spool.fault != nil {
+				note = "No complete reading was saved: " + r.spool.fault.Error()
+			}
+			if discardErr := r.spool.discard(); discardErr != nil {
+				note += " " + discardErr.Error()
+			}
+		}
 	} else {
 		e, saved, note, err = sv.endRecording(r)
 	}
-	out := &lastRecording{Samples: len(r.t), Saved: saved, Note: note, Sim: r.sim}
+	out := &lastRecording{Samples: n, Saved: saved, Note: note, Sim: r.sim}
+	if saved != "" {
+		out.Name = filepath.Base(saved)
+	}
 	if e != nil {
 		out.Name = e.Name
 	}
 	if err != nil {
-		out.Note = "The recording could not be kept: " + err.Error()
+		out.Note = err.Error()
 	}
 	l.mu.Lock()
-	l.lastRec = out
+	if l.recNumber == number {
+		l.lastRec = out
+	}
 	l.mu.Unlock()
 	l.publish("status", l.status())
 	switch {
@@ -1055,72 +1206,37 @@ func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
 	return e, saved, note, err
 }
 
-// saveNewFile writes data to a file that must not exist yet. Part of a
-// recording is not a recording: a file that could only be written in part
-// is taken away again rather than left to be mistaken for the drive.
-func saveNewFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = writeTo(f, data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(path)
-	}
-	return err
-}
-
-// writeTo writes to a file. A variable so that a test can make it fail.
+// writeTo writes settings and the completion receipt. Tests inject a storage
+// fault or a slow final save without changing the serial poll path.
 var writeTo = func(f *os.File, data []byte) (int, error) { return f.Write(data) }
 
-// endRecording saves a finished recording and opens it as a log.
-func (sv *Server) endRecording(r *recording) (e *logEntry, saved, note string, err error) {
+func (sv *Server) endRecording(r *recording) (*logEntry, string, string, error) {
 	if r.sim {
 		return sv.keepSimRecording(r)
 	}
-	dir := filepath.Join(sv.cfg.DataDir, "logs")
-	mkErr := os.MkdirAll(dir, 0o755)
-	// One file per recording: a second recording begun within the same
-	// second gets a number after its name and replaces nothing.
-	stem := "live_" + r.start.Format("20060102-150405")
-	name := stem + ".csv"
-	for i := 2; i < 1000; i++ {
-		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
-			break
+	// A preassembled recording can also be supplied by an in-process caller.
+	if r.spool == nil {
+		s, err := newCaptureSpool(sv.cfg.DataDir, r.start, r.params, len(r.outages) > 0)
+		if err != nil {
+			return nil, "", "", err
 		}
-		name = fmt.Sprintf("%s-%d.csv", stem, i)
-	}
-	data, err := recordingLog(r, name)
-	if err != nil {
-		return nil, "", "", err
-	}
-	path := filepath.Join(dir, name)
-	saved = path
-	saveErr := mkErr
-	if saveErr == nil {
-		saveErr = saveNewFile(path, data)
-	}
-	if saveErr != nil {
-		// The readings are still worth having: the log is opened from
-		// memory, and the owner is told that no file holds it.
-		saved = ""
-		note = fmt.Sprintf("It could NOT be saved to a file (%v). It is open under Logs for now and is lost when the program ends.", saveErr)
-	}
-	sv.mu.Lock()
-	defer sv.mu.Unlock()
-	e, err = sv.s.importLog(name, "live", path, data)
-	if err == nil && e != nil && e.Log != nil {
-		if n := outageNote(r); n != "" {
-			e.Log.Warnings = append(e.Log.Warnings, n)
+		r.spool = s
+		after := map[int]bool{}
+		for _, o := range r.outages {
+			after[o.Row] = true
 		}
-		if saveErr != nil {
-			e.Log.Warnings = append(e.Log.Warnings, "This recording could not be saved to a file. It is lost when the program ends.")
+		row := make([]float64, len(r.params))
+		for i, stamp := range r.t {
+			for j := range row {
+				row[j] = r.cols[j][i]
+			}
+			if err := s.append(stamp, row, i > 0 && after[i]); err != nil {
+				s.fault = err
+				break
+			}
 		}
 	}
-	return e, saved, note, err
+	return sv.finishCapture(r.spool, outageNote(r))
 }
 
 // keepSimRecording deals with a recording of the simulated car. It is
@@ -1154,7 +1270,7 @@ func (sv *Server) keepSimRecording(r *recording) (*logEntry, string, string, err
 // the answer says so.
 func (l *live) readCodes(wait time.Duration) ([]ssm.Code, error) {
 	l.mu.Lock()
-	client, info, state, wire := l.client, l.info, l.st.State, l.wire
+	client, info, state, wire, source := l.client, l.info, l.st.State, l.wire, l.acquisition
 	l.mu.Unlock()
 	if client == nil || wire == nil || state == "off" || state == "connecting" {
 		return nil, errors.New("connect first")
@@ -1163,5 +1279,26 @@ func (l *live) readCodes(wait time.Duration) ([]ssm.Code, error) {
 		return nil, fmt.Errorf("The trouble codes were not read: the request before them has not come back from the ECU after %s. The tuner may have lost its connection; disconnect and connect again.", wait)
 	}
 	defer wire.unlock()
-	return client.ReadCodes(info)
+	current := func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.client == client && l.stop != nil
+	}
+	changed := errors.New("the connection changed while reading trouble codes")
+	if !current() {
+		return nil, changed
+	}
+	if source != nil {
+		if err := source.stop("Using polling after the trouble-code request."); err != nil {
+			return nil, err
+		}
+		if !current() {
+			return nil, changed
+		}
+	}
+	codes, err := client.ReadCodes(info)
+	if !current() {
+		return nil, changed
+	}
+	return codes, err
 }

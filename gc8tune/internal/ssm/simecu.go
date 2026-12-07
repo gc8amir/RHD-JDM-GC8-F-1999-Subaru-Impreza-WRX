@@ -1,6 +1,7 @@
 package ssm
 
 import (
+	"io"
 	"math"
 	"sync"
 	"time"
@@ -35,11 +36,13 @@ type SimECU struct {
 	// Requests counts valid requests answered.
 	Requests int
 
-	in      []byte
-	out     []byte
-	outAt   time.Time // when the first byte of out becomes readable
-	timeout time.Duration
-	closed  bool
+	in       []byte
+	out      []byte
+	outAt    time.Time // when the first byte of out becomes readable
+	repeat   []byte    // fixed read request repeated until the simulated interrupt
+	repeatAt time.Time
+	timeout  time.Duration
+	closed   bool
 }
 
 // NewSimECU returns an ECU that identifies as the AE481 and supports every
@@ -88,7 +91,20 @@ func (e *SimECU) SetReadTimeout(d time.Duration) error {
 func (e *SimECU) Close() error {
 	e.mu.Lock()
 	e.closed = true
+	e.repeat = nil
 	e.mu.Unlock()
+	return nil
+}
+
+// InterruptStream simulates the adapter physically stopping the ECU's
+// repeats. Bytes already in transit remain available to the quiet check.
+func (e *SimECU) InterruptStream() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return io.ErrClosedPipe
+	}
+	e.repeat = nil
 	return nil
 }
 
@@ -96,6 +112,9 @@ func (e *SimECU) Close() error {
 func (e *SimECU) Write(p []byte) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closed {
+		return 0, io.ErrClosedPipe
+	}
 	e.in = append(e.in, p...)
 	if len(e.out) == 0 {
 		e.outAt = time.Now()
@@ -112,23 +131,30 @@ func (e *SimECU) Write(p []byte) (int, error) {
 		if state != frameOK || f[1] != ecuAddr || e.Mute {
 			continue
 		}
-		ans := e.answer(f[4 : len(f)-1])
+		req := f[4 : len(f)-1]
+		ans := e.answer(req)
 		if ans == nil {
 			e.Refused++
 			continue
 		}
 		e.Requests++
-		r := make([]byte, 0, len(ans)+5)
-		r = append(r, header, toolAdr, ecuAddr, byte(len(ans)))
-		r = append(r, ans...)
-		sum := checksum(r)
-		if e.Garble > 0 {
-			e.Garble--
-			sum ^= 0x55
+		e.queueAnswer(ans)
+		if req[0] == cmdRead && req[1] == 1 {
+			e.repeat = append([]byte(nil), req...)
+			e.repeatAt = time.Now().Add(40 * time.Millisecond)
 		}
-		e.out = append(e.out, append(r, sum)...)
 	}
 	return len(p), nil
+}
+
+func (e *SimECU) queueAnswer(ans []byte) {
+	r := append([]byte{header, toolAdr, ecuAddr, byte(len(ans))}, ans...)
+	sum := checksum(r)
+	if e.Garble > 0 {
+		e.Garble--
+		sum ^= 0x55
+	}
+	e.out = append(e.out, append(r, sum)...)
 }
 
 func (e *SimECU) answer(req []byte) []byte {
@@ -138,7 +164,7 @@ func (e *SimECU) answer(req []byte) []byte {
 		a = append(a, e.SSMID[:]...)
 		a = append(a, e.ROMID[:]...)
 		return append(a, e.Caps...)
-	case len(req) >= 5 && req[0] == cmdRead && (len(req)-2)%3 == 0:
+	case len(req) >= 5 && req[0] == cmdRead && req[1] <= 1 && (len(req)-2)%3 == 0:
 		if e.Refresh != nil {
 			e.Refresh(e.Mem)
 		}
@@ -157,6 +183,15 @@ func (e *SimECU) Read(p []byte) (int, error) {
 	deadline := time.Now().Add(e.readTimeout())
 	for {
 		e.mu.Lock()
+		if e.closed {
+			e.mu.Unlock()
+			return 0, io.ErrClosedPipe
+		}
+		if len(e.out) == 0 && e.repeat != nil && !e.Mute && !time.Now().Before(e.repeatAt) {
+			e.outAt = time.Now()
+			e.queueAnswer(e.answer(e.repeat))
+			e.repeatAt = e.outAt.Add(40 * time.Millisecond)
+		}
 		n := len(e.out)
 		if e.RealTime {
 			// 4800 baud, 10 bits per byte: 480 bytes a second.
@@ -175,9 +210,8 @@ func (e *SimECU) Read(p []byte) (int, error) {
 			e.mu.Unlock()
 			return n, nil
 		}
-		closed := e.closed
 		e.mu.Unlock()
-		if closed || !time.Now().Before(deadline) {
+		if !time.Now().Before(deadline) {
 			return 0, nil
 		}
 		time.Sleep(2 * time.Millisecond)

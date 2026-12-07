@@ -1,0 +1,231 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+const recordingPageSize = 25
+
+// Only finalized recorder filenames belong in the history. A numeric suffix
+// distinguishes recordings started in the same second.
+var finalRecordingName = regexp.MustCompile(`^live_[0-9]{8}-[0-9]{6}(-(recovered|interrupted))?(-[1-9][0-9]*)?\.csv$`)
+
+type recordingFile struct {
+	Name     string    `json:"name"`
+	Bytes    int64     `json:"bytes"`
+	Modified time.Time `json:"modified"`
+}
+
+type recordingPage struct {
+	Recordings []recordingFile `json:"recordings"`
+	Newer      string          `json:"newer,omitempty"`
+	Older      string          `json:"older,omitempty"`
+}
+
+// Anchor both the directory and file opens. An alias named "logs" would
+// expose a different directory, even if the entry happened to be inside DataDir.
+func openRecordingDirectory(dataDir string) (*os.Root, error) {
+	data, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer data.Close()
+	listed, err := data.Lstat("logs")
+	if err != nil {
+		return nil, err
+	}
+	if !listed.IsDir() {
+		return nil, fs.ErrPermission
+	}
+	dir, err := data.OpenRoot("logs")
+	if err != nil {
+		return nil, err
+	}
+	actual, err := dir.Stat(".")
+	if err != nil || !os.SameFile(listed, actual) {
+		dir.Close()
+		return nil, fs.ErrPermission
+	}
+	return dir, nil
+}
+
+func compareRecordingNames(a, b string) int {
+	// The timestamp is fixed width. Within one timestamp a longer numeric
+	// suffix is greater (so capture 10 sorts after capture 9).
+	const prefix = len("live_20060102-150405")
+	if n := strings.Compare(a[:prefix], b[:prefix]); n != 0 {
+		return n
+	}
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(a, b)
+}
+
+func listRecordingPage(ctx context.Context, dir *os.Root, before, after string) (recordingPage, error) {
+	page := recordingPage{Recordings: []recordingFile{}}
+	stream, err := dir.Open(".")
+	if err != nil {
+		return page, err
+	}
+	defer stream.Close()
+	// Keep only the 25 candidates nearest to the supplied boundary. The
+	// next request can use that boundary even if a newer capture arrived.
+	items := make([]recordingFile, 0, recordingPageSize+1)
+	var hasNewer, hasOlder bool
+	for {
+		if err := ctx.Err(); err != nil {
+			return page, err
+		}
+		entries, readErr := stream.ReadDir(128)
+		for _, e := range entries {
+			name := e.Name()
+			if !e.Type().IsRegular() || !finalRecordingName.MatchString(name) {
+				continue
+			}
+			if before != "" && compareRecordingNames(name, before) >= 0 {
+				hasNewer = true
+				continue
+			}
+			if after != "" && compareRecordingNames(name, after) <= 0 {
+				hasOlder = true
+				continue
+			}
+			i := sort.Search(len(items), func(i int) bool {
+				n := compareRecordingNames(items[i].Name, name)
+				if after != "" {
+					return n >= 0
+				}
+				return n <= 0
+			})
+			if len(items) == recordingPageSize {
+				if after != "" {
+					hasNewer = true
+				} else {
+					hasOlder = true
+				}
+				if i == len(items) {
+					continue
+				}
+			}
+			info, err := dir.Lstat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return page, err
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			items = slices.Insert(items, i, recordingFile{Name: name, Bytes: info.Size(), Modified: info.ModTime()})
+			if len(items) > recordingPageSize {
+				items = items[:recordingPageSize]
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return page, readErr
+		}
+	}
+	if after != "" {
+		slices.Reverse(items)
+	}
+	if len(items) > 0 {
+		page.Recordings = items
+		if hasNewer {
+			page.Newer = items[0].Name
+		}
+		if hasOlder {
+			page.Older = items[len(items)-1].Name
+		}
+	}
+	return page, nil
+}
+
+func recordingReadError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		fail(w, http.StatusNotFound, "The saved recording could not be found.")
+	case errors.Is(err, fs.ErrPermission):
+		fail(w, http.StatusForbidden, "Access to the saved recordings folder was denied.")
+	default:
+		fail(w, http.StatusInternalServerError, fmt.Sprintf("Could not read the saved recordings: %v", err))
+	}
+}
+
+func (sv *Server) hRecordingHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	before, after := q.Get("before"), q.Get("after")
+	if (before != "" && after != "") || (before != "" && !finalRecordingName.MatchString(before)) || (after != "" && !finalRecordingName.MatchString(after)) {
+		fail(w, http.StatusBadRequest, "Use one valid recording filename as the page boundary.")
+		return
+	}
+	dir, err := openRecordingDirectory(sv.cfg.DataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		writeJSON(w, 200, recordingPage{Recordings: []recordingFile{}})
+		return
+	}
+	if err != nil {
+		recordingReadError(w, err)
+		return
+	}
+	defer dir.Close()
+	page, err := listRecordingPage(r.Context(), dir, before, after)
+	if err != nil {
+		recordingReadError(w, err)
+		return
+	}
+	writeJSON(w, 200, page)
+}
+
+func (sv *Server) hRecordingDownload(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if !finalRecordingName.MatchString(name) {
+		fail(w, http.StatusBadRequest, "Choose a filename from Saved recordings.")
+		return
+	}
+	dir, err := openRecordingDirectory(sv.cfg.DataDir)
+	if err != nil {
+		recordingReadError(w, err)
+		return
+	}
+	defer dir.Close()
+	listed, err := dir.Lstat(name)
+	if err != nil {
+		recordingReadError(w, err)
+		return
+	}
+	if !listed.Mode().IsRegular() {
+		recordingReadError(w, fs.ErrNotExist)
+		return
+	}
+	file, err := dir.Open(name)
+	if err != nil {
+		recordingReadError(w, err)
+		return
+	}
+	defer file.Close()
+	actual, err := file.Stat()
+	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(listed, actual) {
+		recordingReadError(w, fs.ErrNotExist)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, actual.ModTime(), file)
+}

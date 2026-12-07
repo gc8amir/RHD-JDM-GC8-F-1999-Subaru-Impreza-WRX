@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -26,22 +27,24 @@ import (
 
 func main() {
 	home, _ := os.UserHomeDir()
-	docs := filepath.Join(home, "Documents")
+	oldDocs := filepath.Join(home, "Documents")
+	docs := documentsFolder(oldDocs)
 	var (
-		addr      = flag.String("addr", "127.0.0.1:0", "address to listen on; must be a loopback address (port 0 picks a free port)")
-		dataDir   = flag.String("data", filepath.Join(docs, "gc8tune"), "folder for draft tunes and recorded logs")
-		watchDir  = flag.String("logs", filepath.Join(docs, "projectLAMBDA", "Data Logs"), "folder to look for projectLAMBDA data logs in")
-		noBrowser = flag.Bool("no-browser", false, "do not open the browser; print the address instead")
-		token     = flag.String("token", "", "access token for the page (generated when empty)")
-		version   = flag.Bool("version", false, "print the version and exit")
-		webDir    = flag.String("web", "", "serve the page from this folder instead of the built-in copy (for working on the page itself)")
+		continuousPort = flag.String("continuous-port", "", "exact serial port for a parked continuous-read test with BREAK, also requires opt-in on the Live page")
+		addr           = flag.String("addr", "127.0.0.1:0", "address to listen on; must be a loopback address (port 0 picks a free port)")
+		dataDir        = flag.String("data", defaultSubfolder(docs, oldDocs, "gc8tune"), "folder for draft tunes and recorded logs")
+		watchDir       = flag.String("logs", defaultSubfolder(docs, oldDocs, filepath.Join("projectLAMBDA", "Data Logs")), "folder to look for projectLAMBDA data logs in")
+		noBrowser      = flag.Bool("no-browser", false, "do not open the browser; print the address instead")
+		token          = flag.String("token", "", "access token for the page (generated when empty)")
+		version        = flag.Bool("version", false, "print the version and exit")
+		webDir         = flag.String("web", "", "serve the page from this folder instead of the built-in copy (for working on the page itself)")
 	)
 	flag.Parse()
 	if *version {
 		fmt.Println("gc8tune", server.Version)
 		return
 	}
-	if err := run(*addr, *dataDir, *watchDir, *token, *webDir, *noBrowser); err != nil {
+	if err := run(*addr, *dataDir, *watchDir, *token, *webDir, *noBrowser, *continuousPort); err != nil {
 		fmt.Fprintln(os.Stderr, "gc8tune:", err)
 		if runtime.GOOS == "windows" {
 			fmt.Fprintln(os.Stderr, "Press Enter to close.")
@@ -51,7 +54,29 @@ func main() {
 	}
 }
 
-func run(addr, dataDir, watchDir, token, webDir string, noBrowser bool) error {
+// Earlier versions used a literal Documents directory even if Windows had
+// redirected it. Continue to use an existing collection in that location.
+func defaultSubfolder(docs, oldDocs, subfolder string) string {
+	current := filepath.Join(docs, subfolder)
+	legacy := filepath.Join(oldDocs, subfolder)
+	if current == legacy {
+		return current
+	}
+	f, err := os.Open(legacy)
+	if errors.Is(err, os.ErrNotExist) {
+		return current
+	}
+	if err != nil {
+		return legacy // surface a permissions failure at the existing location
+	}
+	defer f.Close()
+	if _, err := f.ReadDir(1); errors.Is(err, io.EOF) {
+		return current
+	}
+	return legacy
+}
+
+func run(addr, dataDir, watchDir, token, webDir string, noBrowser bool, continuousPort string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("bad address %q: %w", addr, err)
@@ -62,7 +87,7 @@ func run(addr, dataDir, watchDir, token, webDir string, noBrowser bool) error {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Errorf("cannot create the data folder: %w", err)
 	}
-	sv, err := server.New(server.Config{DataDir: dataDir, WatchDir: watchDir, Token: token, WebDir: webDir})
+	sv, err := server.New(server.Config{ContinuousPort: continuousPort, DataDir: dataDir, WatchDir: watchDir, Token: token, WebDir: webDir})
 	if err != nil {
 		return err
 	}

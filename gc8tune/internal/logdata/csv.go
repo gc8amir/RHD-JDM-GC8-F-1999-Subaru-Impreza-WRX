@@ -1327,31 +1327,11 @@ const GapColumn = "Link lost before this row"
 // column named GapColumn where the log has a gap.
 func WriteCSV(w io.Writer, l *Log) error {
 	bw := bufio.NewWriter(w)
-	if l.TimeEstimated {
-		bw.WriteString(estimatedTimeMarker + "\r\n")
-	}
-	if l.SSMRecording {
-		bw.WriteString(ssmMarker + "\r\n")
-	}
-	bw.WriteString("Time (s)")
-	var chans []*Channel
-	for _, c := range l.Channels {
-		if c.Derived || (l.SourceSHA != "" && c.Key == Lambda) {
-			continue
-		}
-		chans = append(chans, c)
-		bw.WriteByte(',')
-		bw.WriteString(csvField(headerFor(c)))
-	}
 	gaps := false
 	for i := 1; i < len(l.Gap) && i < len(l.Time); i++ {
 		gaps = gaps || l.Gap[i]
 	}
-	if gaps {
-		bw.WriteByte(',')
-		bw.WriteString(csvField(GapColumn))
-	}
-	bw.WriteString("\r\n")
+	chans := writeCSVHeading(bw, l, gaps)
 	var stamp float64
 	for i := range l.Time {
 		if l.sourceRepeats == nil || !l.sourceRepeats[i] {
@@ -1374,6 +1354,44 @@ func WriteCSV(w io.Writer, l *Log) error {
 		bw.WriteString("\r\n")
 	}
 	return bw.Flush()
+}
+
+// WriteCSVHeading writes what WriteCSV writes before its first row: the
+// marker lines and the heading, ending in the column named GapColumn when
+// gaps is set. A recorder that writes its rows as they arrive starts its
+// file with it. A row then is the time with three decimals, one value per
+// channel (empty where there is none) and, with gaps, 1 or 0.
+func WriteCSVHeading(w io.Writer, l *Log, gaps bool) error {
+	bw := bufio.NewWriter(w)
+	writeCSVHeading(bw, l, gaps)
+	return bw.Flush()
+}
+
+// writeCSVHeading writes the marker lines and the heading, and returns the
+// channels that have a column, in the order of their columns.
+func writeCSVHeading(bw *bufio.Writer, l *Log, gaps bool) []*Channel {
+	if l.TimeEstimated {
+		bw.WriteString(estimatedTimeMarker + "\r\n")
+	}
+	if l.SSMRecording {
+		bw.WriteString(ssmMarker + "\r\n")
+	}
+	bw.WriteString("Time (s)")
+	var chans []*Channel
+	for _, c := range l.Channels {
+		if c.Derived || (l.SourceSHA != "" && c.Key == Lambda) {
+			continue
+		}
+		chans = append(chans, c)
+		bw.WriteByte(',')
+		bw.WriteString(csvField(headerFor(c)))
+	}
+	if gaps {
+		bw.WriteByte(',')
+		bw.WriteString(csvField(GapColumn))
+	}
+	bw.WriteString("\r\n")
+	return chans
 }
 
 func headerFor(c *Channel) string {

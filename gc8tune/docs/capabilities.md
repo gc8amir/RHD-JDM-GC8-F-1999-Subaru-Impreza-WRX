@@ -79,17 +79,21 @@ Every suggestion shows its evidence and is applied only when you accept it.
 
 | projectLAMBDA | Here | Notes |
 |---|---|---|
-| Logging → Start / Stop: live values and a CSV log | Reduced | **Live** screen through the tuner's 'Outgoing' serial port. The screen shows the achieved rate for the chosen channels. Tested with simulated ECUs and a virtual serial link. A first recording on the owner’s hardware is still needed. |
+| Logging → Start / Stop: live values and a CSV log | Reduced | **Connect and record** starts the selected profile after identification. The Live screen shows the achieved rate over the tuner's outgoing serial port. Tested with simulated ECUs and a virtual serial link. A first recording on the owner’s hardware is still needed. |
 | Channels that need the vendor's knowledge of this ECU's memory (boost target, wastegate correction, advance multiplier, fine learning, load and others) | From its log files | The live link here reads the standard diagnostic values only. Record with projectLAMBDA when an analysis needs the others; this program opens those logs |
 | Logging profiles | Simplified | Three choices on the Live screen: the standard set, every standard value this program knows and the ECU advertises, or the values ticked by hand. A larger choice is divided into several serial requests, and the screen shows the rate reached. The values ticked by hand are remembered for each ECU, by its firmware id, and read again at the next connect, also after a restart: one choice per ECU, without names. The choice of "all advertised" lasts until the page is closed |
 | Reconnecting by itself when logging is interrupted | Yes | A Bluetooth link that drops is tried again on the same port for up to 5 minutes; a running recording goes on, with a marked gap. Untested on the real tuner |
 | Finding the tuner's port | Extra | "Find the tuner" asks every serial port to identify the ECU and remembers the one that answered (projectLAMBDA's own logs show it reaching the tuner through a Windows Bluetooth socket, not a COM port) |
+| Continuous reads | Optional parked test | A fixed selection fitting one read can repeat after the program verifies the stream and can interrupt it. The operator names the port at launch and selects the option on the Live screen. Multi-request profiles use ordinary polling. A serial break ends the stream. Not run on the ECU or the tuner. [Parked comparison](user-guide.md#parked-comparison-of-polling-and-continuous-reads) |
+| Recording history | Persistent on disk | **Live → Saved recordings** lists completed local captures across restarts. Each full CSV can be downloaded. History has no application cutoff by recording age or count. Available disk space sets the storage limit. |
 | Auxiliary logger (wideband controllers on a second port) | No | A wideband column in a log file is recognised and used |
 | Trouble codes: view | Yes | Decoded where the ECU reports a code layout the program knows; meanings unverified for this ECU |
 | Logging → Reset ECU (clears codes and learned values) | No | Left to projectLAMBDA |
 | Logging → Open Log Folder | Yes | The log folder on the Start screen, with optional opening of new logs as they appear |
-| Viewing a log | Yes | Built-in viewer with the three tunes overlaid. projectLAMBDA writes CSV for external viewers |
+| Viewing a log | Yes | Built-in viewer with the three tunes overlaid. Import has been replayed against the owner's 58 archived projectLAMBDA CSVs. |
 | | Extra | Position of the engine on the open map while connected |
+
+The Windows ARM64 package is native code for Windows computers with an Arm processor. Recording uses the local Bluetooth COM port and local storage. It has not been checked on such a computer with the paired tuner. [Setup](user-guide.md#starting-the-program)
 
 ## ECU and device functions
 
@@ -126,9 +130,8 @@ Stated once more in one place, so nothing is hidden in a table:
 - No stock calibrations built in; no new tune from a model list.
 - No encrypted tunes, no ROM images.
 - No auxiliary (wideband) logger input on the live link.
-- Live logging is slower and narrower than projectLAMBDA's, and untested on the real tuner.
+- GC8tune's live channel set is narrower than the set in the owner's archived projectLAMBDA recordings. The physical Bluetooth scan rate still needs a same-profile comparison.
 - One calibration only: AE481. That part was asked for.
-- A projectLAMBDA log file was not available to test the importer against.
 
 ## Stable or beta
 

@@ -17,7 +17,7 @@ It opens the `.tune` files projectLAMBDA saves and the logs it records, suggests
 
 ## What it does not do
 
-- **It never writes to the ECU.** Reading, flashing and verifying the ECU, live tuning, test writes, recovery, clearing trouble codes, the licence, the adapter's settings and firmware all stay in projectLAMBDA. The live link has no code for anything but "identify" and "read these addresses".
+- **It never writes to the ECU.** Reading, flashing and verifying the ECU, live tuning, test writes, recovery, clearing trouble codes, the licence, the adapter's settings and firmware all stay in projectLAMBDA. The live link has no code for any request but "identify" and "read these addresses". With the optional continuous reads it also sends a serial break, a signal without data that ends a stream of repeated answers.
 - **It handles AE481 only.** A tune file for any other calibration is refused when you try to open it. A file of this calibration that names another ROM id or car id than the ones the program was made for is opened for looking only: it takes no edit, no analysis is run on it and no draft is written from it.
 - **It does not make a tune safe.** The checks catch what can be caught from the file and the logs. Knock, fuelling and boost on the real engine remain yours to watch. Read [docs/safety-and-limits.md](docs/safety-and-limits.md) before flashing a draft.
 
@@ -35,21 +35,45 @@ The full walk-through with pictures is in [docs/user-guide.md](docs/user-guide.m
 
 ## Building
 
-Go 1.25 or newer. There is no other toolchain: the page is plain JavaScript embedded in the executable.
+Go 1.25 or newer builds the program and embeds its browser interface.
 
 ```sh
 cd gc8tune
-
-# for the machine you are on
 go build ./cmd/gc8tune
-
-# Windows x64, from any system
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune
+go test ./...
 ```
 
-The executable is not code-signed, so Windows may show a SmartScreen warning the first time it is started.
+### Windows packages
 
-Tests: `go test ./...`
+The build script further down makes one ZIP for each kind of Windows computer. On Windows, check **Settings → System → About → System type** to choose one.
+
+| Computer | Package |
+|---|---|
+| PC with an Arm processor running Windows on Arm | `gc8tune-windows-arm64.zip` |
+| Intel or AMD PC running 64-bit Windows | `gc8tune-windows-x64.zip` |
+| Intel or AMD PC running 32-bit Windows 10 with SSE2 | `gc8tune-windows-x86.zip` |
+
+The Go 1.25 runtime requires Windows 10 or later on desktop PCs. The ARM64 build is native code for Arm processors. [Go platform requirements](https://go.dev/wiki/MinimumRequirements#windows)
+
+For example, run `Get-FileHash .\gc8tune-windows-arm64.zip -Algorithm SHA256` in PowerShell and compare the result with that ZIP's entry in the `SHA256SUMS` file the build script writes beside the ZIPs. Use **Extract All**, then start `gc8tune.exe`. It opens the workbench in your browser. Windows may display a SmartScreen warning because the executable is unsigned.
+
+Offline tune and CSV review works independently of an adapter. For live use, Windows must expose the adapter as a working serial COM port. If your adapter needs a kernel-mode driver, Windows on Arm requires an ARM64 driver. The package check verifies the executable's architecture. Running the program and its serial connection on a computer with an Arm processor still needs a device test. [Microsoft's Windows on Arm driver guidance](https://learn.microsoft.com/en-us/windows/arm/faq#are-drivers-supported-by-emulation-or-do-i-have-to-add-arm64-native-support-to-any-drivers-used-in-my-app)
+
+Ordinary polling is the default. For a **parked continuous-read test**, close projectLAMBDA, find the paired tuner's **Outgoing** COM port in Windows, and run the following in PowerShell from the extracted folder. Replace `COM7` with that exact port name.
+
+```powershell
+.\gc8tune.exe -continuous-port COM7
+```
+
+In **Live**, select the same port, choose **Standard set**, tick **Try continuous reads (parked)**, then choose **Connect**. The app checks whether the ECU can repeat one fixed set of values and whether the bridge can interrupt the replies. Read the displayed mode before recording. A larger profile needing multiple requests uses ordinary polling. The parked comparison in the guide measures the result on your adapter. [Testing continuous reads](docs/user-guide.md#parked-comparison-of-polling-and-continuous-reads)
+
+To build all three ZIPs on Windows, macOS or Linux, run the following from `gc8tune` and choose a new output folder. Each ZIP contains the executable and third-party license notices. The script verifies each Windows executable header and writes the SHA-256 manifest alongside the ZIPs.
+
+```sh
+go run ./scripts/build-windows.go -out dist/windows
+```
+
+To reproduce a release, use the same source revision and Go patch version. The packager uses the dependencies in `go.mod` and `go.sum` and writes fixed ZIP entry times.
 
 ## Options
 
@@ -57,13 +81,14 @@ Tests: `go test ./...`
 |---|---|---|
 | `-data <folder>` | `Documents/gc8tune` | Where drafts (`drafts/`) and recorded logs (`logs/`) are saved |
 | `-logs <folder>` | `Documents/projectLAMBDA/Data Logs` | Folder offered for watching new projectLAMBDA logs; it can be changed on the Start screen |
+| `-continuous-port <port>` | off | Exact serial port eligible for an operator-selected parked continuous-read test on the Live screen |
 | `-addr <host:port>` | `127.0.0.1:0` | Address to listen on. Only loopback addresses are accepted; port 0 picks a free port |
 | `-no-browser` | off | Print the address instead of opening the browser |
 | `-token <text>` | random | Access token for the page |
 | `-web <folder>` | built-in page | Serve the page from a folder, for working on the page itself |
 | `-version` | | Print the version and exit |
 
-If your Documents folder is somewhere else (for example redirected to a cloud drive), pass `-data` and `-logs` explicitly.
+On Windows the defaults follow the Documents location configured in Windows, including redirection. An existing populated folder used by an earlier installation is retained. Override either location independently with `-data` or `-logs`.
 
 ## Where things are saved
 
