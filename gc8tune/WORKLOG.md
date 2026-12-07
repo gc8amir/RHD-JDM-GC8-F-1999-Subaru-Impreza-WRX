@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 02:39 UTC.
+Last updated: 2026-12-07, 04:08 UTC.
 
 ## Progress
 
-**About 67 % (estimate).** The figure is points done out of points in the
+**About 63 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -70,10 +70,20 @@ is worked out again; the change is noted under the table.
 | 16b. The same rule in the fuelling check and the MAF calibration | 2 | open: as 14-2b |
 | 16c. The AEM 30-0310 wideband the owner has: its analog output from AEM's own manual, the tune's wideband calibration checked against it, and a log of it recorded apart and merged by time | 3 | open; a guess |
 | 17. The staged e-tuning loop asked for in issue 2 of the review repository: the closed-loop cruise revisions end to end, with restart and rollback replay | 8 | open; a guess. Codex's branch `codex/staged-cruise` (draft pull request 5 of the companion repository, `f5f16a0`) records which tune is installed and pairs drives with it; the candidate, its installation and the comparison of a fresh drive are still to be written |
-| 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | open |
+| 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | the merge and the one rule are done (commit `1ff049a`); the review has three of its four reports in (log import 8 findings, analyses 15, server and page still running), and what it found is line 22c; the review has still to be posted to pull request 4 |
 | 19. Owner's request of 2026-12-07: everything projectLAMBDA does with this car and its OBD adapter, and what can be improved, the Bluetooth link included. First the comparison against both builds again; then what can be closed without the vendor's flash routines (logging profiles kept, a wideband on a second port, finding and holding the link); what cannot be closed is said plainly | 6 | open; a guess until the comparison is in |
 | 20. Two independent final reviews together with Codex (owner, 2026-12-07): each one a review here by agents that did not write the code, the same commit handed to Codex, and what both turn up fixed | 6 | open; a guess |
-| **Total** | **253** | **170 done** |
+| 21a. Owner's request of 2026-12-07 (about 03:10 UTC): read every other Claude Code chat on this project before committing | 1 | done: the project thread and its coordinator were read to their start; see "Open", item 10 |
+| 21b. The same request: check both repositories for new commits, branches, pull requests and comments | 1 | done at 03:25 and again at 03:52 UTC; Codex's newest commit is `4bb4cb5` |
+| 21c. The same request: study the Japanese Subaru Select Monitor software and similar tools for a better link to the ECU and for functions worth having | 3 | open; Codex's notes on it are in the companion repository (`review/sources/subaru-select-monitor-japan.md`) |
+| 22a. Codex's review of `52d0f2a` (four findings, with probes): replay its probes on the merged commit, and settle its optional rule that overshoot against a target at atmospheric pressure holds the whole engine speed | 2 | open |
+| 22b. Codex's connection revision `4bb4cb5` (a time limit on opening the port and identifying the ECU, channels the ECU does not offer named, the names of Bluetooth ports): bring it in and review the three things it asks about | 2 | open; next |
+| 22c. What the review of `24b395e` found in the merged tree: 23 findings so far (A1 to A15 in the analyses, L1 to L8 in the log import), more to come from the server and page reviewers | 10 | 4 done with the merge commit: A1 (rows below 400 rpm), A2/L1/L2 (advance multiplier without a unit), A5 (fuel added under a hold), A8 (proportional boost control), A13 and A9 (thresholds), A14 (rich command). Open: A3/L3, A4/L4, A6, A10/L5, A11, A12, A15 (documented only), L6 to L8 |
+| 22d. Codex's two further findings: retyping a cell's original number stores a different number on a row off the grid (issue 6); the cruise picker offers a recording of the installation before (pull request 5) | 2 | open |
+| 22e. The vendor's beta is now 1.7.3.6 (the scan was of 1.7.2.1): download and scan it, bring the scan report and the capability map up to date | 2 | open |
+| 22f. The project thread's Bluetooth branch (holding and finding the link, readings remembered per ECU): merge and review it when it is pushed | 3 | open; not pushed as of 03:52 UTC |
+| 22g. What the Select Monitor tools show to be worth having: an event marker with history before the event, two time cursors, fast and slow groups of readings with the age of each value, an acquisition record beside each CSV | 5 | open; a guess |
+| **Total** | **284** | **179 done** |
 
 Changes to the plan:
 
@@ -268,6 +278,17 @@ Changes to the plan:
   guess). Line 17 grows from 5 to 8 points now that its parts are
   known. The total went from 234 to 253; 170 points are done: 67 %.
   Without today's additions it would have been 170 of 234, 73 %.
+- 2026-12-07, 04:08 UTC. The owner asked (about 03:10 UTC) that every
+  other chat on this project be read and both repositories be checked
+  before anything is committed, and that the Japanese Select Monitor
+  software be studied (line 21, 5 points). Doing that turned up more
+  work, which is line 22 (26 points): Codex's review of `52d0f2a`, its
+  connection revision `4bb4cb5`, a newer vendor beta, a Bluetooth
+  branch in the owner's project thread, and the findings of this
+  side's own review of Codex's branch. The merge of that branch is
+  pushed (`1ff049a`), with seven of the review's findings fixed in it.
+  The total went from 253 to 284; 179 points are done: 63 %. Without
+  the additions it would have been 173 of 253, 68 %.
 
 ## Done
 
@@ -1926,6 +1947,70 @@ current tune's text exactly.
    - Only in this session's scratch folder, lost with it: the seven
      surveys of other tuning software (step 12). What they show to be
      missing goes into the repository with line 19.
+10. **State on 2026-12-07, 04:08 UTC, and what comes next** (lines 18,
+    21 and 22).
+    - Pushed: `1ff049a`, the merge of Codex's `codex/oxygen-and-boost`
+      (`24b395e`). Two sets of rules now hold timing given back and
+      duty raised, and a change goes through only where both let it:
+      `against.go` (what the logs show at an engine speed) and
+      `protection_evidence.go` (the readings on each row of a cell).
+    - Decided here in the merge, and the owner can overrule each: only
+      a wideband whose source was confirmed counts by default; the
+      setting "Count the front oxygen sensor below 5000 rpm" (off by
+      default, in the ignition and boost analyses) lets the stock front
+      sensor count on cells read below 5000 rpm; a reading counts as
+      lean from 4 % and under load, boost as over target beyond the
+      on-target window; a commanded lambda from 0.995 up is no
+      enrichment. Codex's branch held every increase on any drive with
+      a wideband; measured on the simulated mixed drive after the
+      change: 27 of 42 cells get timing back with a wideband, 16 with
+      the front sensor and the setting, none with the front sensor and
+      the setting off.
+    - The owner's instruction of 2026-12-07, about 03:55 UTC: commit
+      more often. From here on every fix is committed and pushed by
+      itself, with its test and its document sentence, and this log
+      follows every few commits.
+    - Review of `24b395e` (run `wf_af42fa75-664`): the log-import and
+      analysis reviewers have reported; the server and page reviewers
+      were still running at 04:00 UTC. Their probes are in the scratch
+      folder only. Still open in the merged tree, in this order:
+      A3/L3, a generic "Knock Correction" column and every recording of
+      the program's own link are for display only, so they give no
+      knock finding and take no timing out (they did at `52d0f2a`);
+      A4/L4 with A6, A12 and line 16b, an airflow point that closed-loop
+      rows a few kPa over the barometer lie on is held in both
+      directions, a full-throttle crossing the log cannot classify is
+      not held, an upward correction is faded into the neighbours of a
+      held point, and rows from 5000 rpm on still size the curve
+      without a wideband; A10/L5, a front oxygen column set by hand
+      loses the narrowband lean check; A11, Codex changed tests of this
+      side to pass and each is to be looked at; L6, pressure worked out
+      from relative pressure is blank on rows without a barometer
+      reading; L8, a controller column without a unit can never be
+      confirmed.
+    - Then: Codex's connection revision `4bb4cb5` (line 22b), its
+      probes for `52d0f2a` and the cross-log overshoot rule (22a), the
+      merge of `codex/staged-cruise` (line 17), a checkpoint in issue 1
+      of the companion repository and the review in pull request 4.
+    - The other chats (read to their start on 2026-12-07, 03:25 UTC).
+      The owner's project thread (branch `claude/project-thread-tc5f8u`,
+      not pushed) is building three parts of line 19: holding the link
+      with reconnect and re-identification, finding the tuner's port
+      with the identify request, and readings remembered per ROM id.
+      The split it proposed is taken: those three there; the wideband
+      on a second port and the comparison against both vendor builds
+      here; this side merges. It edits `internal/server/live.go`,
+      `logdata/csv.go` and `live.js`, which the merge and `4bb4cb5`
+      change as well. A message cannot be sent from this session to a
+      chat of the owner's project, so the owner was given the text to
+      pass on.
+    - Found in those chats and on GitHub: the vendor's logs of this car
+      show the adapter trying CAN first and then SSM2 on the K-line;
+      projectLAMBDA reaches the tuner through a Windows Bluetooth
+      socket; the link is noisy (headers and checksums that fail,
+      drops). The SSM client of this program already skips the K-line
+      echo, so a wired cable would use the same serial path; that is
+      not tried on hardware.
 
 ## Not verified
 
