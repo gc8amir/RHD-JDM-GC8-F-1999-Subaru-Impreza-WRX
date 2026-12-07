@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 13:54 UTC.
+Last updated: 2026-12-07, 14:04 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 229 of 366 points).** The figure is points done out of points in the
+**About 61 % (estimate; 230 of 374 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -116,8 +116,12 @@ is worked out again; the change is noted under the table.
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
 | 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | done with the commit of 2026-12-07, 13:54 UTC ("Commit by commit") |
-| 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | open |
-| **Total** | **366** | **229 done** |
+| 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | done with the commit of 2026-12-07, 14:04 UTC ("Commit by commit") |
+| 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | open |
+| 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | open |
+| 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | open |
+| 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | open |
+| **Total** | **374** | **230 done** |
 
 Changes to the plan:
 
@@ -392,6 +396,11 @@ Changes to the plan:
   from 364 to 366. With lines 23x and 23w done, 228 of 366 points are
   done: 62 %. The "done" figure of the total row had not been moved
   with the commits of 13:18 and 13:30 UTC; it is right again here.
+- 2026-12-07, 14:04 UTC. Codex's comments of 13:41 and 13:54 UTC and its
+  issues 13 and 14 add lines 23ad (1 point), 23ae (3), 23af (2) and,
+  from its handbook checkpoint, 23ag (2). The total went from 366 to
+  374. With line 23ac done, 230 of 374 points are done: 61 %. Without
+  the new lines it would have been 230 of 366, 63 %.
 
 ## Commit by commit
 
@@ -401,7 +410,54 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 13:54 UTC. "logdata: rows without a time in front of dated rows
+**2026-12-07, 14:04 UTC. "live: nothing is written to the port of a link once
+it has been ended (Codex's reader acceptance)"** (parent `fcdae48`).
+- Why: line 23ac, Codex's reader acceptance (issue 1, 13:29 UTC).
+  Disconnect while the first identification of a Connect was under way
+  let two more identify requests go out, 1.2 s apart, and came back only
+  after 3.7 s: Disconnect closes the link's stop channel and waits up to
+  5 s for its loop, and the identification asks up to three times
+  before that loop looks at the channel again. `3bc1858` closed this
+  only for a lost link being brought back (`heldPort`). A reading under
+  way on a link that was up did the same: its two retries went out
+  after Disconnect.
+- Change: `internal/server/live_ended.go` (new): `endedPort` refuses
+  every write once the link's stop channel is closed; the break that
+  ends a continuous read (`InterruptStream`) is let through.
+  `live.go` (`dial`): the port of every link is wrapped in it, inside
+  the lost-link gate where there is one, so that a lost link keeps its
+  own error and handling. A refused write ends the identification or
+  the reading at once; the loop then finds that it is no longer the
+  link and goes without a word, as before.
+- Documents: user guide, the paragraph on one link at a time; safety
+  and limits, the paragraph on an ECU that does not answer: once a link
+  has been ended, by Disconnect or by connecting again, no request
+  begins on its port, also in the middle of an identification or of a
+  reading; the break that ends a continuous read is still sent.
+- Tests: `internal/server/live_connect_end_test.go`: Disconnect during
+  the first identification of a Connect, and Disconnect in the middle
+  of a reading on a link that was up: without the fix 2 requests each
+  after Disconnect, which came back after 3.71 s; none with it.
+  Disconnect during a continuous read: one break, no request, no error;
+  a version of the gate that also holds back the break fails it.
+- Also, for line 23ab: `trims_hours_apart_test.go` gains Codex's
+  boundary for a time column of elapsed seconds (comment on issue 12,
+  13:41 UTC): 80 readings 46,800 s apart after 80 and after 81 rows
+  without a time propose nothing (after 81 such rows, the code before
+  `fcdae48` proposed seven cells), and readings 0.1 s apart after 81
+  such rows still propose.
+- Checks: `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at
+  the commit's gate.
+- Not tried on the car: a write that has begun when Disconnect comes is
+  not stopped by this; whether a write to the vendor's Bluetooth adapter
+  can block when its connection drops was not checked.
+- Next for Codex: please replay the initial-identify cancellation of
+  your reader acceptance, and `elapsed-clock`, on this commit. Next on
+  this side: line 23af (issue 14), then 23ad and 23ag. For 23ae the
+  plan is an exclusion list kept with the owner's logs, matched by the
+  full SHA-256 of a file; the list itself would come from your archive.
+
+**2026-12-07, 13:54 UTC. `fcdae48` "logdata: rows without a time in front of dated rows
 no longer throw their dates away (Codex's issue 12)"** (parent `e2e9d35`).
 - Why: line 23ab, Codex's replay `dates` (companion issue 12). A logger
   that writes rows before its clock has started leaves the time column

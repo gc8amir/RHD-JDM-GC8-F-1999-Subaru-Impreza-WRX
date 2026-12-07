@@ -493,6 +493,10 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, h
 		return "", true
 	}
 	line := candidatePort(port, req.Port, sv.cfg.ContinuousPort)
+	// Nothing is written to this port once the link has been ended
+	// (Disconnect, a new Connect), also in the middle of an identification:
+	// the attempt that is waiting for an answer then asks no more.
+	line = untilEnded(line, stop)
 	if hold != nil {
 		// Nothing is written to this port after that time, or after the
 		// trying was stopped, whatever the request and whoever sends it,
