@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 17:55 UTC.
+Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 261 of 421 points).** The figure is points done out of points in the
+**About 62 % (estimate; 264 of 425 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -142,9 +142,11 @@ is worked out again; the change is noted under the table.
 | 23ar. Codex's issue 23 (15:11 UTC): where a log has no boost target, a held cell's evidence says boost was up to 12 kPa above its target (a target worked out from the tune and the intake temperature), while the same cell says that whether it was above its target is not known; the claim spreads to a throttle cell the log never visited, and the held cells of the ignition analysis do the same. Wanted: the hold kept; an estimated target named as one, with what it rests on and what the log covers; an overshoot stated as measured only against a logged target | 2 | open |
 | 23as. Found while doing line 23ao: a line that begins with `#` is taken for a comment wherever it stands, also among the data rows. Where the time is the first column and a cell there holds `#N/A` (as a spreadsheet writes for a missing value), the row is dropped with all its readings, and the notes do not say so. Wanted: such a row read, or at least counted in the notes | 1 | open |
 | 23at. Codex's review of line 23ae (comment on issue 1, 17:23 UTC; the reproducer is on issue 13): the owner's list of disturbed clocks still loads when a hash is listed twice, or when a stray bracket follows the list. Wanted: a decision on what such a list holds, kept by a test | 1 | open |
-| 23au. Codex's issue 24 (17:11 UTC), on line 23ao: a wideband reading of an outside controller, on a row whose own time was assumed, is moved by the controller's delay onto ECU rows whose time was read, and then sizes fuel and airflow changes (12 made-up files: 36 such readings, two fuel cells and seven airflow cells changed; none of it from the owner's logs, which are narrowband). Wanted: a reading moved from a row whose time was assumed sizes nothing; a lean one is still a reason to hold; no duration said on an assumed clock | 3 | open; to be done before 19e |
+| 23au. Codex's issue 24 (17:11 UTC), on line 23ao: a wideband reading of an outside controller, on a row whose own time was assumed, is moved by the controller's delay onto ECU rows whose time was read, and then sizes fuel and airflow changes (12 made-up files: 36 such readings, two fuel cells and seven airflow cells changed; none of it from the owner's logs, which are narrowband). Wanted: a reading moved from a row whose time was assumed sizes nothing; a lean one is still a reason to hold; no duration said on an assumed clock | 3 | done with the commit of 2026-12-07, 18:08 UTC ("Commit by commit") |
 | 23av. Codex's PR 25 (17:23 UTC): injector duty worked out on **Live** from the engine speed and the injector pulse width of the same complete reading (one injection per engine cycle), shown as worked out, the recorded columns unchanged. To be reviewed | 2 | open |
-| **Total** | **421** | **261 done** |
+| 23aw. Found while doing line 23au: the fuelling and airflow checks compare a length of time added up over rows with 0.3 s or 0.5 s as it is, and such a sum can fall just short of it in floating point. Three lean readings under load 0.1 s apart at 29.7, 29.8 and 29.9 s add up to 0.29999… s, and the serious finding for 0.3 s of lean running is not given. The runs of lean readings already allow for this (`timeSlack`); the findings for lean running, the load limit, the wideband without the commanded mixture, power mode without a wideband reading and the two oxygen sensors, and the time of steady running, do not. Wanted: each of them met by a sum within `timeSlack` of it, with a test at each threshold | 2 | open |
+| 23ax. Found while doing line 23au: findings that add up time over rows still count a row whose time is an assumption at a usual step of the log, and say for how long: high injector duty, airflow at the MAF limit, load at the load limit, power mode without a wideband reading or without the commanded mixture. The user guide says that how long the engine ran somewhere is not known from such rows. Wanted: such rows counted, not timed, in those findings too, as the lean findings now do | 2 | open |
+| **Total** | **425** | **264 done** |
 
 Changes to the plan:
 
@@ -465,6 +467,10 @@ Changes to the plan:
   The total went from 415 to 421. With line 19d done, 261 of 421 points
   are done: 62 %. Without the new lines it would have been 261 of 415,
   63 %.
+- 2026-12-07, 18:08 UTC. Lines 23aw (2 points) and 23ax (2) are new, both
+  found while doing line 23au. The total went from 421 to 425. With line
+  23au done, 264 of 425 points are done: 62 %. Without the new lines it
+  would have been 264 of 421, 63 %.
 
 ## Commit by commit
 
@@ -474,7 +480,87 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 17:55 UTC. "server: the tuner's Bluetooth ports marked outgoing or incoming, a
+**2026-12-07, 18:08 UTC. "logdata, autotune: a wideband reading moved from or onto a row whose
+time is an assumption sizes nothing, and lean readings on such rows are counted, not timed
+(Codex's issue 24, line 23au)"** (parent `9a2792b`).
+- Why: Codex's issue 24 (17:11 UTC), on line 23ao. A reading of an
+  outside wideband controller on a row whose own time was assumed was
+  moved by the controller's delay onto ECU rows whose time was read, and
+  sized fuel and airflow changes there. In Codex's twelve made-up captures
+  (140 rows with a time, then 40 rows that hold the only wideband readings
+  and no time; a delay of 0.3 s) 36 such readings changed two fuel cells
+  and seven points of the MAF curve. The fuelling check also gave lean
+  readings on rows whose time is an assumption a length: one as 0.1 s,
+  ten as 1.0 s.
+- `internal/logdata/log.go`: `shifted` notes for each row whether the
+  reading it gets rests on a time that is an assumption: with a delay,
+  where the row's own time is one, or that of a row the reading is taken
+  from, before or after the moment; with none, where the row's own time
+  is one (the row keeps its own reading). With a delay such a row gets no
+  value and does not qualify; its range (the richer and the leaner of the
+  readings around the moment) is the one it has with every time read, so
+  it still warns. New `WidebandTimeAssumed(delay)` returns those flags,
+  nil where no row's time is an assumption. The doc comments of
+  `Shifted` and `WidebandEvidence` say so.
+- `internal/autotune/fuel.go`: a sample whose wideband reading rests on
+  such a time is turned down as "time of the row assumed, not read from
+  the log" (it was "power mode, no second wideband reading close by"
+  where nothing was left to size from), is taken at its word as on a row
+  of steady running where it reads lean, as a row whose own time is an
+  assumption already was, and is counted, not timed. The findings
+  "Leaner than commanded under load", "Lean under load, commanded mixture
+  not logged" and "Wideband read very lean in power mode" say "On N
+  reading(s) … whose time is an assumption", after the length of the
+  readings whose time was read where there are both, say that how long
+  such readings lasted is not known, and are given however few there are.
+  `types.go`: `pickFlags`, `leanFor`, `leanUntimed`.
+- `internal/autotune/maf.go`: the same reason for turning such a sample
+  down, and a very lean reading on it judged as on steady running (the
+  airflow check's findings already count samples).
+- What holds: a row under load whose reading is moved from or onto a row
+  whose time is an assumption has no qualified wideband reading, so by
+  the rules in place ("The readings on a row") it holds fuel and airflow
+  taken out of its cells and the changes that ask more of the engine.
+  Fuel and airflow are not added from it either: it sizes nothing.
+- Numbers, on captures laid out as Codex's (12 files of the test, one
+  cell; Codex's own files are not here): before, 36 readings used, two
+  fuel cells and seven points of the MAF curve changed, and the lean
+  finding said "For 57.6 s under load"; now none used, nothing changed,
+  576 samples in each check turned down for an assumed time, and the
+  finding says "On 576 reading(s) under load whose time is an
+  assumption". With every time written: 468 used, two cells and seven
+  points changed, before and now. Without the readings, or with a
+  controller whose source is not confirmed: nothing used, nothing
+  changed, and no finding that reports a measured mixture.
+- Documents: user guide, "Which logs work" (the point on rows whose time
+  is an assumption), "MAF sensor calibration" and "Fuelling check";
+  safety and limits, the point on the time between rows.
+- Tests: `internal/logdata/shifted_test.go`,
+  `TestAReadingMovedFromOrOntoAnAssumedTimeSizesNothing`: three layouts
+  chosen so that no moment falls on a row's time except where all do
+  exactly; the rows flagged, without value or qualification, also in
+  `Shifted`; the range as with every time read; no delay; no flags
+  without such rows. `internal/autotune/untimed_wideband_test.go` (new):
+  Codex's layout with its controls (every time written; no readings; a
+  controller whose source is not confirmed); the wording with one, ten,
+  five timed and five not, all timed, and very lean readings; a very lean
+  reading moved onto rows on which the throttle moved, taken at its word
+  by both checks; the finding without the commanded mixture;
+  `pickFlags`. 27 mutations of the new code, each caught. Two more
+  changed nothing that a test could see and were dealt with: the
+  airflow check's sizing condition was set back to what it was (the
+  reading has no value there already), and `Shifted` is now checked by
+  the test.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Found on the way: lines 23aw and 23ax (above).
+- Not checked: an outside controller's log on the owner's car. The
+  owner's logs are narrowband; all of this rests on made-up captures.
+- Next for Codex: please rerun the probe of issue 24 on this commit; the
+  acceptance asked for zero aligned sizing evidence and zero candidate
+  changes, with the controls as they were. Next here: lines 23at, 23aw
+  and 23ax, then 19e.
+
+**2026-12-07, 17:55 UTC. `9a2792b` "server: the tuner's Bluetooth ports marked outgoing or incoming, a
 renumbered tuner found by its device, and a port that is busy, missing or incoming said as
 such (line 19d)"** (parent `f317ca4`).
 - Why: line 19d, found by the check of 17:20 UTC (line 19c). The two
@@ -4524,6 +4610,9 @@ current tune's text exactly.
   reasons a port did not open (line 19d): tested with made-up device
   records and made-up errors only, not on a Windows computer with the
   tuner paired.
+- A wideband controller's readings moved by its delay from or onto rows
+  whose time is an assumption (line 23au): tested with made-up captures
+  only. The owner's logs are narrowband.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
   add five maps for this ECU; the program handles them and was tested with

@@ -381,3 +381,63 @@ func TestConflictingCoTimedWidebandCannotClearTheCell(t *testing.T) {
 		t.Fatalf("a co-timed ECU row with no sensor reading must not invalidate the controller reading: %v", q)
 	}
 }
+
+// A reading moved by the wideband's delay from a row whose time is an
+// assumption, or onto one, is not known to belong to the moment of the row
+// it is moved onto (Codex's issue 24): it sizes and qualifies nothing, and
+// WidebandTimeAssumed flags the row. What it read still counts in the
+// range, which warns: the range is the one the log gives with every time
+// read. With no delay a row keeps its own reading, flagged where its own
+// time is an assumption. The delays are chosen so that no moment falls on a
+// row's time but where it does exactly (0.25 s rows, 0.5 s delay).
+func TestAReadingMovedFromOrOntoAnAssumedTimeSizesNothing(t *testing.T) {
+	read := func(i int) float64 { return 0.80 + 0.001*float64(i) }
+	for _, c := range []struct {
+		name         string
+		step, delay  float64
+		assumed      func(i int) bool
+		late, timely []int
+	}{
+		{"the last ten rows of a 10 Hz log", 0.1, 0.35, func(i int) bool { return i >= 20 }, rowsFrom(16, 29), rowsFrom(0, 15)},
+		{"three rows in the middle of a 10 Hz log", 0.1, 0.35, func(i int) bool { return i >= 10 && i <= 12 }, rowsFrom(6, 12), append(rowsFrom(0, 5), rowsFrom(13, 25)...)},
+		{"the last ten rows, readings at the very moment", 0.25, 0.5, func(i int) bool { return i >= 20 }, rowsFrom(18, 29), rowsFrom(0, 17)},
+	} {
+		l, ref := sparse(30, c.step, read), sparse(30, c.step, read)
+		l.TimeAssumed = make([]bool, 30)
+		for i := range l.TimeAssumed {
+			l.TimeAssumed[i] = c.assumed(i)
+		}
+		val, lo, hi, q := l.WidebandEvidence(c.delay)
+		rVal, rLo, rHi, rQ := ref.WidebandEvidence(c.delay)
+		flags := l.WidebandTimeAssumed(c.delay)
+		sv, rSv := l.Shifted(Lambda, c.delay), ref.Shifted(Lambda, c.delay)
+		if len(flags) != 30 {
+			t.Fatalf("%s: %d flags for 30 rows", c.name, len(flags))
+		}
+		for i := 0; i < 30; i++ {
+			if lo[i] != rLo[i] && !(math.IsNaN(lo[i]) && math.IsNaN(rLo[i])) || hi[i] != rHi[i] && !(math.IsNaN(hi[i]) && math.IsNaN(rHi[i])) {
+				t.Errorf("%s, row %d: range %v..%v, want %v..%v as with every time read", c.name, i, lo[i], hi[i], rLo[i], rHi[i])
+			}
+		}
+		for _, i := range c.late {
+			if !flags[i] || !math.IsNaN(val[i]) || !math.IsNaN(q[i]) || math.IsNaN(lo[i]) || !math.IsNaN(sv[i]) {
+				t.Errorf("%s, row %d: flagged %v, value %v (Shifted %v), qualified %v, range %v..%v; want flagged, no value, not qualified, a range", c.name, i, flags[i], val[i], sv[i], q[i], lo[i], hi[i])
+			}
+		}
+		for _, i := range c.timely {
+			if flags[i] || val[i] != rVal[i] || q[i] != rQ[i] || math.IsNaN(val[i]) || math.IsNaN(q[i]) || sv[i] != rSv[i] {
+				t.Errorf("%s, row %d: flagged %v, value %v (Shifted %v), qualified %v; want not flagged, %v (%v), %v", c.name, i, flags[i], val[i], sv[i], q[i], rVal[i], rSv[i], rQ[i])
+			}
+		}
+		val, _, _, q = l.WidebandEvidence(0)
+		flags = l.WidebandTimeAssumed(0)
+		for i := 0; i < 30; i++ {
+			if flags[i] != c.assumed(i) || val[i] != read(i) || q[i] != read(i) {
+				t.Errorf("%s, no delay, row %d: flagged %v, value %v, qualified %v; want flagged %v, its own reading %v", c.name, i, flags[i], val[i], q[i], c.assumed(i), read(i))
+			}
+		}
+	}
+	if f := sparse(30, 0.1, read).WidebandTimeAssumed(0.35); f != nil {
+		t.Errorf("no row's time an assumption: flags %v, want none", f)
+	}
+}

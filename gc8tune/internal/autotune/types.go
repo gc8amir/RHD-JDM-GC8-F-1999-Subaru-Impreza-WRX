@@ -274,6 +274,45 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 	return p
 }
 
+// pickFlags is logdata.Pick for flags: v at the rows given, or v itself
+// where either is nil.
+func pickFlags(v []bool, rows []int) []bool {
+	if v == nil || rows == nil {
+		return v
+	}
+	out := make([]bool, len(rows))
+	for k, i := range rows {
+		out[k] = v[i]
+	}
+	return out
+}
+
+// leanFor begins a finding on lean wideband readings: for how long they
+// lasted where their time was read from the log (secs), and on how many
+// readings it was an assumption (untimed), the row's own time or that of a
+// row the reading was moved from by the wideband's delay. How long those
+// lasted is not known, so they are counted, not timed (Codex's issue 24).
+// where says under what condition ("under load").
+func leanFor(where string, secs float64, untimed int) string {
+	switch {
+	case untimed == 0:
+		return fmt.Sprintf("For %.1f s %s", secs, where)
+	case secs == 0:
+		return fmt.Sprintf("On %d reading(s) %s whose time is an assumption,", untimed, where)
+	default:
+		return fmt.Sprintf("For %.1f s %s, and on %d reading(s) whose time is an assumption,", secs, where, untimed)
+	}
+}
+
+// leanUntimed says, after leanFor, what readings whose time is an
+// assumption leave open.
+func leanUntimed(untimed int) string {
+	if untimed == 0 {
+		return ""
+	}
+	return " How long the readings whose time is an assumption lasted is not known (user guide, \"Which logs work\"), so they are reported however few they are."
+}
+
 // timeAssumed is why a sample that would size a correction is not taken
 // where the time of its row is an assumption (logdata.Log.TimeAssumed): how
 // long it took, and how long the engine had run steadily before it, is not

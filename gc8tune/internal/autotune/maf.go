@@ -174,10 +174,12 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		// logged: whether the wideband read lean is judged by the leaner
 		// one, so that a reading is never halved by the one next to it.
 		var lamW, lamLo, lamHi, qualified []float64
+		var wbAssumed []bool
 		if hasWB {
 			lamW, lamLo, lamHi, qualified = full.WidebandEvidence(delay)
 			lamW, qualified = logdata.Pick(lamW, rows), logdata.Pick(qualified, rows)
 			lamLo, lamHi = logdata.Pick(lamLo, rows), logdata.Pick(lamHi, rows)
+			wbAssumed = pickFlags(full.WidebandTimeAssumed(delay), rows)
 		}
 		// keep notes that a sample speaks against taking airflow out of
 		// the cells it lies on.
@@ -372,8 +374,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				// (below), but a lean reading on it is taken at its word as
 				// on a row of steady running: whether the engine ran
 				// steadily before it is not known, and a lean reading is
-				// not set aside on a guess.
-				steady := (pr.quiet[i] >= 0.3 || pr.assumed(i)) && !cold
+				// not set aside on a guess. So is a reading moved onto the
+				// row from one whose time is an assumption, by the
+				// wideband's delay: untimed (fuel.go has the same rule).
+				untimed := pr.assumed(i) || (wbAssumed != nil && wbAssumed[i])
+				steady := (pr.quiet[i] >= 0.3 || untimed) && !cold
 				onEdge := edge[i]
 				// What the reading is compared with: the mixture the ECU
 				// commanded at that moment. Where the log does not hold it,
@@ -489,7 +494,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					switch {
 					case cold:
 						p.Samples.reject("engine not warm")
-					case pr.assumed(i):
+					case untimed:
 						p.Samples.reject(timeAssumed)
 					case !steady:
 						p.Samples.reject("transient")

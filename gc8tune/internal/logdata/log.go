@@ -5,6 +5,7 @@ package logdata
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -387,9 +388,13 @@ const Bridge = 0.5
 // readings are read across when the readings are no more than Bridge
 // seconds apart. The result is NaN where the time falls outside the
 // recording the row belongs to, where there is no reading on one side, and
-// where the readings on the two sides are further apart than that.
+// where the readings on the two sides are further apart than that. With a
+// delay, it is NaN too where the time of the row, or of a row a reading is
+// taken from, is an assumption (TimeAssumed): when that reading was taken,
+// against the row's moment, is not known. With none, a row keeps its own
+// reading.
 func (l *Log) Shifted(key string, delay float64) []float64 {
-	val, _, _, _ := l.shifted(key, delay)
+	val, _, _, _, _ := l.shifted(key, delay)
 	return val
 }
 
@@ -406,7 +411,7 @@ func (l *Log) Shifted(key string, delay float64) []float64 {
 // a recording is one of the two for at least one row, unless it was taken
 // in the first delay seconds of the recording.
 func (l *Log) ShiftedRange(key string, delay float64) (lo, hi []float64) {
-	_, lo, hi, _ = l.shifted(key, delay)
+	_, lo, hi, _, _ = l.shifted(key, delay)
 	return lo, hi
 }
 
@@ -417,8 +422,10 @@ func ValidLambda(v float64) bool { return v >= 0.5 && v <= 1.6 }
 // range for warnings, and the leaner endpoint for qualifying a reduction.
 // Sizing and qualification need a direct reading or a bracket no wider than
 // Bridge. A lone nearby sample may warn of a problem but cannot clear a cut.
+// Nor can a reading moved from a row whose time is an assumption, or onto
+// one (WidebandTimeAssumed).
 func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float64) {
-	value, lo, hi, qualified = l.shifted(Lambda, delay)
+	value, lo, hi, qualified, _ = l.shifted(Lambda, delay)
 	for i, v := range qualified {
 		if math.IsNaN(v) || !ValidLambda(lo[i]) || !ValidLambda(hi[i]) {
 			qualified[i] = math.NaN()
@@ -426,6 +433,20 @@ func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float6
 		}
 	}
 	return
+}
+
+// WidebandTimeAssumed says, for each row, whether the wideband evidence of
+// WidebandEvidence rests on a time that is an assumption (TimeAssumed): the
+// row's own reading on such a row, or a reading moved by the delay, or read
+// across from a row next to it, where the row it is moved onto or a row it
+// is taken from has such a time. Then when the reading was taken, against
+// the row's moment, is not known: it sizes nothing and qualifies nothing,
+// and how long a lean reading lasted is not known either (Codex's issue
+// 24). What it read still counts in the range, which warns. Nil when no
+// row's time is an assumption.
+func (l *Log) WidebandTimeAssumed(delay float64) []bool {
+	_, _, _, _, untimed := l.shifted(Lambda, delay)
+	return untimed
 }
 
 // Interleaved controller and ECU rows can share a timestamp. Empty
@@ -464,12 +485,17 @@ func (l *Log) conflictingTimes(v []float64) []bool {
 	return conflict
 }
 
-func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float64) {
+func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float64, untimed []bool) {
 	v := l.Get(key)
 	if v == nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	n := len(v)
+	// assumed says whether the time of row k is an assumption.
+	assumed := func(k int) bool { return k >= 0 && k < len(l.TimeAssumed) && l.TimeAssumed[k] }
+	if slices.Contains(l.TimeAssumed, true) {
+		untimed = make([]bool, n)
+	}
 	var conflict []bool
 	if key == Lambda {
 		conflict = l.Channel(key).timeConflict
@@ -529,6 +555,9 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 			if agrees(i) {
 				qualified[i] = v[i]
 			}
+			if untimed != nil {
+				untimed[i] = assumed(i)
+			}
 			continue
 		}
 		t := l.Time[i] + delay
@@ -568,11 +597,21 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 				nearB = b == j+1
 			}
 		}
+		// A reading moved onto a row whose time is an assumption, or taken
+		// from one, is not known to belong to this row's moment: it sizes
+		// and qualifies nothing. What it read still counts in the range.
+		late := untimed != nil && (assumed(i) || assumed(a) || assumed(b))
+		if late {
+			untimed[i] = true
+		}
 		if a >= 0 && l.Time[a] >= t {
 			// A reading at exactly that time.
-			val[i], lo[i], hi[i] = v[a], v[a], v[a]
-			if agrees(a) {
-				qualified[i] = v[a]
+			lo[i], hi[i] = v[a], v[a]
+			if !late {
+				val[i] = v[a]
+				if agrees(a) {
+					qualified[i] = v[a]
+				}
 			}
 			continue
 		}
@@ -586,11 +625,11 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 				lo[i], hi[i] = math.Min(lo[i], v[b]), math.Max(hi[i], v[b])
 			}
 		}
-		if a >= 0 && b >= 0 && agrees(a) && agrees(b) && l.Time[b]-l.Time[a] <= Bridge && lo[i] > 0 {
+		if a >= 0 && b >= 0 && agrees(a) && agrees(b) && l.Time[b]-l.Time[a] <= Bridge && lo[i] > 0 && !late {
 			qualified[i] = hi[i]
 		}
 		switch {
-		case a < 0 || b < 0:
+		case a < 0 || b < 0 || late:
 		case l.Time[b] <= l.Time[a]:
 			val[i] = v[a]
 		case l.Time[b]-l.Time[a] > Bridge && b != a+1:
@@ -602,7 +641,7 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 			val[i] = v[a] + f*(v[b]-v[a])
 		}
 	}
-	return val, lo, hi, qualified
+	return val, lo, hi, qualified, untimed
 }
 
 // derive fills in channels that can be computed from the ones present. Each
