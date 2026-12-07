@@ -32,7 +32,7 @@ func TestExplicitLiveChannelSelection(t *testing.T) {
 		a.must("GET", "/api/live/status", nil, &status)
 		return status
 	}
-	known := omittedLiveParam{ID: "maf_v", Name: "MAF sensor voltage", Reason: "The ECU did not advertise this channel."}
+	known := omittedLiveParam{ID: "maf_v", Name: "MAF sensor voltage", Reason: "The ECU did not advertise this channel when this link started."}
 	optional, _ := ssm.ParamByID("iam")
 	unconfirmed := omittedLiveParam{ID: optional.ID, Name: optional.Name, Reason: "Unconfirmed channels are turned off."}
 	unknown := omittedLiveParam{ID: "future_sensor", Name: "future_sensor", Reason: "Unknown channel ID."}

@@ -226,6 +226,54 @@ type liveChoice struct {
 	params    []ssm.Param
 	note      string
 	omitted   []omittedLiveParam
+	leftOut   []string // remembered values the ECU did not offer, named in note
+}
+
+// notAdvertised is why a value asked for by id is not read when the ECU
+// does not offer it. It is said of the moment the link started: a link
+// that is lost and comes back goes on reading what it read before, also
+// where the ECU offers more now (line 23bf of WORKLOG.md: the card said
+// that the ECU "did not advertise" a value it listed as offered).
+const notAdvertised = "The ECU did not advertise this channel when this link started."
+
+// offeredBy says whether the ECU offers the value with this id.
+func offeredBy(offered []ssm.Param, id string) bool {
+	return slices.ContainsFunc(offered, func(p ssm.Param) bool { return p.ID == id })
+}
+
+// omittedNow is the list of values asked for by id and left out when the
+// link started, as it stands with the ECU that answered last: where that
+// ECU offers one the ECU did not advertise then, the reason says so.
+func omittedNow(omitted []omittedLiveParam, offered []ssm.Param) []omittedLiveParam {
+	var out []omittedLiveParam
+	for i, item := range omitted {
+		if item.Reason == notAdvertised && offeredBy(offered, item.ID) {
+			if out == nil {
+				out = slices.Clone(omitted)
+			}
+			out[i].Reason += " It offers it now: connect again to read it."
+		}
+	}
+	if out == nil {
+		return omitted
+	}
+	return out
+}
+
+// offeredNow says which of the remembered values left out when the link
+// started (ids) the ECU that answered last offers, to be added to the note
+// that names them; "" where it offers none of them.
+func offeredNow(ids []string, offered []ssm.Param) string {
+	var now []string
+	for _, id := range ids {
+		if offeredBy(offered, id) {
+			now = append(now, id)
+		}
+	}
+	if len(now) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" The ECU offers %s now: connect again to read %s.", names(now), plural3(len(now), "it", "them"))
 }
 
 func paramIDs(params []ssm.Param) []string {
@@ -265,7 +313,7 @@ func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (choice 
 				item := omittedLiveParam{ID: id, Name: id, Reason: "Unknown channel ID."}
 				if p, ok := ssm.ParamByID(id); ok {
 					item.Name = p.Name
-					item.Reason = "The ECU did not advertise this channel."
+					item.Reason = notAdvertised
 					if p.CapByte == 0 && !req.Unverified {
 						item.Reason = "Unconfirmed channels are turned off."
 					}
@@ -295,12 +343,14 @@ func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (choice 
 		if len(choice.params) > 0 {
 			choice.note = "Reading the values chosen for this ECU last time. \"Back to the standard set\" forgets that choice."
 			if len(missing) > 0 {
-				choice.note += fmt.Sprintf(" %d of them %s not offered now and %s left out: %s (unconfirmed values are switched off, or the ECU does not report them).", len(missing), plural3(len(missing), "is", "are"), plural3(len(missing), "is", "are"), names(missing))
+				choice.note += fmt.Sprintf(" %d of them %s not offered when this link started and %s left out: %s (unconfirmed values are switched off, or the ECU does not report them).", len(missing), plural3(len(missing), "was", "were"), plural3(len(missing), "is", "are"), names(missing))
+				choice.leftOut = missing
 			}
 			return choice
 		}
 		choice.mode = "saved-fallback-standard"
-		choice.note = fmt.Sprintf("None of the values chosen for this ECU last time is offered now (%s), so the standard set is read.", names(missing))
+		choice.note = fmt.Sprintf("None of the values chosen for this ECU last time was offered when this link started (%s), so the standard set is read.", names(missing))
+		choice.leftOut = missing
 	default:
 		choice.mode = "standard"
 	}

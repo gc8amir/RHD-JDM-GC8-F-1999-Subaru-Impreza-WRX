@@ -24,6 +24,7 @@ type bluetoothPorts struct {
 	down  atomic.Bool  // opening fails
 	opens atomic.Int64 // attempts to open
 	romID atomic.Value // [5]byte: the firmware id of ECUs opened from now on
+	caps  atomic.Value // []byte: what ECUs opened from now on offer
 }
 
 func (b *bluetoothPorts) open(name string) (ssm.Port, error) {
@@ -35,6 +36,9 @@ func (b *bluetoothPorts) open(name string) (ssm.Port, error) {
 	p, err := b.failingPorts.open(name)
 	if id, ok := b.romID.Load().([5]byte); ok && err == nil {
 		p.(*failingPort).ROMID = id
+	}
+	if caps, ok := b.caps.Load().([]byte); ok && err == nil {
+		p.(*failingPort).Caps = caps
 	}
 	return p, err
 }

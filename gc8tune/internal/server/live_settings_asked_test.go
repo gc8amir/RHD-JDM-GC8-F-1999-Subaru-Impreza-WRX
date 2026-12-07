@@ -94,7 +94,7 @@ func TestAValueAskedForIsReadOnceTheECUOffersIt(t *testing.T) {
 	asked := map[string]any{"port": "COM7", "params": []string{"rpm", "maf_v"}}
 
 	first := b.connect(onlyEngineSpeed(), asked)
-	wantOmitted := omittedLiveParam{ID: "maf_v", Name: "MAF sensor voltage", Reason: "The ECU did not advertise this channel."}
+	wantOmitted := omittedLiveParam{ID: "maf_v", Name: "MAF sensor voltage", Reason: "The ECU did not advertise this channel when this link started."}
 	if readIDs(first) != "rpm" || len(first.Omitted) != 1 || first.Omitted[0] != wantOmitted || offers(first, "maf_v") || first.ROMID != benchROM {
 		t.Fatalf("the test needs a first connection that reads engine speed only and says why: %+v", first)
 	}
@@ -108,7 +108,7 @@ func TestAValueAskedForIsReadOnceTheECUOffersIt(t *testing.T) {
 	if readIDs(second) != "rpm" || len(second.Omitted) != 0 {
 		t.Errorf("the next connect to an ECU that offers engine speed only reads %q, omitted %+v", readIDs(second), second.Omitted)
 	}
-	for _, part := range []string{"chosen for this ECU last time", "1 of them is not offered now and is left out: MAF sensor voltage"} {
+	for _, part := range []string{"chosen for this ECU last time", "1 of them was not offered when this link started and is left out: MAF sensor voltage"} {
 		if !strings.Contains(second.ProfileNote, part) {
 			t.Errorf("the note does not say %q: %q", part, second.ProfileNote)
 		}
@@ -188,7 +188,7 @@ func TestWhatIsRememberedForAnECUIsWhatWasAskedFor(t *testing.T) {
 	// A connect that reads what is remembered leaves it as it is, and names
 	// what it leaves out.
 	st = b.connect(onlyEngineSpeed(), map[string]any{"port": "COM7"})
-	left := "3 of them are not offered now and are left out: MAF sensor voltage, Battery voltage, " + iam.Name
+	left := "3 of them were not offered when this link started and are left out: MAF sensor voltage, Battery voltage, " + iam.Name
 	if readIDs(st) != "rpm" || !strings.Contains(st.ProfileNote, left) {
 		t.Errorf("reads %q, note %q; want engine speed and a note that says %q", readIDs(st), st.ProfileNote, left)
 	}

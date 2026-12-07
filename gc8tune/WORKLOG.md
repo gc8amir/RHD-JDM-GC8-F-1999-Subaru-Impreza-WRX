@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 22:02 UTC.
+Last updated: 2026-12-07, 22:13 UTC.
 
 ## Progress
 
-**About 64 % (estimate; 292 of 459 points).** The figure is points done out of points in the
+**About 64 % (estimate; 293 of 459 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -153,7 +153,7 @@ is worked out again; the change is noted under the table.
 | 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | done with the commit of 2026-12-07, 21:50 UTC ("Commit by commit") |
 | 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | done with the commit of 2026-12-07, 20:34 UTC ("Commit by commit") |
 | 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | done with the commit of 2026-12-07, 22:02 UTC ("Commit by commit") |
-| 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | open |
+| 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | done with the commit of 2026-12-07, 22:13 UTC ("Commit by commit") |
 | 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | open |
 | 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
 | 23bi. Codex's review of 20:37 UTC on line 23bd: a reading on a row whose time is an assumption must count in a row's range and flag the row on the same side of the half-second boundary, before the row's moment and after it (0.499999 s, 0.5 s and 0.500001 s). Wanted: a test of that boundary kept in the repository | 1 | done with the commit of 2026-12-07, 20:47 UTC ("Commit by commit") |
@@ -162,7 +162,7 @@ is worked out again; the change is noted under the table.
 | 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
 | 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open |
-| **Total** | **459** | **292 done** |
+| **Total** | **459** | **293 done** |
 
 Changes to the plan:
 
@@ -522,6 +522,8 @@ Changes to the plan:
   of 457, 64 %.
 - 2026-12-07, 22:02 UTC. With line 23be done, 292 of 459 points are done:
   64 %.
+- 2026-12-07, 22:13 UTC. With line 23bf done, 293 of 459 points are done:
+  64 %.
 
 ## Commit by commit
 
@@ -531,7 +533,65 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 22:02 UTC. "autotune, logdata: the fuelling check and the MAF analysis align the wideband
+**2026-12-07, 22:13 UTC. "server: what was left out when a link started is said of that moment, and
+whether the ECU offers it now (line 23bf)"** (parent `f9bd586`).
+- Why: line 23bf, from Codex's check of issue 7 (19:24 UTC). A link asked
+  for engine speed and MAF sensor voltage from an ECU that offered engine
+  speed only; the card named the voltage under **Requested channels
+  omitted**: "The ECU did not advertise this channel." The link was lost
+  and came back to the same ECU, which now offered the voltage. The link
+  went on reading engine speed only, into the same drive, as it should,
+  but both Live windows still said that the ECU did not advertise the
+  voltage while they listed it as offered. Codex asked for the note to say
+  that it was not available when this drive started. The note on
+  remembered values had the same fault: "1 of them is not offered now and
+  is left out", and "None of the values chosen for this ECU last time is
+  offered now", stayed after the link came back to an ECU that offered
+  them.
+- `internal/server/live_settings.go`: the reason is now "The ECU did not
+  advertise this channel when this link started." (`notAdvertised`), and
+  the two notes say "was not offered when this link started" and "was
+  offered when this link started". The values a note names are kept with
+  the choice (`leftOut`). `omittedNow` and `offeredNow` say, with the ECU
+  that answered last, which of them it offers now: "It offers it now:
+  connect again to read it." after the reason, and "The ECU offers ... now:
+  connect again to read it." after the note. What is offered is worked out
+  as for the choice itself, so an unconfirmed value is not said to be
+  offered while unconfirmed values are switched off.
+- `internal/server/live.go`, `live_hold.go`: the link keeps the values the
+  note names; each time the link comes up, at Connect and each time it
+  comes back, the card's list and note are worked out again from what was
+  kept, never changed on the link itself.
+- Documents: user guide, "Reconnect by itself": a value left out when the
+  link started because the ECU did not offer it stays left out also where
+  the ECU offers it now; the card then says so, and Connect reads it.
+- Tests (server, new file `live_left_out_test.go`):
+  `TestAValueAskedForAndLeftOutIsSaidToBeOfferedOnceTheLinkComesBackToAnECUThatOffersIt`
+  (Codex's case: at Connect the reason of the moment the link started;
+  back to an ECU that offers the voltage, the reason says it offers it
+  now, and engine speed alone is still read; back again to one that does
+  not, the reason of the start alone) and
+  `TestRememberedValuesLeftOutAreSaidToBeOfferedOnceTheLinkComesBackToAnECUThatOffersThem`
+  (the same for the note, with one of two remembered values left out,
+  with none of them offered so that the standard set is read, and with an
+  unconfirmed value while those are switched off, which is not said to be
+  offered). The test port can now give ECUs that offer a chosen set of
+  values (`bluetoothPorts.caps`). Three existing tests pin the new wording.
+- Mutations: 11 of 11 caught, besides a no-change baseline that passed:
+  the list or the note not worked out again when the link comes back; a
+  value said to be offered whether or not it is, in the list or in the
+  note; the reason or the note changed on the link itself (it then stayed
+  after the link came back to an ECU that no longer offered the value);
+  the values a note names not kept, for each of the two notes, or not kept
+  with the link; unconfirmed values counted as offered; and the old reason.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked on the car or in a browser: the page shows the reason and
+  the note as the server gives them, unchanged.
+- Next for Codex: please replay your two-window check of issue 7 on this
+  commit. Next here: line 23bg (port changes kept with their drive), then
+  23bn.
+
+**2026-12-07, 22:02 UTC. `f9bd586` "autotune, logdata: the fuelling check and the MAF analysis align the wideband
 readings of a log once (line 23be)"** (parent `bce69fe`).
 - Why: line 23be, from Codex's report of 19:25 UTC. Each of the two
   analyses aligned the wideband readings of every log twice: once for the

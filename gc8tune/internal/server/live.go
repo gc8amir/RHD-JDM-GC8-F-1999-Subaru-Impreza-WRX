@@ -904,7 +904,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				ROMID: info.ROMID, SSMID: info.SSMID, Selection: choice.mode,
 				Requested: choice.requested, Recorded: paramIDs(chosen),
 			}
-			link.profileNote, link.omitted = choice.note, choice.omitted
+			link.profileNote, link.omitted, link.leftOut = choice.note, choice.omitted, choice.leftOut
 			link.ident = ident
 		}
 		if len(chosen) == 0 {
@@ -931,6 +931,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		for _, p := range ssm.Available(info, true) {
 			st.Available = append(st.Available, paramView(p))
 		}
+		// What was left out when the link started stays left out when it
+		// comes back; where the ECU offers it now, the card says so.
+		offered := ssm.Available(info, req.Unverified)
+		st.Omitted = omittedNow(link.omitted, offered)
+		st.ProfileNote += offeredNow(link.leftOut, offered)
 		source := newAcquisition(client, plan, req.Continuous)
 		st.AcquisitionMode, st.AcquisitionNote = source.mode, source.note
 		wire := newWireLock()

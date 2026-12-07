@@ -67,6 +67,7 @@ type linkInfo struct {
 	details     *logdata.DriveDetails // fixed at identification for the life of this link
 	profileNote string
 	omitted     []omittedLiveParam
+	leftOut     []string // remembered values left out when the link started
 	// ident is what Windows' records said of the port while the ECU first
 	// answered on it (bindIdentity), fixed for the life of this link: a
 	// lost link is brought back only through the device it names
