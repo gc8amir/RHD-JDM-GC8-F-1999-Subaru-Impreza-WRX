@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 14:54 UTC.
+Last updated: 2026-12-07, 15:06 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 240 of 388 points).** The figure is points done out of points in the
+**About 62 % (estimate; 243 of 394 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -115,6 +115,7 @@ is worked out again; the change is noted under the table.
 | 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | done: pull request 9 with the commit of 2026-12-07, 13:18 UTC (`fe3c027`), pull request 10 with the commit of 2026-12-07, 13:30 UTC (`988ce10`) |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
+| 23aa. The owner's upload of 2026-12-07, the *Subaru Performance Handbook* (PDF): what in it applies to this car and to the coach, checked page by page and recorded with page numbers (item 19 under "Open"). A change it calls for gets a line of its own (23an). This line had no row until now | 3 | done with the commit of 2026-12-07, 15:06 UTC ("Commit by commit") |
 | 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | done with the commit of 2026-12-07, 13:54 UTC ("Commit by commit") |
 | 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | done with the commit of 2026-12-07, 14:04 UTC ("Commit by commit") |
 | 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
@@ -127,7 +128,8 @@ is worked out again; the change is noted under the table.
 | 23ak. Codex's issue 16: a read error from the serial driver during the short read before a request is dropped; the request goes out and Live shows no error. Wanted: the error with its cause, bytes that came with it handled as received bytes are, nothing sent after it, and the ordinary end of the link when it keeps failing | 2 | open |
 | 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | open |
 | 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | open |
-| **Total** | **388** | **240 done** |
+| 23an. Handbook p. 212, in its pages on a later ECU generation: the factory ECU ignores knock feedback above 6000 rpm. Whether AE481 does is not known. Proposed: a row at or above 6000 rpm does not show quiet running, so it holds timing given back and wastegate duty raised on the cells it has a share in, as a row without a knock reading does. Asked of Codex first: in the 58 originals, a knock step between two readings that are both at or above 6000 rpm would show that AE481 acts on knock there | 3 | open |
+| **Total** | **394** | **243 done** |
 
 Changes to the plan:
 
@@ -416,6 +418,10 @@ Changes to the plan:
   23al (2) and 23am (2). The total went from 379 to 388. With line 23ag
   done, 240 of 388 points are done: 62 %. Without the new lines it would
   have been 240 of 379, 63 %.
+- 2026-12-07, 15:06 UTC. The handbook had no line of its own; line 23aa (3
+  points) is added and done, and the change it calls for adds line 23an
+  (3). The total went from 388 to 394. 243 of 394 points are done: 62 %.
+  Without the new lines it would have been 240 of 388, also 62 %.
 
 ## Commit by commit
 
@@ -425,7 +431,39 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 14:54 UTC. "autotune: no intake temperature reading is taken as the temperature
+**2026-12-07, 15:06 UTC. "worklog: what the owner's handbook means for the
+program and the coach (line 23aa)"** (parent `848f23a`).
+- Why: the owner's upload of 2026-12-07 ("Use this as a resource"), and
+  Codex's handbook checkpoint (comment 7482922650), which worked from a
+  digest of the book and marked the file itself unresolved.
+- Change: `WORKLOG.md` only. Item 19 under "Open" records, page by
+  page, what in the book applies to this car and to the coach and what
+  the program takes from it; plan lines 23aa (done) and 23an (open); a
+  point under "Not verified". No code and no document of `docs/`
+  changes.
+- How it was read: seven readers covered the 470 pages in parts; their
+  notes were merged, and every point in item 19 was then checked
+  against the text of the page it cites. Three points of the merged
+  notes did not hold and were corrected before they went in: the book's
+  statements on JDM cars are on p. 75 and p. 207, not on p. 75 only;
+  p. 239 names a wideband meter or the mixture an ECU reports, and says
+  nothing of a narrowband sensor as such; and the MAF's loss of output
+  is not said to build up over time.
+- Codex's three handbook points: 1, the learned trim in power mode, is
+  already worked out both ways (safety document, "MAF calibration");
+  2 is line 23ag; 3, wastegate duty that stops controlling boost, goes
+  to the coach as a check of the plumbing (p. 192).
+- Checks: `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at
+  the commit's gate.
+- Next for Codex: for line 23an, in the 58 originals, count the knock
+  steps between two readings that are both at or above 6000 rpm, and
+  the rows at or above 6000 rpm with a knock reading. A step there
+  would show that AE481 acts on knock above 6000 rpm; finding none
+  would not show the opposite. Also still open from the last entry: the
+  replay of the input check on `848f23a`, and issues 16 and 17 as
+  private PRs. Next on this side: 23ae, then PR 18 (23aj), then 23an.
+
+**2026-12-07, 14:54 UTC. `848f23a` "autotune: no intake temperature reading is taken as the temperature
 of the air (Codex's handbook point 2)"** (parent `278b0b9`).
 - Why: line 23ag, Codex's handbook checkpoint (point 2) and its source
   note on intake temperature in the GC8F48D (companion
@@ -3906,8 +3944,93 @@ current tune's text exactly.
       stream-failure probes (23z); Codex's pull requests 9 and 10
       (23x); the layout findings (23v).
 
+19. **The owner's handbook, read on 2026-12-07** (line 23aa).
+    - The file: *Subaru Performance Handbook*, "Training WRX Edition 3",
+      by Brett Middleton and Steve Bijok; hardcopy November 2005,
+      electronic copy December 2007 (p. 4). Pages below are the file's
+      own ("Page N/470"). The file is not in the repository; facts are
+      taken from it, not its text. Every point below was checked
+      against the page it cites.
+    - How far it reaches for this car:
+      - Its Versions, dates, fuels (RON) and power figures are
+        Australian (p. 64). It says little about JDM cars (p. 75, 207).
+      - It sorts Subaru ECUs into four groups (p. 205): pre-flash
+        (Versions I to IV), Flash 99-00, Flash 02 and Flash 04. A
+        flashable 1999 ECU such as AE481 fits Flash 99-00. That is a
+        reading of the book, which names no ECU part number.
+      - p. 205 introduces what follows as a look at "the current
+        generation of Subaru ECU". Section 12.2 (p. 206 to 209) is
+        headed "Flash 04 ECU Operation"; section 12.3 (p. 209 to 212)
+        follows it, and the maps it shows are Flash 02 maps. What those
+        pages say is not said of AE481.
+      - The authors say it is not a technical reference manual (p. 4).
+    - What the program takes from it, point by point:
+      - **Intake air temperature** (p. 206, section 12.2): "STi only,
+        (MY99/00)". Line 23ag: no reading of intake temperature is
+        taken as the temperature of the air.
+      - **Knock above 6000 rpm** (p. 212, section 12.3.2): the ECU
+        "ignores Knock sensor feedback after 6000 RPM". Whether AE481
+        does is not known. Its knock threshold table ends at 6000 rpm
+        (`ae481.json`, axis `rpm400`), which neither confirms it nor
+        rules it out. Today the program takes a knock retard of zero as
+        quiet running at any engine speed. New line 23an.
+      - **Learned fuel trim at full throttle** (p. 209, section 12.3):
+        trimming from the oxygen sensor happens only in closed loop, and
+        what was learned there is applied to the base fuel map. Whether
+        the learned part is applied in power mode, the page does not
+        make clear; Codex's point 1 found its sources at odds on the
+        same question. The program already works power-mode samples out both
+        ways (safety document, "MAF calibration"). No change.
+      - **The advance multiplier** (p. 212, section 12.3.2): on a scale
+        of 0 to 16, "16 being very good, 8 neutral and zero very poor".
+        The program gives timing back only with the multiplier at its
+        maximum, which is stricter. No change.
+      - **Checking the mixture** (p. 239): the book names two accurate
+        ways, a wideband meter, or the mixture an ECU reports in its
+        data stream where it reports one. It names no engine speed below
+        which anything else is enough. The 5000 rpm line stays the
+        owner's rule, as the safety document says. For the owner to
+        know; no change.
+      - **The mixture under boost** (p. 239): Version I to VI engines
+        on stock internals at around 1.2 bar typically do well at
+        lambda 0.78 (11.5:1). A typical figure, not a limit; the program
+        judges the mixture against what the map commands. No change.
+      - **Injector duty** (p. 242): the book puts the ceiling at around
+        95 %; the program's 85 % is stricter. No change.
+    - For the coach (line 23c), not for the analyses:
+      - JDM models have speed limiters, and certain models cut boost at
+        high road speed (p. 207, section 12.2, which does not say which
+        models). The program checks no speed limiter (safety document).
+        A pull in 4th or 5th gear has to end before them, or be read
+        knowing they are there.
+      - Short pulls in low gears give heat soak and knock little time;
+        an engine can fail the first time it is held at high load in top
+        gear (p. 315; for the track, p. 452). Evidence is kept per cell
+        of the maps, not per gear, so the coach has to ask for 4th and
+        5th gear evidence of their own.
+      - The hot-film MAF of Version V and VI cars is fragile: small
+        amounts of dust or oil can cut its output by up to 30 to 50 %
+        (p. 207). A MAF correction that keeps growing is a reason to
+        inspect the sensor before another pass.
+      - The intake pipe carries the fittings for the crankcase breather,
+        the blow-off valve's return and the boost control vent (p. 192).
+        A leak or changed plumbing there shows as a fuel or boost fault
+        (Codex's point 3, on wastegate duty that stops controlling
+        boost). The coach has the plumbing checked as stock before the
+        first pull.
+      - Codes can be read and cleared by hand with the connectors under
+        the dash (p. 215 to 216). A coach step never asks for it: it
+        would split the logs into before and after.
+    - Errors in the book that matter if a figure is copied from it: 1
+      bar is given as 14.7 psi (p. 37; it is about 14.5), and its rule
+      for converting octane numbers does not match its own example
+      (p. 36). Nothing is copied from it.
+
 ## Not verified
 
+- Whether AE481 acts on knock above 6000 rpm. The owner's handbook says
+  the factory ECU ignores knock feedback there (p. 212), in its pages on
+  a later ECU generation (item 19 under "Open"; line 23an).
 - Whether the ECU's intake temperature compensation of the boost target
   works from the intake temperature it reports (address 0x12), and what
   it reads there with no sensor fitted. Along a logged drive and in the
