@@ -1205,16 +1205,27 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "that folder does not exist")
 		return
 	}
+	// What lies in the folder as watching begins is read here too, without
+	// the session lock: it is not new (watcher.present).
+	var present map[string]fileStamp
+	if req.Dir != nil || req.On != nil && *req.On {
+		if files, err := listFolder(dir); err == nil {
+			present = map[string]fileStamp{}
+			for _, f := range files {
+				present[f.Name] = fileStamp{f.Size, f.Modified}
+			}
+		}
+	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	if req.Dir != nil {
 		// A folder that is chosen starts afresh. What lies in it now did not
-		// appear while it was watched, so "new" is counted from this moment,
-		// also when the switch is on already. The count of logs opened and
-		// the message are about the folder before.
+		// appear while it was watched, so it is not new, also when the
+		// switch is on already. The count of logs opened and the message
+		// are about the folder before.
 		sv.watch.Dir = dir
 		sv.watch.stamps, sv.watch.done = map[string]fileStamp{}, map[string]fileStamp{}
-		sv.watch.Since = time.Now()
+		sv.watch.Since, sv.watch.present = time.Now(), present
 		sv.watch.Imported, sv.watch.Error = 0, ""
 		sv.watch.setNotOpened(nil)
 		sv.watch.gen++
@@ -1227,7 +1238,12 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if *req.On && !sv.watch.On {
-			sv.watch.Since = time.Now()
+			// The folder read above is the one watched, unless another was
+			// chosen in the meantime.
+			sv.watch.Since, sv.watch.present = time.Now(), nil
+			if sv.watch.Dir == dir {
+				sv.watch.present = present
+			}
 		}
 		if *req.On != sv.watch.On {
 			// The files that were not opened are named for the time the

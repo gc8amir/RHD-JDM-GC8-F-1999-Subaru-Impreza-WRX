@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 21:08 UTC.
+Last updated: 2026-12-07, 21:21 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 287 of 457 points).** The figure is points done out of points in the
+**About 63 % (estimate; 289 of 457 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -147,7 +147,7 @@ is worked out again; the change is noted under the table.
 | 23aw. Found while doing line 23au: the fuelling and airflow checks compare a length of time added up over rows with 0.3 s or 0.5 s as it is, and such a sum can fall just short of it in floating point. Three lean readings under load 0.1 s apart at 29.7, 29.8 and 29.9 s add up to 0.29999… s, and the serious finding for 0.3 s of lean running is not given. The runs of lean readings already allow for this (`timeSlack`); the findings for lean running, the load limit, the wideband without the commanded mixture, power mode without a wideband reading and the two oxygen sensors, and the time of steady running, do not. Wanted: each of them met by a sum within `timeSlack` of it, with a test at each threshold | 2 | open |
 | 23ax. Found while doing line 23au: findings that add up time over rows still count a row whose time is an assumption at a usual step of the log, and say for how long: high injector duty, airflow at the MAF limit, load at the load limit, power mode without a wideband reading or without the commanded mixture. The user guide says that how long the engine ran somewhere is not known from such rows. Wanted: such rows counted, not timed, in those findings too, as the lean findings now do | 2 | open |
 | 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | done with the commits of 2026-12-07, 19:00 UTC (the program's part) and 19:08 UTC (the page's part) ("Commit by commit") |
-| 23az. Found while checking line 23at: with **Open new logs as they appear** ticked, a log written just after the box was ticked can carry a time stamp from just before that moment, and is then taken for one that already lay in the folder and is never opened by itself. On this Linux machine the kernel stamps files from a clock that moves in 4 ms steps, while the program's clock does not; in four failed runs the file's stamp lay 0.1 to 1.3 ms before the moment the box was ticked. It makes `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and then (2 of 6 runs of three clock-list tests together, none of 3 runs of it alone). On Windows, Go takes the time of day from the system time, which moves in steps, and NTFS is thought to stamp files from the same time, so it may not happen there (not checked). Wanted: a log that appears after the box was ticked is opened, also with a coarse stamp, and what lay in the folder then is still left alone | 2 | open |
+| 23az. Found while checking line 23at: with **Open new logs as they appear** ticked, a log written just after the box was ticked can carry a time stamp from just before that moment, and is then taken for one that already lay in the folder and is never opened by itself. On this Linux machine the kernel stamps files from a clock that moves in 4 ms steps, while the program's clock does not; in four failed runs the file's stamp lay 0.1 to 1.3 ms before the moment the box was ticked. It makes `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and then (2 of 6 runs of three clock-list tests together, none of 3 runs of it alone). On Windows, Go takes the time of day from the system time, which moves in steps, and NTFS is thought to stamp files from the same time, so it may not happen there (not checked). Wanted: a log that appears after the box was ticked is opened, also with a coarse stamp, and what lay in the folder then is still left alone | 2 | done with the commit of 2026-12-07, 21:21 UTC ("Commit by commit") |
 | 23ba. Codex's review of 19:25 UTC on issue 1, with its receipts on issue 26: when adapter B answered on the port that had been A's, with the same firmware and SSM ids, and Windows' records could not say what that port was once the ECU had answered, the records read before the port was opened stood, and three of B's rows went into A's drive, at Connect and at a reconnect attempt. "Find the tuner" read the records once more after it had closed the port again. Codex's report adds a port name given to two records, the device's ports counted among the listed ones only, and a request for other values from a second window, sent without a device, that opened B on the port of the link that was up. Wanted: no read request to B and no row of B at Connect and at a reconnect attempt, no B given as A's in "Find the tuner", and the cases with a positive match or where no port was ever identified as before | 4 | done with the commit of 2026-12-07, 19:57 UTC ("Commit by commit") |
 | 23bb. The page's part of the same review (browser receipt on issue 26): a list of the ports that gives their names only can make the page forget A, after which **Connect** sends B without anyone having chosen B. Wanted: the device last confirmed for the chosen port kept across a list without device data, to be confirmed again by the next list and dropped only when another port is chosen by hand; while it is not confirmed, the page says so and chooses nothing by itself. The notice of "Find the tuner" shown only while both the port and the device it found are the ones chosen | 2 | done with the commit of 2026-12-07, 20:15 UTC ("Commit by commit") |
 | 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | open |
@@ -161,7 +161,7 @@ is worked out again; the change is noted under the table.
 | 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
-| **Total** | **457** | **287 done** |
+| **Total** | **457** | **289 done** |
 
 Changes to the plan:
 
@@ -513,6 +513,8 @@ Changes to the plan:
   61 %.
 - 2026-12-07, 21:08 UTC. With lines 23bj, 23bk and 23bl done, 287 of 457
   points are done: 63 %.
+- 2026-12-07, 21:21 UTC. With line 23az done, 289 of 457 points are done:
+  63 %.
 
 ## Commit by commit
 
@@ -522,7 +524,77 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 21:08 UTC. "server, page: a request for the port of the link that is up is held to
+**2026-12-07, 21:21 UTC. "server: a log that was not in the watched folder when watching began is new
+whatever its time stamp (Codex's check of 20:37 UTC on issue 13, line 23az)"** (parent `4fdd27c`).
+- Why: line 23az, found while checking line 23at, and Codex's check of
+  20:37 UTC on issue 13. With **Open new logs as they appear** ticked, a
+  file counted as new only with a time stamp not before the moment the box
+  was ticked or the folder was chosen. A log written just after that
+  moment could carry a stamp from just before it (on this Linux machine
+  the kernel stamps files from a clock that moves in 4 ms steps), and was
+  never opened by itself; that made
+  `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and
+  then. Codex's check found both errors of time stamps, whether the folder
+  was looked at before the logs arrived or not: new logs moved in with the
+  date they had, with a stamp 2 ms before the box was ticked, or with the
+  stamp of a log already there, were missed, and an old log with a stamp a
+  minute ahead was opened. Codex asked for the files present when watching
+  began to be kept, for the wait until a file stops changing to stay, and
+  for tests of both orders that open no log that lay there.
+- `internal/server/server.go` (`hWatchSet`): the list of the folder is read
+  when the box is ticked or a folder is chosen, without the session lock,
+  and kept with the moment watching began (`watcher.present`: each file
+  with its size and time stamp). A list read while another folder was
+  chosen is not kept.
+- `internal/server/logs.go` (`scan`): a file is new when it is not in that
+  list, or its size or time stamp differ from it; its time stamp is no
+  longer compared with the moment watching began. Where the list could not
+  be read then (the folder is missing until projectLAMBDA creates it, for
+  instance), the first look that can read the folder takes its files with
+  a stamp from before that moment for ones that lay there, and keeps that
+  list. The wait until a file stops changing is as before.
+- Documents: user guide, "Log folder" (what new means; a folder that
+  cannot be read when the box is ticked), and safety and limits (the
+  same; time stamps decide only in that case, against the clock of this
+  computer).
+- Tests (server), with a watcher that looks only when the test says so
+  (`sv.scan`): `TestALogThatAppearsAfterTheBoxIsTickedIsOpenedWhateverItsTimeStamp`
+  (two logs lie in the folder, one with a stamp an hour ahead; after the
+  tick, logs moved in whole with a stamp 1 ms before the tick, a day
+  before, the stamp of a log that lay there, and a later one, and a log
+  that lay there replaced by a longer one stamped 1 ms before the tick:
+  none is opened at the first look that finds it, all five at the next
+  ones, the old one with a stamp ahead never; with a look before the logs
+  arrived and without; a log written while the box was unticked is not
+  opened when it is ticked again),
+  `TestALogThatAppearsAfterTheFolderIsChosenIsOpenedWhateverItsTimeStamp`
+  (the same for a folder chosen while the box is ticked) and
+  `TestAFolderUnreadWhenTheBoxWasTickedIsJudgedByTimeStampsOnlyAtTheFirstLook`
+  (the folder missing when the box is ticked: at the first look that reads
+  it, a log stamped an hour before is left alone and one stamped after is
+  opened; a log that arrives later stamped 1 ms before the tick is
+  opened). On the old code all three fail as Codex found: of the new logs
+  only the later one is opened, and the old one with a stamp ahead is.
+- Mutations: 10 of 10 caught, besides a no-change baseline that passed:
+  the time stamp rule kept beside the list; no list read as the box is
+  ticked, or only as the box is ticked (not as a folder is chosen); names
+  compared without their size and stamp; the first look's list not kept;
+  the old list kept when the box is ticked again, or when a folder is
+  chosen; the first look taking every file, or none, for one that lay
+  there; no wait at the first look that finds a file. Not tried: the
+  check that no other folder was chosen between reading the list and
+  ticking the box, which only two requests at once can reach.
+- Checks: gofmt and vet clean; the three clock-list tests 15 times in a
+  row clean (2 of 6 runs failed before; evidence, not proof); the whole
+  suite clean (11 packages).
+- Not checked: a folder on a Windows computer and its time stamps; a
+  folder on a network share.
+- Next for Codex: please replay your watcher arrival check on this commit
+  (both orders; the kept date, the 2 ms stamp, the shared stamp, the later
+  one; the old log a minute ahead). Next here: line 23bc (issue 27), then
+  23bh (your PR 28).
+
+**2026-12-07, 21:08 UTC. `4fdd27c` "server, page: a request for the port of the link that is up is held to
 that link; a remembered device goes with its port chosen by hand; a record without an id claims the
 port it names (Codex's review of 20:37 UTC on issue 26, lines 23bj, 23bk, 23bl)"** (parent `dea340b`).
 - Why: three cases from Codex's review of 20:37 UTC on issue 26, each with

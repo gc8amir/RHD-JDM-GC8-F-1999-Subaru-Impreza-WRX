@@ -240,9 +240,8 @@ func (s *session) importLog(name, source, key string, data []byte) (*logEntry, e
 type watcher struct {
 	Dir string `json:"dir"`
 	On  bool   `json:"on"`
-	// Since is the moment from which a file of the folder counts as new:
-	// when the switch was turned on or the folder was chosen, whichever
-	// came last.
+	// Since is the moment watching began: when the switch was turned on or
+	// the folder was chosen, whichever came last.
 	Since    time.Time `json:"since"`
 	Imported int       `json:"imported"`
 	// Error is trouble with the folder itself, or with reading a file of it
@@ -258,6 +257,15 @@ type watcher struct {
 
 	stamps map[string]fileStamp
 	done   map[string]fileStamp
+	// present holds the files of the folder, each as it was, when watching
+	// began, read as the switch was turned on or the folder was chosen. A
+	// file that lay in the folder then is not new while it stays as it
+	// was, whatever its time stamp says (line 23az: a log written just
+	// after the switch was turned on carried a stamp from just before that
+	// moment, and was taken for one that lay there already). nil while the
+	// folder has not been read since watching began; the first look that
+	// reads it fills it (see scan).
+	present map[string]fileStamp
 	// passed holds every new file that was not opened, the latest first.
 	passed []notOpened
 	// gen counts the changes to the folder and to the switch. A look at
@@ -341,9 +349,10 @@ func listFolder(dir string) ([]folderFile, error) {
 	return out, nil
 }
 
-// scan imports files that are new since watching began, or since the folder
-// was chosen if that came later, and whose size has stopped changing, which
-// is how a finished recording looks from outside. A new file that is not
+// scan imports files that were not in the folder when watching began
+// (watcher.present), or have changed since, and whose size and time stamp
+// have stopped changing, which is how a finished recording looks from
+// outside. A new file that is not
 // opened (it is not a log, it is empty, it is too large) is named in the
 // status with the reason, and stays named until it changes.
 //
@@ -356,7 +365,7 @@ func (sv *Server) scan() {
 	sv.mu.Lock()
 	w := sv.watch
 	dir, on, since, gen := w.Dir, w.On, w.Since, w.gen
-	stamps, done := w.stamps, w.done
+	stamps, done, present := w.stamps, w.done, w.present
 	columns, columnsRev := sv.mapping(), sv.columnsRev
 	sv.mu.Unlock()
 
@@ -379,10 +388,21 @@ func (sv *Server) scan() {
 		var files []folderFile
 		if files, listErr = listFolder(dir); listErr == nil {
 			next = map[string]fileStamp{}
+			if present == nil {
+				// The folder was not read when watching began: a file
+				// with a time stamp from before that moment counts as one
+				// that lay in it then.
+				present = map[string]fileStamp{}
+				for _, f := range files {
+					if f.Modified.Before(since) {
+						present[f.Name] = fileStamp{f.Size, f.Modified}
+					}
+				}
+			}
 			for _, f := range files {
 				st := fileStamp{f.Size, f.Modified}
 				next[f.Name] = st
-				if f.Modified.Before(since) {
+				if was, ok := present[f.Name]; ok && was == st {
 					continue
 				}
 				if prev, ok := stamps[f.Name]; !ok || prev != st || done[f.Name] == st {
@@ -420,6 +440,9 @@ func (sv *Server) scan() {
 		return
 	}
 	w.Error = ""
+	if w.present == nil {
+		w.present = present
+	}
 	var passed []notOpened
 	named := map[string]bool{}
 	for _, it := range got {
