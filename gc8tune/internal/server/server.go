@@ -59,6 +59,12 @@ type Config struct {
 	ProbeCloseWait time.Duration                       // how long it waits for a port it opened to be closed again; 0 for 5 s
 	RetryDelays    []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
 	HoldFor        time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
+
+	// bluetoothPorts stands in tests for Windows' device records of the
+	// serial ports: by port name, the ports of Windows' own Bluetooth
+	// serial service. Nil reads the machine's own records, except when
+	// ListPorts is set: then no port is a Bluetooth one.
+	bluetoothPorts func() map[string]btPort
 }
 
 // Server is the application.
@@ -292,10 +298,7 @@ func (sv *Server) routes() {
 	get("/api/watch", sv.hWatchGet)
 	post("/api/watch", sv.hWatchSet)
 	post("/api/watch/import", sv.hWatchImport)
-	get("/api/live/ports", func(w http.ResponseWriter, r *http.Request) {
-		mem, note := sv.liveMemory()
-		writeJSON(w, 200, map[string]any{"ports": sv.listPorts(), "params": allParams(), "last": mem.LastPort, "note": note})
-	})
+	get("/api/live/ports", sv.hPorts)
 	post("/api/live/find", sv.hFind)
 	get("/api/live/profiles", sv.hNamedProfiles)
 	post("/api/live/profiles", sv.hChangeNamedProfile)

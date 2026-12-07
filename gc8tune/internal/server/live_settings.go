@@ -26,8 +26,12 @@ const liveSettingsFile = "live-settings.json"
 const maxProfiles = 50
 
 type liveSettings struct {
-	LastPort string              `json:"lastPort,omitempty"`
-	Profiles map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values asked for (see askedFor)
+	LastPort string `json:"lastPort,omitempty"`
+	// LastDevice is the Bluetooth address of the device behind LastPort,
+	// when Windows listed that port as an outgoing port of its own
+	// Bluetooth serial service (see rememberedPort).
+	LastDevice string              `json:"lastDevice,omitempty"`
+	Profiles   map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values asked for (see askedFor)
 }
 
 // loadLiveSettings reads what an earlier run kept. A file that is not there
@@ -47,6 +51,9 @@ func loadLiveSettings(path string) (liveSettings, error) {
 		return out, fmt.Errorf("%s does not hold what this program wrote there (%v)", filepath.Base(path), err)
 	}
 	out.LastPort = strings.TrimSpace(disk.LastPort)
+	if out.LastPort != "" && validBluetoothAddress(disk.LastDevice) {
+		out.LastDevice = strings.ToUpper(disk.LastDevice)
+	}
 	known := map[string]bool{}
 	for _, p := range ssm.Params {
 		known[p.ID] = true
@@ -122,16 +129,23 @@ func (sv *Server) changeLiveSettings(change func(s *liveSettings) bool) {
 	sv.liveSetNote = ""
 }
 
-// rememberPort keeps the port a real ECU answered on.
+// rememberPort keeps the port a real ECU answered on and, for an outgoing
+// Bluetooth port, the address of the device behind it. Where Windows could
+// not be asked which device that is, the address kept with the same port
+// stays.
 func (sv *Server) rememberPort(port string) {
 	if port == "" || port == SimPort {
 		return
 	}
+	device, known := sv.portDevice(port)
 	sv.changeLiveSettings(func(s *liveSettings) bool {
-		if s.LastPort == port {
+		if !known && strings.EqualFold(s.LastPort, port) {
+			device = s.LastDevice
+		}
+		if s.LastPort == port && s.LastDevice == device {
 			return false
 		}
-		s.LastPort = port
+		s.LastPort, s.LastDevice = port, device
 		return true
 	})
 }
@@ -197,7 +211,7 @@ func (sv *Server) rememberChoice(rom string, ids []string) {
 func (sv *Server) liveMemory() (liveSettings, string) {
 	sv.setMu.Lock()
 	defer sv.setMu.Unlock()
-	out := liveSettings{LastPort: sv.liveSet.LastPort, Profiles: map[string][]string{}}
+	out := liveSettings{LastPort: sv.liveSet.LastPort, LastDevice: sv.liveSet.LastDevice, Profiles: map[string][]string{}}
 	for rom, ids := range sv.liveSet.Profiles {
 		out.Profiles[rom] = append([]string(nil), ids...)
 	}

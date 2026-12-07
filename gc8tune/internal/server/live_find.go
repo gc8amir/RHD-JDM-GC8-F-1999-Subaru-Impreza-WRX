@@ -57,9 +57,11 @@ func (sv *Server) findTuner() (findAnswer, error) {
 		return findAnswer{}, errLinkBusy
 	}
 	var names []string
+	incoming := map[string]bool{}
 	for _, p := range sv.listPorts() {
 		if !p.Sim {
 			names = append(names, p.Name)
+			incoming[p.Name] = p.Bluetooth == btIncoming
 		}
 	}
 	out := findAnswer{Results: []probeResult{}}
@@ -77,7 +79,7 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	}
 	results := make(chan probeResult, len(names))
 	for _, n := range names {
-		go func(name string) { results <- sv.probe(name, wait, closeWait) }(n)
+		go func(name string) { results <- sv.probe(name, wait, closeWait, incoming[name]) }(n)
 	}
 	for range names {
 		out.Results = append(out.Results, <-results)
@@ -143,8 +145,9 @@ func (p gatedPort) Write(b []byte) (int, error) {
 // then on nothing more is sent to it: one that opens only later is closed
 // without a request. A port that did open in time is reported once it is
 // closed again, so that Connect finds it free; one that has not closed
-// within closeWait is reported as still held.
-func (sv *Server) probe(name string, wait, closeWait time.Duration) probeResult {
+// within closeWait is reported as still held. incoming is set for a port
+// Windows lists as the incoming port of its Bluetooth serial service.
+func (sv *Server) probe(name string, wait, closeWait time.Duration, incoming bool) probeResult {
 	type got struct {
 		info *ssm.ECUInfo
 		err  error
@@ -156,7 +159,7 @@ func (sv *Server) probe(name string, wait, closeWait time.Duration) probeResult 
 		defer close(released)
 		p, err := sv.cfg.OpenPort(name)
 		if err != nil {
-			ch <- got{err: fmt.Errorf("could not be opened: %v", err)}
+			ch <- got{err: fmt.Errorf("could not be opened: %s", openReason(err))}
 			return
 		}
 		defer p.Close()
@@ -173,6 +176,8 @@ func (sv *Server) probe(name string, wait, closeWait time.Duration) probeResult 
 			r.Answered, r.ROMID, r.SSMID = true, g.info.ROMID, g.info.SSMID
 		case errors.Is(g.err, ssm.ErrDamaged):
 			r.Note = "something answered, but each answer arrived damaged (wrong checksum); look again, and if this port keeps doing it, check that the tuner sits firmly in the diagnostic connector"
+		case errors.Is(g.err, ssm.ErrNoAnswer) && incoming:
+			r.Note = "opened, but nothing answered: Windows lists it as the incoming port of its Bluetooth serial service, on which Windows waits for a device to connect to the computer, and the tuner is reached through its outgoing port"
 		case errors.Is(g.err, ssm.ErrNoAnswer):
 			r.Note = "opened, but nothing answered (the tuner's incoming port does this, and so does any port with no ECU behind it)"
 		default:

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 17:30 UTC.
+Last updated: 2026-12-07, 17:55 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 259 of 415 points).** The figure is points done out of points in the
+**About 62 % (estimate; 261 of 421 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -74,7 +74,7 @@ is worked out again; the change is noted under the table.
 | 19a. Owner's request of 2026-12-07 (line 19), the Bluetooth part, built from the vendor's public guide for beta 1.7.3.6 (its licence forbids decompiling): reconnect by itself when the link drops, with a running recording going on; "Find the tuner" asks every port to identify the ECU; the values chosen are kept per firmware id between runs | 3 | done on branch `claude/project-thread-tc5f8u` (commit `f3db71b`, pull request 2); browser check of the off, find, reconnecting and back states |
 | 19b. Found while testing 19a: at the noise rate of the owner's own logs a damaged answer waited out the whole 1.2 s before it was asked for again (40 readings took about 20 s); a short loss of the link was not a gap in the saved recording; the retry status was changed in place while being written out (race detector) | 1 | done (commit `f3db71b`) |
 | 19c. Line 19, the check: every Bluetooth and logging row of Codex's parity matrix (issue 7) and of the Logging table of the capability map, looked at against the code and its tests by two agents that only read and ran tests (2026-12-07, 17:03 to 17:20 UTC). Result in "Open", item 20 | 1 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit") |
-| 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | open |
+| 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | done with the commit of 2026-12-07, 17:55 UTC ("Commit by commit") |
 | 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
 | 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | open |
 | 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | open |
@@ -141,7 +141,10 @@ is worked out again; the change is noted under the table.
 | 23aq. Codex's issue 22 (15:09 UTC), on line 23ag: (1) a column set by hand to intake temperature, from an instrument of the owner's own, is called the number the ECU reported by the drive projection and the boost analysis; (2) on **Live**, a reading of -40 °C (the ECU's byte 0) is shown without a word on whether the sensor can be trusted until the drive is opened as a log; (3) the projection says a tune gave a boost target from the intake temperature when that tune's target was blank; (4) readings of -40.04, -40.00 and -39.96 °C are said to be all -40 °C. Wanted: ECU wording only where the ECU is the source; the caveat on **Live** at the reading, the value still logged; results counted for each tune; a reading that does not change judged on its unrounded values | 3 | open |
 | 23ar. Codex's issue 23 (15:11 UTC): where a log has no boost target, a held cell's evidence says boost was up to 12 kPa above its target (a target worked out from the tune and the intake temperature), while the same cell says that whether it was above its target is not known; the claim spreads to a throttle cell the log never visited, and the held cells of the ignition analysis do the same. Wanted: the hold kept; an estimated target named as one, with what it rests on and what the log covers; an overshoot stated as measured only against a logged target | 2 | open |
 | 23as. Found while doing line 23ao: a line that begins with `#` is taken for a comment wherever it stands, also among the data rows. Where the time is the first column and a cell there holds `#N/A` (as a spreadsheet writes for a missing value), the row is dropped with all its readings, and the notes do not say so. Wanted: such a row read, or at least counted in the notes | 1 | open |
-| **Total** | **415** | **259 done** |
+| 23at. Codex's review of line 23ae (comment on issue 1, 17:23 UTC; the reproducer is on issue 13): the owner's list of disturbed clocks still loads when a hash is listed twice, or when a stray bracket follows the list. Wanted: a decision on what such a list holds, kept by a test | 1 | open |
+| 23au. Codex's issue 24 (17:11 UTC), on line 23ao: a wideband reading of an outside controller, on a row whose own time was assumed, is moved by the controller's delay onto ECU rows whose time was read, and then sizes fuel and airflow changes (12 made-up files: 36 such readings, two fuel cells and seven airflow cells changed; none of it from the owner's logs, which are narrowband). Wanted: a reading moved from a row whose time was assumed sizes nothing; a lean one is still a reason to hold; no duration said on an assumed clock | 3 | open; to be done before 19e |
+| 23av. Codex's PR 25 (17:23 UTC): injector duty worked out on **Live** from the engine speed and the injector pulse width of the same complete reading (one injection per engine cycle), shown as worked out, the recorded columns unchanged. To be reviewed | 2 | open |
+| **Total** | **421** | **261 done** |
 
 Changes to the plan:
 
@@ -457,6 +460,11 @@ Changes to the plan:
   total went from 405 to 415. With lines 23aj, 23ap and 19c done, 259 of
   415 points are done: 62 %. Without the new lines it would have been 259
   of 405, 64 %.
+- 2026-12-07, 17:55 UTC. Codex's comment of 17:23 UTC on issue 1, with
+  issue 24 and PR 25, adds lines 23at (1 point), 23au (3) and 23av (2).
+  The total went from 415 to 421. With line 19d done, 261 of 421 points
+  are done: 62 %. Without the new lines it would have been 261 of 415,
+  63 %.
 
 ## Commit by commit
 
@@ -466,7 +474,92 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 17:30 UTC. "server, ssm: named logging profiles for each ECU and six switch
+**2026-12-07, 17:55 UTC. "server: the tuner's Bluetooth ports marked outgoing or incoming, a
+renumbered tuner found by its device, and a port that is busy, missing or incoming said as
+such (line 19d)"** (parent `f317ca4`).
+- Why: line 19d, found by the check of 17:20 UTC (line 19c). The two
+  Bluetooth ports of the tuner were told apart only by whether the ECU
+  answered on them; a tuner Windows had given another COM number was not
+  found, and the old number was offered for it even when another device
+  had it; a port in use, a port that is not there and a device out of
+  reach got the same advice; and the incoming port got the same message
+  as an ECU that does not answer.
+- `internal/server/bt_port.go` (new): `parseBluetoothInstance` reads a
+  COM port's device instance id. An id of Windows' own Bluetooth serial
+  service begins with `BTHENUM\` and holds twelve hexadecimal digits
+  between its last `&` and its last `_`: the address of the paired device
+  the port connects to, or twelve zeros for the incoming port. Any other
+  form says nothing. The form was taken, as a fact, from the
+  BluetoothComPort.cs example of the 32feet.NET author.
+- `bt_port_windows.go` (new): `systemBluetoothPorts` goes through the
+  present devices of the Ports class with SetupAPI (the device instance
+  id, then the `PortName` value of the device's registry key). Nothing is
+  opened and nothing is sent. `bt_port_other.go` (new): on other systems
+  no port is a Bluetooth one.
+- `live.go`: `portInfo.Bluetooth` ("outgoing" or "incoming") and
+  `portInfo.Device` (the address); `portList` and `bluetoothPorts`;
+  `availablePorts` marks the ports, whatever the case of their names.
+  `dial` gives the reason a port did not open through `openFailure`, and
+  says of an incoming port on which nothing answered that it is one.
+- `live_ports.go` (new): `hPorts` (`/api/live/ports` also gives
+  `lastNote`); `rememberedPort`, the port the page chooses first: the
+  remembered tuner looked for by its device; a port Windows has
+  renumbered found under its new number, with a note; an old number that
+  now belongs to another device, to an incoming Bluetooth port or to a USB
+  port not chosen, and no port chosen when the device has no outgoing port
+  listed, with a note; by name where Windows says nothing of the device.
+  `openFailure` and `openReason`: busy (another program probably has the
+  port), not there (Windows may have renumbered the tuner), anything else
+  in Windows' words, and for an outgoing Bluetooth port that the tuner
+  has to have power and be in reach.
+- `live_settings.go`: `LastDevice`, the address kept with `LastPort` by
+  `rememberPort` (after Connect and after "Find the tuner"); where Windows
+  cannot be asked, the address kept for the same port stays. A kept value
+  that is not an address is not read. `live_find.go`: the search says of
+  an incoming port that it is one, and of a busy or missing port what it
+  is. `server.go`: `Config.bluetoothPorts`, for tests.
+- `views/live.js`: each port is labelled "Bluetooth outgoing port" or
+  "Bluetooth incoming port" where it is marked; an outgoing one names its
+  device on hover. The port chosen when the page opens: the remembered
+  one; none when the program says the remembered tuner's port is not
+  there; else the one outgoing Bluetooth port; else the one port; else the
+  simulated car. The note shows while the link is off, and goes when a
+  port is chosen or a link is started.
+- What it rests on: Microsoft's documentation of communications resource
+  handles (its source in MicrosoftDocs/win32 on GitHub; learn.microsoft.com
+  did not resolve from here): a port is opened for exclusive access, and
+  opening it fails while another process uses it. The page does not name
+  the error, so the card says "probably". go.bug.st/serial v1.8.0
+  (`serial_windows.go`) reports access denied as `PortBusy` and file not
+  found as `PortNotFound`. The vendor's hardware guide names the outgoing
+  port for other SSM software (`docs/vendor-software-scan.md`).
+- Documents: user guide, the Bluetooth steps (the marks, which port is
+  chosen when the page opens, "If Connect fails") and "Remembered between
+  runs"; capability map, "Finding the tuner's port".
+- Tests: `internal/server/live_ports_test.go` (new): nine instance ids;
+  the marks in the port list; a renumbered tuner found, with its note;
+  an old number of another device, of the incoming port, of a USB port,
+  of a device with no outgoing port listed, of a port Windows says nothing
+  of, and with Windows not asked; an address that is not one; the address
+  kept by Connect, kept when Windows cannot be asked, and not given to a
+  port of no known device; busy, not there, a Bluetooth device and any
+  other error at Connect and in the search; the incoming port at Connect
+  and in the search. 24 mutations of the new code, each caught. The page:
+  a probe in the scratch folder mounts `live.js` with stand-ins for its
+  imports and checks the choice and the labels in seven cases (9 checks,
+  all pass; 5 fail on the page of `f317ca4`).
+- Checks: gofmt and vet clean, also vet for Windows x64; the build for
+  Windows ARM64; the whole suite clean (11 packages).
+- Not checked on hardware: whether Windows gives the tuner's two ports
+  ids of this form; whether the ports of a paired tuner with no power are
+  still among the present devices; what Windows says when the device of
+  an outgoing port is out of reach.
+- Next for Codex: a review of 19d is welcome. On any Windows machine with
+  a Bluetooth serial device paired, `Get-PnpDevice -Class Ports` with
+  `InstanceId` and `FriendlyName` would show whether the form holds. Next
+  here: line 23au, then 19e.
+
+**2026-12-07, 17:30 UTC. `f317ca4` "server, ssm: named logging profiles for each ECU and six switch
 and relay states (Codex's PRs 18 and 19, lines 23aj and 23ap); the Bluetooth and logging rows
 checked against the code (line 19c)"** (parent `e1daa40`).
 - Why: lines 23aj and 23ap (Codex's PRs 18 and 19); line 19, the owner's
@@ -4334,8 +4427,9 @@ current tune's text exactly.
       `f62aee5`); the values a recording asked for and those it got;
       recording from the first reading; trouble codes read only; commanded
       mixture, narrowband voltage and measured lambda kept apart.
-    - Open, and can be done here (lines 19d to 19i): the two Bluetooth
-      ports are told apart only by whether the ECU answers; a tuner that
+    - Open, and can be done here (lines 19d to 19i; 19d done at 17:55
+      UTC): the two Bluetooth ports are told apart only by whether the ECU
+      answers; a tuner that
       Windows has given another COM number is not found by itself, and a
       number given to another device is offered for the tuner; a port in
       use, a port that is not there and a device out of reach get the same
@@ -4426,6 +4520,10 @@ current tune's text exactly.
 - Named logging profiles (Codex's PR 18) and the six switch and relay
   states (PR 19) on the owner's ECU and tuner: tested against simulated
   ECUs only.
+- The Bluetooth marks of the port list, the renumbered tuner and the
+  reasons a port did not open (line 19d): tested with made-up device
+  records and made-up errors only, not on a Windows computer with the
+  tuner paired.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
   add five maps for this ECU; the program handles them and was tested with

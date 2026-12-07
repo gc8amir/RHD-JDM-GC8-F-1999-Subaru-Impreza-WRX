@@ -72,6 +72,9 @@ export default {
     let busy = false;
     let finding = false;
     let settingsNote = '';
+    // lastNote is the program's word on the port the ECU last answered on,
+    // when that port is not where it was (see rememberedPort).
+    let lastNote = '';
     let ageTimer = null;
 
     const st = () => app.state.live || { state: 'off', params: [] };
@@ -99,11 +102,19 @@ export default {
         ports = r.ports || [];
         channelDefinitions = r.params || [];
         settingsNote = r.note || '';
+        lastNote = r.lastNote || '';
         if (!mem.port || !ports.some((p) => p.name === mem.port)) {
           // The port the tuner last answered on comes first; it is
-          // remembered by the program between runs.
+          // remembered by the program between runs, and looked for by its
+          // Bluetooth device where Windows says which device a port
+          // belongs to. When that device has no port listed, the program
+          // says so and no port is chosen. Otherwise the one outgoing
+          // Bluetooth port comes next, then the one port there is.
           const real = ports.filter((p) => !p.sim);
+          const outgoing = real.filter((p) => p.bluetooth === 'outgoing');
           if (r.last && real.some((p) => p.name === r.last)) mem.port = r.last;
+          else if (r.lastNote) mem.port = '';
+          else if (outgoing.length === 1) mem.port = outgoing[0].name;
           else mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
         }
       } catch (e) { app.toast('danger', e.message); }
@@ -143,6 +154,7 @@ export default {
       const current = st();
       const port = current.state === 'on' || current.state === 'silent' ? current.port : mem.port;
       if (!port) { app.toast('info', 'Choose a port first.'); return; }
+      lastNote = '';
       const named = selectedName(profile);
       if (profile.startsWith('named:') && !named) { app.toast('danger', 'This named logging profile is unavailable. Choose a profile again.'); return; }
       const params = profile === 'selected' ? mem.params || [] : [];
@@ -235,6 +247,15 @@ export default {
       await loadPorts();
     }
 
+    // portLabel names a port in the list: its name, the description Windows
+    // gives it, and which of the two ports of a Bluetooth serial device it
+    // is, where Windows' device records say so.
+    function portLabel(p) {
+      if (p.sim) return 'Simulated car (no hardware needed)';
+      const side = { outgoing: ' (Bluetooth outgoing port)', incoming: ' (Bluetooth incoming port)' }[p.bluetooth] || '';
+      return p.name + (p.detail ? ' — ' + p.detail : '') + side;
+    }
+
     function findResult() {
       const r = mem.find;
       if (finding) {
@@ -285,9 +306,9 @@ export default {
       const namedBlocked = isNamed && (!named || selectedSim);
       const ownTune = app.state.current && !app.state.current.demo;
       const simBlocked = ownTune && ports.some((p) => p.name === displayPort && p.sim);
-      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; drawConnect(); } } },
+      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; lastNote = ''; drawConnect(); } } },
         h('option', { value: '', text: 'Choose a port…', selected: !displayPort }),
-        ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === displayPort })));
+        ports.map((p) => h('option', { value: p.name, text: portLabel(p), title: p.device ? 'Bluetooth device ' + p.device : null, selected: p.name === displayPort })));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
       const label = { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', silent: 'Connected, but the ECU is not answering', reconnecting: 'Link lost, reconnecting by itself…' }[s.state] || s.state;
       add(connectCard, [
@@ -325,6 +346,7 @@ export default {
           text: 'The simulated car supports this test. For a parked physical check, start gc8tune with -continuous-port followed by the exact port name. Choose channels that fit in one request.' }) : null,
         (up ? s.profile : mem.profile) === 'all-supported' ? h('p', { class: 'small muted',
           text: 'Includes every standard channel this app defines and the ECU advertises. Tuning analyses still require verified measurements.' }) : null,
+        !up && lastNote ? h('div', { class: 'notice', role: 'status', style: { marginTop: '10px' } }, icon('info'), h('div', { text: lastNote })) : null,
         settingsNote ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: settingsNote })) : null,
         up ? null : findResult(),
         s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', null, h('div', { text: s.error }), s.state === 'reconnecting' ? h('div', { class: 'small', style: { marginTop: '4px' }, text: retryText(s) }) : null)) : null,

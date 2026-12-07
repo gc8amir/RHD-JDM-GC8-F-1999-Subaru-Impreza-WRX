@@ -60,15 +60,34 @@ type portInfo struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail"`
 	Sim    bool   `json:"sim,omitempty"`
+	// Bluetooth is btOutgoing or btIncoming for a port of Windows' own
+	// Bluetooth serial service (see btPort); empty for any other port, and
+	// for every port where Windows could not be asked.
+	Bluetooth string `json:"bluetooth,omitempty"`
+	// Device is the Bluetooth address of the paired device an outgoing
+	// Bluetooth port connects to.
+	Device string `json:"device,omitempty"`
+	usb    bool
 }
 
-// listPorts returns the serial ports of the machine. Bluetooth serial ports
-// look like any other COM port; Windows does not say through this interface
-// which of the tuner's two ports is the outgoing one ("Find the tuner" asks
-// them, see live_find.go).
+const (
+	btOutgoing = "outgoing"
+	btIncoming = "incoming"
+)
+
+// listPorts returns the serial ports of the machine.
 func (sv *Server) listPorts() []portInfo {
+	ports, _ := sv.portList()
+	return ports
+}
+
+// portList returns the serial ports of the machine, each port of Windows'
+// own Bluetooth serial service marked outgoing or incoming, and whether
+// Windows could be asked which ports those are (btKnown).
+func (sv *Server) portList() (ports []portInfo, btKnown bool) {
+	bt, btKnown := sv.bluetoothPorts()
 	if sv.cfg.ListPorts != nil {
-		return availablePorts(nil, sv.cfg.ListPorts())
+		return availablePorts(nil, sv.cfg.ListPorts(), bt), btKnown
 	}
 	details, detailErr := enumerator.GetDetailedPortsList()
 	var names []string
@@ -77,17 +96,42 @@ func (sv *Server) listPorts() []portInfo {
 	if detailErr != nil || runtime.GOOS == "windows" {
 		names, _ = serial.GetPortsList()
 	}
-	return availablePorts(details, names)
+	return availablePorts(details, names, bt), btKnown
 }
 
-func availablePorts(details []*enumerator.PortDetails, names []string) []portInfo {
+// bluetoothPorts returns, by port name in capitals, the ports Windows lists
+// as ports of its own Bluetooth serial service, and whether it could be
+// asked (known). Nothing is opened or sent to find out (see
+// systemBluetoothPorts).
+func (sv *Server) bluetoothPorts() (ports map[string]btPort, known bool) {
+	read := sv.cfg.bluetoothPorts
+	if read == nil {
+		if sv.cfg.ListPorts != nil {
+			return nil, false
+		}
+		read = systemBluetoothPorts
+	}
+	m := read()
+	if m == nil {
+		return nil, false
+	}
+	ports = make(map[string]btPort, len(m))
+	for name, p := range m {
+		ports[strings.ToUpper(name)] = p
+	}
+	return ports, true
+}
+
+// availablePorts merges the two lists of serial ports and marks the ports
+// of Windows' own Bluetooth serial service, from bt (by name in capitals).
+func availablePorts(details []*enumerator.PortDetails, names []string, bt map[string]btPort) []portInfo {
 	var out []portInfo
 	seen := make(map[string]bool)
 	for _, d := range details {
 		if d.Name == "" || seen[d.Name] {
 			continue
 		}
-		p := portInfo{Name: d.Name, Detail: strings.TrimSpace(d.Product)}
+		p := portInfo{Name: d.Name, Detail: strings.TrimSpace(d.Product), usb: d.IsUSB}
 		if d.IsUSB {
 			p.Detail = strings.TrimSpace(fmt.Sprintf("USB %s:%s %s", d.VID, d.PID, d.Product))
 		}
@@ -98,6 +142,14 @@ func availablePorts(details []*enumerator.PortDetails, names []string) []portInf
 		if name != "" && !seen[name] {
 			out = append(out, portInfo{Name: name})
 			seen[name] = true
+		}
+	}
+	for i := range out {
+		if b, ok := bt[strings.ToUpper(out[i].Name)]; ok {
+			out[i].Bluetooth = btIncoming
+			if b.Outgoing {
+				out[i].Bluetooth, out[i].Device = btOutgoing, b.Address
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -472,8 +524,7 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, h
 		d.port = ssm.NewSimCar(cal, time.Now().UnixNano())
 	} else if d.port, err = sv.cfg.OpenPort(req.Port); err != nil {
 		d.port = nil
-		// Windows ends its messages with a full stop of their own.
-		return fmt.Sprintf("%s could not be opened: %s. Check that the tuner is powered and paired, and that no other program (projectLAMBDA included) has the port open.", req.Port, strings.TrimRight(err.Error(), ". ")), false
+		return sv.openFailure(req.Port, err), false
 	}
 	// Opening can take long (a Bluetooth port whose device is not there).
 	// If the link was given up meanwhile, the port is closed again and
@@ -535,6 +586,9 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, h
 			return "The ECU answered, but each of its answers arrived damaged (wrong checksum). The link to it is noisy: check that the tuner sits firmly in the diagnostic connector, and connect again.", false
 		}
 		if errors.Is(err, ssm.ErrNoAnswer) {
+			if sv.incomingPort(req.Port) {
+				return fmt.Sprintf("%s opened, but nothing answered. Windows lists %s as the incoming port of its Bluetooth serial service, on which Windows waits for a device to connect to the computer. The tuner is reached through its outgoing port: choose the port marked outgoing, or \"Find the tuner\".", req.Port, req.Port), false
+			}
 			return "The port opened, but the ECU did not answer. Check that the ignition is on, that the tuner is plugged into the diagnostic connector, and that this is the tuner's outgoing port (Windows creates two; \"Find the tuner\" tries them all).", false
 		}
 		return err.Error(), false
