@@ -227,7 +227,9 @@ func TestSimulatedStreamProducesNewFramesForOneReadRequest(t *testing.T) {
 	if err := c.StopStream(); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := c.Poll(pl); err != nil || !slices.Equal(v, []float64{5}) || e.Requests != 2 {
+	// The ordinary read has the size of the stopped one: the ECU
+	// identifies itself before it is written.
+	if v, err := c.Poll(pl); err != nil || !slices.Equal(v, []float64{5}) || e.Requests != 3 {
 		t.Fatalf("one-shot resumption %v, %d requests: %v", v, e.Requests, err)
 	}
 }

@@ -209,8 +209,10 @@ func (c *Client) MaxPoll(pl *Plan) time.Duration {
 	// A try drains what an earlier one left over, writes, and reads until
 	// its time is up; the last read can overrun that by one read timeout.
 	// Before it writes, a try can ask the ECU to identify itself and wait
-	// as long again for that answer (see settle), after another drain.
-	perTry := 2*c.Timeout + 400*time.Millisecond
+	// as long again for that answer (see settle), after another drain and,
+	// after an answer that nothing accounted for, after waiting for the line
+	// to fall quiet (lineQuiet, twice openQuiet at most).
+	perTry := 2*c.Timeout + 400*time.Millisecond + 2*openQuiet
 	return time.Duration(requests*(c.Retries+1)) * perTry
 }
 

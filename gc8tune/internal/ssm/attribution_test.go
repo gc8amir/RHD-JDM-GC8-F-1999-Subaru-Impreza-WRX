@@ -111,11 +111,12 @@ func allAre(b []byte, n int, v byte) bool {
 func numbered(k int, _ uint32) byte { return byte(k) }
 
 // An answer names neither its request nor the addresses it read. The
-// answers to the three tries of one request are kept back until a request
-// for other addresses, of the same length, is written; they then arrive
-// ahead of that request's answer. Every try asked for a size of its own,
-// so the late answers are told from the answer that is waited for: the
-// reading is the one that was asked for last.
+// answer to a read and to the two requests to identify written after it
+// are kept back until the next request is written; they then arrive ahead
+// of that request's answer. A read of the same size is written only after
+// the ECU has identified itself, and the late answer, which arrives before
+// the identification, is passed over: the reading is the one that was
+// asked for last.
 func TestALateAnswerOfTheSameSizeIsPassedOver(t *testing.T) {
 	l := &fifoLink{read: numbered, until: func(w int) int {
 		if w <= 3 {
@@ -133,24 +134,24 @@ func TestALateAnswerOfTheSameSizeIsPassedOver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the read after it: %v (written: %v)", err, l.asked)
 	}
-	if !allAre(got, 22, 4) {
-		t.Errorf("the read after it returned %v; want 22 bytes of the fourth request's answer. Written: %v", got, l.asked)
+	if !allAre(got, 22, 2) {
+		t.Errorf("the read after it returned %v; want 22 bytes of the answer to the second read request, the one written last. Written: %v", got, l.asked)
 	}
-	if want := []string{"r22", "r23", "r24", "r25"}; !slices.Equal(l.asked, want) {
-		t.Errorf("written: %v, want %v: every try asks for a size no answer still on its way has", l.asked, want)
+	if want := []string{"r22", "i", "i", "i", "r22"}; !slices.Equal(l.asked, want) {
+		t.Errorf("written: %v, want %v: every request names each address once, and a read of a size whose answer may still arrive waits for an identification", l.asked, want)
 	}
-	// With nothing on its way any more, a request is as long as its addresses.
+	// With nothing on its way any more, the read is written at once.
 	got, err = c.ReadBytes(block(0x1000, 22))
-	if err != nil || !allAre(got, 22, 5) || l.asked[len(l.asked)-1] != "r22" {
-		t.Errorf("the read after that: %v, %v, written %v; want the fifth answer to a request of 22 addresses", got, err, l.asked)
+	if err != nil || !allAre(got, 22, 3) || !slices.Equal(l.asked[5:], []string{"r22"}) {
+		t.Errorf("the read after that: %v, %v, written %v; want the answer to the third read request, written without a request to identify", got, err, l.asked)
 	}
 }
 
-// A request can be lengthened by three addresses. When four answers of
-// sizes next to each other may still arrive, no size is left for the next
-// read. The ECU is then asked to identify itself first: its identification
-// cannot be taken for the answer to a read, and it arrives after every
-// answer that was asked for before it.
+// The identifications are kept back as well, until a fourth request to
+// identify is written. Until an identification has arrived, no read of a
+// size whose answer may still come is written: an identification cannot
+// be taken for the answer to a read, and it arrives after every answer
+// that was asked for before it.
 func TestWhenNoSizeIsLeftTheECUIdentifiesBeforeTheNextRead(t *testing.T) {
 	l := &fifoLink{read: numbered, until: func(w int) int {
 		if w <= 4 {
@@ -164,10 +165,10 @@ func TestWhenNoSizeIsLeftTheECUIdentifiesBeforeTheNextRead(t *testing.T) {
 		t.Fatalf("a read whose answers are kept back: %v", err)
 	}
 	got, err := c.ReadBytes(block(0x2000, 22))
-	if err != nil || !allAre(got, 22, 5) {
-		t.Errorf("the read after it: %v, %v; want the answer to the fifth read request", got, err)
+	if err != nil || !allAre(got, 22, 2) {
+		t.Errorf("the read after it: %v, %v; want the answer to the second read request", got, err)
 	}
-	if want := []string{"r22", "r23", "r24", "r25", "i", "r22"}; !slices.Equal(l.asked, want) {
+	if want := []string{"r22", "i", "i", "i", "i", "r22"}; !slices.Equal(l.asked, want) {
 		t.Errorf("written: %v, want %v", l.asked, want)
 	}
 }
@@ -194,8 +195,8 @@ func TestWithoutAnIdentificationNoReadIsWrittenThatCouldBeMistaken(t *testing.T)
 			t.Fatalf("reading %d on a link that hands nothing over: %v, %v", i+1, got, err)
 		}
 	}
-	if want := []string{"r22", "r23", "r24", "r25", "i", "i", "i", "i", "i"}; !slices.Equal(l.asked, want) {
-		t.Fatalf("written: %v, want %v: four reads of four sizes, then only requests to identify", l.asked, want)
+	if want := []string{"r22", "i", "i", "i", "i", "i", "i", "i", "i"}; !slices.Equal(l.asked, want) {
+		t.Fatalf("written: %v, want %v: one read, then only requests to identify", l.asked, want)
 	}
 	// The link hands over what it kept, and the ECU answers again.
 	silent = false
@@ -203,8 +204,8 @@ func TestWithoutAnIdentificationNoReadIsWrittenThatCouldBeMistaken(t *testing.T)
 		l.kept[i].until = 0
 	}
 	got, err := c.ReadBytes(block(0x2000, 22))
-	if err != nil || !allAre(got, 22, 5) {
-		t.Errorf("the reading after the link came back: %v, %v; want the answer to the fifth read request (written: %v)", got, err, l.asked)
+	if err != nil || !allAre(got, 22, 2) {
+		t.Errorf("the reading after the link came back: %v, %v; want the answer to the second read request (written: %v)", got, err, l.asked)
 	}
 	if n := len(l.asked); l.asked[n-2] != "i" || l.asked[n-1] != "r22" {
 		t.Errorf("written: %v; want a request to identify, then the read", l.asked)
@@ -325,13 +326,22 @@ func TestNoReadingIsAnOlderOne(t *testing.T) {
 
 // retainingPort is a simulated ECU behind a link that keeps one answer of
 // a continuous read back when that read is interrupted, and hands it over
-// after the next read request has been written, ahead of its answer.
+// after the next request has been written, ahead of its answer: in the
+// order the answers were made. With pastIdent set it keeps the answer until
+// a read is written, and an identification asked for meanwhile passes it:
+// a link that does not keep the answers in order. With split set, the
+// answer kept back is handed over in two reads, the first of split bytes.
 type retainingPort struct {
 	*SimECU
-	kept  []byte
-	state int      // 0 nothing kept yet, 1 kept, 2 being handed over, 3 handed over
-	wrote [][]byte // every request written
+	pastIdent bool
+	split     int
+	kept      []byte
+	state     int      // 0 nothing kept yet, 1 kept, 2 being handed over, 3 handed over
+	wrote     [][]byte // every request written
 }
+
+// orders names the two kinds of link of retainingPort.
+var orders = map[bool]string{false: "in order", true: "held past the identification"}
 
 func (p *retainingPort) InterruptStream() error {
 	if p.state == 0 {
@@ -349,7 +359,7 @@ func (p *retainingPort) InterruptStream() error {
 func (p *retainingPort) Write(b []byte) (int, error) {
 	p.wrote = append(p.wrote, bytes.Clone(b))
 	n, err := p.SimECU.Write(b)
-	if err == nil && p.state == 1 && len(b) > 5 && b[4] == cmdRead {
+	if err == nil && p.state == 1 && len(b) > 5 && (!p.pastIdent || b[4] == cmdRead) {
 		p.state = 2
 	}
 	return n, err
@@ -357,7 +367,11 @@ func (p *retainingPort) Write(b []byte) (int, error) {
 
 func (p *retainingPort) Read(b []byte) (int, error) {
 	if p.state == 2 {
-		n := copy(b, p.kept)
+		part := p.kept
+		if p.split > 0 && p.split < len(part) {
+			part, p.split = part[:p.split], 0
+		}
+		n := copy(b, part)
 		if p.kept = p.kept[n:]; len(p.kept) == 0 {
 			p.state = 3
 		}
@@ -369,135 +383,311 @@ func (p *retainingPort) Read(b []byte) (int, error) {
 // addressesIn is how many addresses a read request asks for.
 func addressesIn(req []byte) int { return (len(req) - 7) / 3 }
 
+// addressesOf returns the addresses a read request asks for, in order.
+func addressesOf(req []byte) []uint32 {
+	var out []uint32
+	for i := 6; i+3 < len(req); i += 3 {
+		out = append(out, uint32(req[i])<<16|uint32(req[i+1])<<8|uint32(req[i+2]))
+	}
+	return out
+}
+
 // A continuous read of 22 bytes is stopped and the line is quiet. One of
-// its answers is still on its way and arrives after the trouble codes have
-// been asked for: 22 bytes of zero, which read as "no codes". The request
-// for the codes asks for a size the stopped read did not have, so that
-// answer is passed over and the stored code is reported.
+// its answers is still on its way: 22 bytes of zero, which read as "no
+// codes". The ECU is asked to identify itself, and the request for the
+// codes, whose answer would have the size of that one, also asks for an
+// address the ECU advertised that is not one of the codes: its answer has
+// 23 bytes. The late answer is passed over, whether it arrives ahead of the
+// identification or, over a link that does not keep the answers in order,
+// after it, and the stored code is reported.
 func TestAnAnswerOfAStoppedContinuousReadIsNotReadAsTroubleCodes(t *testing.T) {
-	p := &retainingPort{SimECU: NewSimECU()}
-	defer p.Close()
-	c := NewClient(p)
-	c.Timeout = 200 * time.Millisecond
-	info, err := c.Init()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ps []Param
-	for i := range 2 * dtcBytes {
-		ps = append(ps, Param{ID: fmt.Sprintf("b%d", i), Addr: uint32(0x300 + i), Size: 1})
-	}
-	pl, err := NewPlan(ps)
-	if err != nil || pl.Bytes() != 2*dtcBytes || !c.CanStream(pl) {
-		t.Fatalf("the selection: %v, %d bytes", err, pl.Bytes())
-	}
-	p.SetCode(0, 1, false, true)
-	if err := c.StartStream(pl); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := c.NextStream(); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.StopStream(); err != nil {
-		t.Fatal(err)
-	}
-	if p.state != 1 || !allAre(p.kept[5:len(p.kept)-1], 2*dtcBytes, 0) {
-		t.Fatalf("fixture: kept % X in state %d; want one answer of 22 zero bytes", p.kept, p.state)
-	}
-	codes, err := c.ReadCodes(info)
-	if err != nil {
-		t.Fatalf("reading the codes: %v", err)
-	}
-	if p.state != 3 {
-		t.Fatalf("fixture: the answer that was kept back never arrived (state %d)", p.state)
-	}
-	if len(codes) != 1 || !codes[0].Stored || codes[0].Current {
-		t.Errorf("codes read: %+v; want the one stored code of the simulated ECU. The late answer of the stopped read holds 22 zero bytes", codes)
-	}
-	if n := addressesIn(p.wrote[len(p.wrote)-1]); n != 2*dtcBytes+1 {
-		t.Errorf("the request for the codes asked for %d addresses; want %d, one more than the stopped read's answers have", n, 2*dtcBytes+1)
+	for _, pastIdent := range []bool{false, true} {
+		t.Run(orders[pastIdent], func(t *testing.T) {
+			p := &retainingPort{SimECU: NewSimECU(), pastIdent: pastIdent}
+			defer p.Close()
+			c := NewClient(p)
+			c.Timeout = 200 * time.Millisecond
+			info, err := c.Init()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ps []Param
+			for i := range 2 * dtcBytes {
+				ps = append(ps, Param{ID: fmt.Sprintf("b%d", i), Addr: uint32(0x300 + i), Size: 1})
+			}
+			pl, err := NewPlan(ps)
+			if err != nil || pl.Bytes() != 2*dtcBytes || !c.CanStream(pl) {
+				t.Fatalf("the selection: %v, %d bytes", err, pl.Bytes())
+			}
+			p.SetCode(0, 1, false, true)
+			if err := c.StartStream(pl); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := c.NextStream(); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.StopStream(); err != nil {
+				t.Fatal(err)
+			}
+			if p.state != 1 || !allAre(p.kept[5:len(p.kept)-1], 2*dtcBytes, 0) {
+				t.Fatalf("fixture: kept % X in state %d; want one answer of 22 zero bytes", p.kept, p.state)
+			}
+			codes, err := c.ReadCodes(info)
+			if err != nil {
+				t.Fatalf("reading the codes: %v", err)
+			}
+			if p.state != 3 {
+				t.Fatalf("fixture: the answer that was kept back never arrived (state %d)", p.state)
+			}
+			if len(codes) != 1 || !codes[0].Stored || codes[0].Current {
+				t.Errorf("codes read: %+v; want the one stored code of the simulated ECU. The late answer of the stopped read holds 22 zero bytes", codes)
+			}
+			n, w := len(p.wrote), p.wrote
+			if n < 2 || !bytes.Equal(w[n-2], frame(cmdInit)) || addressesIn(w[n-1]) != 2*dtcBytes+1 {
+				t.Fatalf("the last two requests: % X; want a request to identify, then the request for the codes, of %d addresses and one more", w[max(0, n-2):], 2*dtcBytes)
+			}
+			asked := addressesOf(w[n-1])
+			extra := asked[2*dtcBytes]
+			advertised := false
+			for _, q := range Available(info, false) {
+				advertised = advertised || extra >= q.Addr && extra < q.Addr+uint32(q.Size)
+			}
+			if slices.Contains(asked[:2*dtcBytes], extra) || !advertised {
+				t.Errorf("the request for the codes adds address %#x; want one the ECU advertised that the codes do not use", extra)
+			}
+		})
 	}
 }
 
 // The trial that comes before a continuous read asks for one address more
-// than the selection has, the continuous read for the selection as it is.
-// An answer of the trial that arrives after the read has started is told
-// from the read's answers by its size and is passed over.
+// than the selection, one the ECU advertised; the continuous read asks for
+// the selection alone. An answer of the trial is still on its way when the
+// trial has been stopped. The ECU is asked to identify itself before the
+// continuous read is written, and the late answer, which has a size of its
+// own, is passed over: ahead of the identification, or after it over a link
+// that does not keep the answers in order.
 func TestALateAnswerOfTheTrialIsNotTakenForTheContinuousRead(t *testing.T) {
-	p := &retainingPort{SimECU: NewSimECU()}
-	defer p.Close()
-	p.Mem[0x110] = 17
-	c := NewClient(p)
-	c.Timeout = 200 * time.Millisecond
-	pl, err := NewPlan([]Param{{ID: "v", Addr: 0x110, Size: 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.StartTrialStream(pl); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{17}) {
-			t.Fatalf("answer %d of the trial: %v, %v", i+1, v, err)
-		}
-	}
-	p.Mem[0x110] = 19 // what the answer that is kept back reads
-	if err := c.StopStream(); err != nil {
-		t.Fatal(err)
-	}
-	p.Mem[0x110] = 93
-	if err := c.StartStream(pl); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 3; i++ {
-		if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{93}) {
-			t.Fatalf("answer %d of the continuous read: %v, %v; want 93, what the ECU reads now (the late answer of the trial reads 19)", i+1, v, err)
-		}
-	}
-	if p.state != 3 {
-		t.Fatalf("fixture: the answer that was kept back never arrived (state %d)", p.state)
-	}
-	if trial, read := addressesIn(p.wrote[0]), addressesIn(p.wrote[1]); len(p.wrote) != 2 || trial != 2 || read != 1 {
-		t.Errorf("%d requests; the trial asked for %d addresses and the continuous read for %d; want 2 and 1 for a selection of one byte", len(p.wrote), trial, read)
-	}
-	if err := c.StopStream(); err != nil {
-		t.Fatal(err)
+	for _, pastIdent := range []bool{false, true} {
+		t.Run(orders[pastIdent], func(t *testing.T) {
+			p := &retainingPort{SimECU: NewSimECU(), pastIdent: pastIdent}
+			defer p.Close()
+			p.Mem[0x110] = 17
+			c := NewClient(p)
+			c.Timeout = 200 * time.Millisecond
+			if _, err := c.Init(); err != nil {
+				t.Fatal(err)
+			}
+			pl, err := NewPlan([]Param{{ID: "v", Addr: 0x110, Size: 1}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.StartTrialStream(pl); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{17}) {
+					t.Fatalf("answer %d of the trial: %v, %v", i+1, v, err)
+				}
+			}
+			p.Mem[0x110] = 19 // what the answer that is kept back reads
+			if err := c.StopStream(); err != nil {
+				t.Fatal(err)
+			}
+			p.Mem[0x110] = 93
+			if err := c.StartStream(pl); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{93}) {
+					t.Fatalf("answer %d of the continuous read: %v, %v; want 93, what the ECU reads now (the late answer of the trial reads 19)", i+1, v, err)
+				}
+			}
+			if p.state != 3 {
+				t.Fatalf("fixture: the answer that was kept back never arrived (state %d)", p.state)
+			}
+			if w := p.wrote; len(w) != 4 || !bytes.Equal(w[0], frame(cmdInit)) || addressesIn(w[1]) != 2 || addressesOf(w[1])[0] != 0x110 ||
+				!bytes.Equal(w[2], frame(cmdInit)) || !slices.Equal(addressesOf(w[3]), []uint32{0x110}) {
+				t.Errorf("requests written: % X; want the identification, the trial of the selection and one more address, a request to identify, and the continuous read of the selection alone", w)
+			}
+			if err := c.StopStream(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
 // Two continuous reads of one byte each, of different addresses, one after
-// the other. An answer of the first arrives after the second has started.
-// The second read asked for one address more, so the late answer is not
-// read as its value.
+// the other. An answer of the first is still on its way when the second is
+// to start. The ECU identifies itself first, and the second read, whose
+// answers would have the size of the first one's, also asks for the
+// address of the first, which the ECU has answered. The late answer is not
+// read as a value of the second, whether it arrives ahead of the
+// identification or, over a link that does not keep the answers in order,
+// after it.
 func TestALateAnswerOfOneContinuousReadIsNotTakenForTheNext(t *testing.T) {
-	p := &retainingPort{SimECU: NewSimECU()}
-	defer p.Close()
-	p.Mem[0x110], p.Mem[0x122] = 19, 93
-	c := NewClient(p)
-	c.Timeout = 200 * time.Millisecond
-	a, _ := NewPlan([]Param{{ID: "a", Addr: 0x110, Size: 1}})
-	b, _ := NewPlan([]Param{{ID: "b", Addr: 0x122, Size: 1}})
-	if err := c.StartStream(a); err != nil {
-		t.Fatal(err)
+	for _, pastIdent := range []bool{false, true} {
+		t.Run(orders[pastIdent], func(t *testing.T) {
+			p := &retainingPort{SimECU: NewSimECU(), pastIdent: pastIdent}
+			defer p.Close()
+			p.Mem[0x110], p.Mem[0x122] = 19, 93
+			c := NewClient(p)
+			c.Timeout = 200 * time.Millisecond
+			a, _ := NewPlan([]Param{{ID: "a", Addr: 0x110, Size: 1}})
+			b, _ := NewPlan([]Param{{ID: "b", Addr: 0x122, Size: 1}})
+			if err := c.StartStream(a); err != nil {
+				t.Fatal(err)
+			}
+			if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{19}) {
+				t.Fatalf("the first read: %v, %v", v, err)
+			}
+			if err := c.StopStream(); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.StartStream(b); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{93}) {
+					t.Fatalf("answer %d of the second read: %v, %v; want 93 (the late answer of the first read holds 19)", i+1, v, err)
+				}
+			}
+			if w := p.wrote; p.state != 3 || len(w) != 3 || !bytes.Equal(w[1], frame(cmdInit)) || !slices.Equal(addressesOf(w[2]), []uint32{0x122, 0x110}) {
+				t.Errorf("fixture state %d; requests written: % X; want the first read, a request to identify, and the second read with the address of the first after its own", p.state, w)
+			}
+			if err := c.StopStream(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{19}) {
-		t.Fatalf("the first read: %v, %v", v, err)
-	}
-	if err := c.StopStream(); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.StartStream(b); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 3; i++ {
-		if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{93}) {
-			t.Fatalf("answer %d of the second read: %v, %v; want 93 (the late answer of the first read holds 19)", i+1, v, err)
+}
+
+// An answer of a stopped continuous read that a link holds back past the
+// identification arrives in two parts: first its header, which gives the
+// size of that read's answers, then the rest. The header is kept until the
+// rest has come, and the whole answer is passed over as a late one. It is
+// not taken for an answer nobody asked for, which would end the continuous
+// read, or make the read of the trouble codes fail and the ECU identify
+// itself once more.
+func TestALateAnswerInTwoPartsIsJoinedAndPassedOver(t *testing.T) {
+	t.Run("the trial, then the continuous read", func(t *testing.T) {
+		p := &retainingPort{SimECU: NewSimECU(), pastIdent: true, split: 5}
+		defer p.Close()
+		p.Mem[0x110] = 17
+		c := NewClient(p)
+		c.Timeout = 200 * time.Millisecond
+		if _, err := c.Init(); err != nil {
+			t.Fatal(err)
 		}
+		pl, err := NewPlan([]Param{{ID: "v", Addr: 0x110, Size: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.StartTrialStream(pl); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{17}) {
+				t.Fatalf("answer %d of the trial: %v, %v", i+1, v, err)
+			}
+		}
+		p.Mem[0x110] = 19 // what the answer that is kept back reads
+		if err := c.StopStream(); err != nil {
+			t.Fatal(err)
+		}
+		p.Mem[0x110] = 93
+		if err := c.StartStream(pl); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			if v, _, err := c.NextStream(); err != nil || !slices.Equal(v, []float64{93}) {
+				t.Fatalf("answer %d of the continuous read: %v, %v; want 93 (the late answer of the trial, in two parts, reads 19)", i+1, v, err)
+			}
+		}
+		if p.state != 3 || len(p.wrote) != 4 {
+			t.Errorf("fixture state %d; requests written: % X; want the identification, the trial, a request to identify and the continuous read", p.state, p.wrote)
+		}
+		if err := c.StopStream(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a continuous read, then the trouble codes", func(t *testing.T) {
+		p := &retainingPort{SimECU: NewSimECU(), pastIdent: true, split: 5}
+		defer p.Close()
+		c := NewClient(p)
+		c.Timeout = 200 * time.Millisecond
+		info, err := c.Init()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ps []Param
+		for i := range 2 * dtcBytes {
+			ps = append(ps, Param{ID: fmt.Sprintf("b%d", i), Addr: uint32(0x300 + i), Size: 1})
+		}
+		pl, err := NewPlan(ps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SetCode(0, 1, false, true)
+		if err := c.StartStream(pl); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.NextStream(); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.StopStream(); err != nil {
+			t.Fatal(err)
+		}
+		codes, err := c.ReadCodes(info)
+		if err != nil {
+			t.Fatalf("reading the codes: %v", err)
+		}
+		if len(codes) != 1 || !codes[0].Stored || codes[0].Current {
+			t.Errorf("codes read: %+v; want the one stored code of the simulated ECU", codes)
+		}
+		if p.state != 3 || len(p.wrote) != 4 || addressesIn(p.wrote[3]) != 2*dtcBytes+1 {
+			t.Errorf("fixture state %d; requests written: % X; want the identification, the continuous read, a request to identify and one request for the codes", p.state, p.wrote)
+		}
+	})
+}
+
+// The answer to a read is kept back. The read written after it would have
+// an answer of the same size, and the ECU has answered reads before: the
+// read also asks for an address it has answered, the lowest one it does not
+// name itself, and no request to identify is written. The late answer is
+// passed over, and the reading is the answer to the read written last,
+// without the byte that was added.
+func TestARetryAsksForAnAnswerOfAnotherSize(t *testing.T) {
+	var seen [][]uint32 // the addresses of each read request, as the ECU saw them
+	l := &fifoLink{read: func(k int, addr uint32) byte {
+		for len(seen) < k {
+			seen = append(seen, nil)
+		}
+		seen[k-1] = append(seen[k-1], addr)
+		return byte(k)
+	}, until: func(w int) int {
+		if w == 2 {
+			return 3
+		}
+		return w
+	}}
+	c := NewClient(l)
+	c.Timeout = 5 * time.Millisecond
+	c.Retries = 0
+	if got, err := c.ReadBytes(block(0x3000, 3)); err != nil || !allAre(got, 3, 1) {
+		t.Fatalf("the first read: %v, %v", got, err)
 	}
-	if p.state != 3 || addressesIn(p.wrote[1]) != 2 {
-		t.Errorf("fixture state %d; the second read asked for %d addresses, want 2", p.state, addressesIn(p.wrote[1]))
+	if got, err := c.ReadBytes(block(0x1000, 22)); !errors.Is(err, ErrNoAnswer) || got != nil {
+		t.Fatalf("a read whose answer is kept back: %v, %v; want no answer and no bytes", got, err)
 	}
-	if err := c.StopStream(); err != nil {
-		t.Fatal(err)
+	third := append([]uint32{0x3000}, block(0x2000, 21)...)
+	got, err := c.ReadBytes(third)
+	if err != nil || !allAre(got, 22, 3) {
+		t.Errorf("the read after it: %v, %v; want 22 bytes of the answer to the third read request, the one written last", got, err)
+	}
+	if want := []string{"r3", "r22", "r23"}; !slices.Equal(l.asked, want) {
+		t.Errorf("written: %v, want %v", l.asked, want)
+	}
+	if want := append(slices.Clone(third), 0x3001); len(seen) < 3 || !slices.Equal(seen[2], want) {
+		t.Errorf("the third read asked for %#x; want its own addresses, then the lowest one the ECU has answered that it does not name", seen)
 	}
 }

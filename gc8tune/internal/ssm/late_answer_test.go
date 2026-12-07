@@ -3,6 +3,7 @@ package ssm
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -21,7 +22,7 @@ type heldLink struct {
 	held    map[int]int // request number (from 1) → the request whose writing lets its answer go
 	kept    map[int][]byte
 	ready   []heldAnswer
-	sizes   []int // addresses asked for by each request, in order
+	sizes   []int // addresses asked for by each request, in order; 0 for a request to identify
 	timeout time.Duration
 }
 
@@ -42,17 +43,26 @@ func (l *heldLink) Close() error { return nil }
 func (l *heldLink) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(p) < 7 || p[4] != cmdRead {
-		return 0, fmt.Errorf("heldLink: not a read request: % X", p)
-	}
-	ans := []byte{respRead}
-	for i := 6; i+2 < len(p)-1; i += 3 {
-		ans = append(ans, l.mem[uint32(p[i])<<16|uint32(p[i+1])<<8|uint32(p[i+2])])
+	var ans []byte
+	switch {
+	case slices.Equal(p, frame(cmdInit)):
+		ans = append([]byte{respInit, 0xA0, 0x10, 0x00, 0x16, 0x04, 0x68, 0x04, 0x05}, make([]byte, 32)...)
+	case len(p) >= 7 && p[4] == cmdRead:
+		ans = []byte{respRead}
+		for i := 6; i+2 < len(p)-1; i += 3 {
+			ans = append(ans, l.mem[uint32(p[i])<<16|uint32(p[i+1])<<8|uint32(p[i+2])])
+		}
+	default:
+		return 0, fmt.Errorf("heldLink: neither identify nor a read request: % X", p)
 	}
 	f := []byte{header, toolAdr, ecuAddr, byte(len(ans))}
 	f = append(f, ans...)
 	f = append(f, checksum(f))
-	l.sizes = append(l.sizes, len(ans)-1)
+	if ans[0] == respInit {
+		l.sizes = append(l.sizes, 0) // a request to identify
+	} else {
+		l.sizes = append(l.sizes, len(ans)-1)
+	}
 	n := len(l.sizes)
 	now := time.Now()
 	// Answers this request lets go come first: they were asked for earlier.
@@ -145,10 +155,12 @@ func checkLate(t *testing.T, what string, got []float64, ps []Param) {
 
 // An SSM2 answer names neither its request nor the addresses read. The
 // link holds the answer to the first request back until the client has
-// given up on it and asked again. The second try asks for one address
-// more, so the answer that then arrives is known to be the late one and is
-// passed over; the answer to the second try follows it and is taken. The
-// reading is whole and right, and nothing is left over for the next one.
+// given up on it and written its next request. That is a request to
+// identify: the second try of the read would have the size of the answer
+// still on its way. The late answer arrives ahead of the identification
+// and is passed over; the second try is written after it and its answer
+// is taken. The reading is whole and right, and nothing is left over for
+// the next one.
 func TestALateAnswerIsNotTakenForTheNextRequest(t *testing.T) {
 	l, c, pl, ps := lateFixture(t, map[int]int{1: 2})
 	if pl.Requests() < 2 {
@@ -159,8 +171,8 @@ func TestALateAnswerIsNotTakenForTheNextRequest(t *testing.T) {
 		t.Fatalf("a reading whose first answer came late: %v", err)
 	}
 	checkLate(t, "the reading", got, ps)
-	if n := len(l.asked()); n != pl.Requests()+1 {
-		t.Errorf("%d requests were sent, want %d: each request of the reading once, and the first one twice", n, pl.Requests()+1)
+	if a := l.asked(); len(a) != pl.Requests()+2 || a[1] != 0 || a[0] != a[2] {
+		t.Errorf("requests sent (addresses, 0 to identify): %v; want each request of the reading once, and the first one twice with a request to identify between", a)
 	}
 	// Nothing is left over for the reading after it.
 	got, err = c.Poll(pl)
@@ -170,11 +182,12 @@ func TestALateAnswerIsNotTakenForTheNextRequest(t *testing.T) {
 	checkLate(t, "the reading after it", got, ps)
 }
 
-// The link stalls: both tries of the first request stay unanswered until
-// the second reading asks, and their answers then arrive at once, ahead of
-// the answer to that request. Each of the three asked for a size of its
-// own, so the two late answers are told from the one that is waited for:
-// they are passed over, and the second reading is whole and right.
+// The link stalls: the first request and the request to identify written
+// after it stay unanswered until the second reading asks, and their
+// answers then arrive at once, ahead of the answer to that request. That
+// request is a request to identify as well, as the read would have the
+// size of the answer still on its way. The late answers are passed over,
+// and the second reading is whole and right.
 func TestAnswersThatSlipInArePassedOver(t *testing.T) {
 	l, c, pl, ps := lateFixture(t, map[int]int{1: 3, 2: 3})
 	if _, err := c.Poll(pl); !errors.Is(err, ErrNoAnswer) {
@@ -185,16 +198,16 @@ func TestAnswersThatSlipInArePassedOver(t *testing.T) {
 		t.Fatalf("the reading the old answers slipped into: %v (requests so far: %v)", err, l.asked())
 	}
 	checkLate(t, "the reading the old answers slipped into", got, ps)
-	if a := l.asked(); len(a) < 3 || a[0] == a[1] || a[0] == a[2] || a[1] == a[2] {
-		t.Errorf("the first three requests asked for %v addresses; want three different sizes", a[:min(3, len(a))])
+	if a := l.asked(); len(a) < 4 || a[1] != 0 || a[2] != 0 || a[3] != a[0] {
+		t.Errorf("the first four requests (addresses, 0 to identify): %v; want the read, two requests to identify, and the read again", a[:min(4, len(a))])
 	}
 	got, err = c.Poll(pl)
 	if err != nil {
 		t.Fatalf("the reading after it: %v (requests so far: %v)", err, l.asked())
 	}
 	checkLate(t, "the reading after it", got, ps)
-	if a := l.asked(); len(a) != 2+2*pl.Requests() {
-		t.Errorf("%d requests were written, want %d: two that stayed unanswered and two whole readings", len(a), 2+2*pl.Requests())
+	if a := l.asked(); len(a) != 3+2*pl.Requests() {
+		t.Errorf("%d requests were written, want %d: three before the second reading, and two whole readings", len(a), 3+2*pl.Requests())
 	}
 }
 

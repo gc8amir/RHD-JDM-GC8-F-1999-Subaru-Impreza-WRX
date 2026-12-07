@@ -23,7 +23,10 @@ func TestStalledConnectionStartupReleasesTheLiveScreen(t *testing.T) {
 			old.stuck.Store(true)
 			defer old.release()
 			a := newAppWith(t, func(cfg *Config) {
-				cfg.ConnectTimeout = 300 * time.Millisecond
+				// Long enough for a connection that works: it listens
+				// for 0.3 s of quiet before it identifies the ECU
+				// (ssm.Client.Init).
+				cfg.ConnectTimeout = time.Second
 				cfg.OpenPort = func(name string) (ssm.Port, error) {
 					if name == "COM8" {
 						return ssm.NewSimECU(), nil
@@ -69,7 +72,7 @@ func TestStalledConnectionStartupReleasesTheLiveScreen(t *testing.T) {
 }
 
 func TestConnectionEstablishedBeforeTheDeadlineKeepsPolling(t *testing.T) {
-	const limit = 400 * time.Millisecond
+	const limit = time.Second // room for 0.3 s of quiet before the identification (ssm.Client.Init)
 	a := newAppWith(t, func(cfg *Config) {
 		cfg.ConnectTimeout = limit
 		cfg.OpenPort = func(string) (ssm.Port, error) {

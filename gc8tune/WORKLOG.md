@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 07:40 UTC.
+Last updated: 2026-12-07, 12:26 UTC.
 
 ## Progress
 
-**About 60 % (estimate).** The figure is points done out of points in the
+**About 59 % (estimate; 216 of 364 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -104,12 +104,18 @@ is worked out again; the change is noted under the table.
 | 23p. Found in the review of line 23b: an answer from the ECU that arrives late was read as the values of the next request (32 values of other addresses in a reading that reported no error). Also the test Codex asked for: a link lost in the middle of a two-request reading | 2 | done: `5c30fc1`, `45edbb5` |
 | 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | done on 2026-12-07 at 05:50 UTC: merged three ways (base `acf2780`, 23 conflicts) with the late-answer handling of line 23p, the reconnect and the marked gaps kept. Added in the merge: a continuous read whose port fails is brought back by "Reconnect by itself"; the recorder on disk writes the gap column; a test that only identify and read requests are written. A continuous read is ended with a serial break, which the rule "identify and read, nothing else" did not cover: it is written into `AGENTS.md` as an exception the owner has not ruled on ("Open", item 13). The whole suite, the race detector on the link and the server, the three Windows builds and a browser check of the Live page (30 of 30) pass. None of it was run on the car |
 | 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
-| 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `1ff049a` (this line named `f62aee5` before, which was wrong) | 2 | open: the fourth point is fixed; the first and the third are to be built; the second needs the owner |
+| 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `1ff049a` (this line named `f62aee5` before, which was wrong) | 2 | 1 of 2 done: the fourth point (`9e26dfd`) and the first (the line is checked before the first request of every connection, line 23u); the third is to be built; the second needs the owner |
 | 23t-1. Codex's review of `037da41` (companion repository, `review/2026-12-07-037da41.md` at `59d661f`; issue 1, 05:49 UTC), the reader: an answer as long as the one that is waited for was taken for it. Live values were read from a late answer to the trouble-code request and the other way round, a reading of the same values was an older one, and an answer of a stopped continuous read was read as "no codes" or as the first value of the next continuous read | 4 | done: every read request asks for a size that no answer still on its way has, and when no size is left the ECU identifies itself first ("Open", item 14). Codex's three reader fixtures pass and return the current values in every case. Not tried on the car |
 | 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | open: being written by a background run |
 | 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | open: the merged tree has a guard; a test of it is being written |
 | 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | open: being written by a background run |
-| **Total** | **347** | **209 done** |
+| 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, {now} UTC ("Commit by commit"); Codex's probes replayed there. Not tried on the car |
+| 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
+| 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | open |
+| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | open |
+| 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | open; a guess. The evidence so far: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
+| 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
+| **Total** | **364** | **216 done** |
 
 Changes to the plan:
 
@@ -372,6 +378,13 @@ Changes to the plan:
   What other lines do not cover is a new line 22h of 5 points, a
   guess. The total went from 342 to 347; 209 of 347 points are done:
   60 %. Without the new line it would have been 61 %.
+- 2026-12-07, 12:26 UTC. Codex's review of `e4c851a` and of `b66b4e9`,
+  its continuity probe, its pull requests 9 and 10, the owner's request
+  about the logging limit and two of Codex's probes of the continuous
+  read are new lines 23u to 23z, 17 points. Line 23u is done with this
+  commit (6 points), and with it the first point of line 23s (1
+  point). The total went from 347 to 364; 216 of 364 points are done:
+  59 %. Without the new lines it would have been 210 of 347, 61 %.
 
 ## Commit by commit
 
@@ -381,8 +394,128 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 07:40 UTC. "defs: a table in its second known size is
-kept as it is; the rest of the tune can be worked on"** (parent
+**2026-12-07, 12:26 UTC. "ssm: a read is lengthened with other values
+the ECU offers; the line is checked first; another ECU ends the
+link"** (parent `b66b4e9`).
+- Why: Codex's review of `e4c851a` (companion repository,
+  `review/2026-12-07-e4c851a.md`; line 23u), with probes:
+    - On a simulated ECU that answers each distinct address once, an
+      ordinary poll returned 0 rpm and 1.28 V front O2 with no error
+      where the ECU held 2,048 rpm and 0 V: a read lengthened by
+      repeating its last address got the shorter answer, which had
+      the length of another request.
+    - An answer split across the stop of a continuous read and the
+      quiet check after it: its beginning was dropped and the rest
+      read as another answer (512 rpm for 2,048).
+    - The ninth request to identify was written but not counted, and
+      a damaged answer freed its length although its length byte may
+      be the damaged one.
+    - An ECU that identified itself as another one in the middle of a
+      session (another ROM id, the trouble-code capability gone) was
+      read on with the old layout.
+    - After a stop the ECU ignored, a connection opened again took the
+      old stream's answers for its own (40.96 g/s saved where the ECU
+      read 2 g/s).
+- Change, `internal/ssm/ssm.go` (the comment on `Client` has the
+  rules):
+    - The ledger holds every request whose answer may still arrive,
+      none left out, up to 65,536; then nothing more is written
+      (`ErrUnanswered`).
+    - A read whose answer would have the length of one in the ledger
+      asks for one to three further values (`lengthen`, `spare`):
+      ones the ECU advertised at its first identification on the
+      connection, or has answered on it, never one the request names.
+      Their bytes are dropped. No request names an address twice
+      (`errTwice`, refused before anything is written).
+    - Where that cannot be had, the ECU identifies itself first
+      (`settle`), and so after a stop and after an answer nothing
+      accounts for; after the latter the line must fall quiet first
+      (`lineQuiet`, 0.3 s, 0.6 s at most).
+    - A damaged answer settles nothing (`gotDamaged`).
+    - What arrived and is not a whole frame yet is kept between
+      exchanges and through the quiet checks (`rx`, `rxBase`); an
+      answer cut short by a stop is passed over by its place
+      (`passedOver`).
+    - An identification keeps the stopped continuous reads before it
+      in the ledger (`stoppedSettled`) until a read written after
+      them is answered, for a link that holds an answer back past
+      later ones (Codex's held-frame probes).
+    - Every identification is compared with the first one of the
+      connection (`ErrOtherECU`); the message names the ROM ids, the
+      SSM ids, or says the capabilities changed.
+    - Before the first request of a connection the line must be quiet
+      (`ErrLineBusy`); only bytes that begin an answer from the ECU
+      count against it.
+- Change, `internal/ssm/continuous.go`: the trial asks for one value
+  more than the selection where there is one (`StartTrialStream`),
+  the continuous read after it for the selection alone; the ECU
+  identifies itself in between; the extra bytes are dropped.
+  `params.go`: `MaxPoll` counts the quiet check (3.4 s a try).
+- Change, `internal/server/live.go`: `ErrOtherECU`, `ErrLineBusy` and
+  `ErrUnanswered` end the link with the reason and save a running
+  recording (`endingRead`), with or without Reconnect.
+- Found on the way, each with a test that fails without its fix:
+    - Codex's four held-frame probes failed on the first version
+      (padding by repetition, the stopped read dropped at the
+      identification): `TestALateAnswerOfTheTrialIsNotTakenForTheContinuousRead`,
+      `TestALateAnswerOfOneContinuousReadIsNotTakenForTheNext` and
+      the codes test, each in order and held past the identification.
+    - `accounts` left out a stopped read after an identification, so
+      a late answer of it that arrived in two parts ended the
+      continuous read, or cost the codes a second identification:
+      `TestALateAnswerInTwoPartsIsJoinedAndPassedOver`.
+    - A bound of 1,024 would have ended the link after about 23
+      minutes with the ignition off (measured: a silent ECU gets 0.75
+      requests a second), against the promise that an ECU that does
+      not answer is waited for: `TestAnHourWithoutAnswersLeavesTheLinkAsking`.
+    - A change of SSM id alone was reported with the same ROM id
+      twice: the case `ssm id` of `TestAnotherECUInTheMiddleOfTheSessionEndsIt`.
+    - Any byte counted against the line, so an adapter that sends
+      bytes of its own would have stopped every Connect:
+      `TestBytesThatAreNotAnswersDoNotStopTheConnection`.
+    - The server change had no test:
+      `internal/server/live_other_ecu_test.go` (without the change
+      the link sat at "not answering").
+- Tests changed, with the reason: four server tests gave "Find the
+  tuner" or Connect 0.1 to 0.4 s, less than the quiet check takes;
+  their windows are 1 s now (the program's own are 20 s and 30 s).
+  Tests of this side that expected the last address repeated now
+  expect another value; those without an identification, where
+  there is nothing to lengthen with, still expect a request to
+  identify.
+- Codex's probes replayed on this commit, in a copy of the module:
+  see the hand-off on issue 1 of the companion repository.
+- Mutations: eight of the reader, run before, each caught; the new
+  tests above each fail without their change.
+- Documents: `docs/safety-and-limits.md` (an ECU that does not
+  answer; the late-answer point split in five; continuous reads;
+  "Find the tuner"), `docs/user-guide.md` ("Find the tuner"; the ECU
+  that does not answer; 25 seconds, was 23; late answers; new "When
+  the link ends by itself"; the parked comparison).
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; the race detector
+  on `internal/ssm` and `internal/server` ok; `go test ./...
+  -count=1` ok (the commit's gate).
+- Open on hardware: whether the ECU answers an identify request in
+  the middle of a session; whether the adapter ever hands over an
+  answer late, or one past another; whether it sends bytes of its
+  own; what the check of the line costs on it.
+- Codex's probes replayed on this commit (`replay.py <mode> --race`):
+  reader 4 tests pass, 2 fail because their premise changed (the
+  hand-off says why); stream 2 tests (7 cases) pass; merged all pass
+  but `TestReviewStreamErrorWithLiveTraffic` (line 23z, as on
+  `b66b4e9`); continuity fails at `failed_request` (line 23w). No data
+  race reported.
+- Still open from the review: the stream-failure probes (line 23z),
+  the missed poll on a connection that stays up (23w), the layout
+  findings on `b66b4e9` (23v), pull requests 9 and 10 (23x).
+- Next for Codex: replay your probes of `e4c851a` on this commit. Two
+  of the reader mode fail because their premise changed: say whether
+  the new behaviour meets your acceptance ("genuine 2,048 RPM and
+  0 V front O2 or explicit unavailability"). Your view on line 23z
+  is welcome before it is built.
+
+**2026-12-07, 07:40 UTC. `b66b4e9` "defs: a table in its second known
+size is kept as it is; the rest of the tune can be worked on"** (parent
 `9e26dfd`).
 - Why: line 15, and finding S1 of the review of `24b395e`. Since
   Codex's layout rule was merged (`viewOnly`, pull request 4 of the
@@ -2965,6 +3098,27 @@ current tune's text exactly.
       retard that is not verified should count against a change (a
       hold, a finding) and never for one, and a column the operator
       identifies by hand should be used. To be settled with Codex.
+
+17. **State on 2026-12-07, 12:26 UTC: the reader after Codex's review of
+    `e4c851a`** (lines 23u to 23z, 23s).
+    - Every finding of that review is answered in the commit of this
+      update; how is in its entry above and in the comment on
+      `Client` in `internal/ssm/ssm.go`.
+    - The rule in one sentence, as it stands now: no read is written
+      whose answer could be mistaken, by its length, for one that may
+      still arrive; it is lengthened with other values the ECU offers,
+      and where that cannot be had the ECU identifies itself first.
+    - For the parked test on the car (user guide, "Parked comparison
+      of polling and continuous reads"), in place of the three things
+      of item 14: does the ECU answer an identify request while values
+      are being read; does the adapter ever hand over an answer late
+      or past another; does the adapter put bytes of its own on the
+      line (they no longer stop a connection). A request that names an
+      address twice is no longer sent.
+    - Next, in this order: the hand-off to Codex; the logging limit
+      for the owner (line 23y); the background run's fixes (23t-2 to
+      23t-4); the missed poll (23w); the stream-failure probes (23z);
+      Codex's pull requests 9 and 10 (23x); the layout findings (23v).
 
 ## Not verified
 

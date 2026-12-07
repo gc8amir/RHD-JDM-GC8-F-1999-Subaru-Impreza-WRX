@@ -49,7 +49,7 @@ func TestDamagedRecoveryWithoutAnswerTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		corrupt, writes int
-	}{{"clean", 0, 1}, {"damaged_then_clean", 1, 2}} {
+	}{{"clean", 0, 1}, {"damaged_then_clean", 1, 3}} { // after a damaged answer: identify, then the read again
 		t.Run(tc.name, func(t *testing.T) {
 			p := &replyPort{SimECU: NewSimECU()}
 			p.Garble = tc.corrupt
@@ -137,10 +137,13 @@ func TestDamagedSecondBatch(t *testing.T) {
 			selected = append(selected, Param{Addr: k, Size: 1})
 			want = append(want, float64(i+1))
 		}
-		var batches [][]byte
-		p.change = func(req, g []byte, attempt int) []byte {
+		var batches [][]byte // the read requests written
+		p.change = func(req, g []byte, _ int) []byte {
+			if req[4] != cmdRead {
+				return g
+			}
 			batches = append(batches, bytes.Clone(req))
-			if attempt == 2 || (attempt > 2 && permanent) {
+			if attempt := len(batches); attempt == 2 || (attempt > 2 && permanent) {
 				return badSum(g)
 			}
 			return g
@@ -152,8 +155,16 @@ func TestDamagedSecondBatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		values, err := c.Poll(plan)
-		if len(batches) != 3 || !bytes.Equal(batches[1], batches[2]) || bytes.Equal(batches[0], batches[1]) {
+		// The second batch is written again. The answer to the damaged
+		// request may still arrive, so the request asks for the same
+		// addresses and one more, one the ECU answered in the first batch:
+		// its answer has another size (prepare).
+		if len(batches) != 3 || bytes.Equal(batches[0], batches[1]) {
 			t.Fatalf("retried the wrong batch: %d requests", len(batches))
+		}
+		second, again := addressesOf(batches[1]), addressesOf(batches[2])
+		if len(again) != len(second)+1 || !slices.Equal(again[:len(second)], second) || !slices.Contains(addressesOf(batches[0]), again[len(second)]) {
+			t.Fatalf("the second batch % X was written again as % X", batches[1], batches[2])
 		}
 		if permanent {
 			if !errors.Is(err, ErrDamaged) || values != nil {

@@ -29,6 +29,20 @@ import (
 // SimPort is the name of the built-in simulated car in the port list.
 const SimPort = "sim"
 
+// endingRead returns the reason a reading's error ends the link, or "" for
+// an error after which the link goes on trying.
+func endingRead(err error) string {
+	switch {
+	case errors.Is(err, ssm.ErrOtherECU):
+		return "The live link has ended: " + err.Error() + ". Connect again to read the ECU that answers now."
+	case errors.Is(err, ssm.ErrLineBusy):
+		return "The live link has ended: " + err.Error() + "."
+	case errors.Is(err, ssm.ErrUnanswered):
+		return "The live link has ended: the ECU left so many requests unanswered (the ignition has been off a long time, or the link dropped) that nothing more is sent on this connection. Connect again once the ignition is on."
+	}
+	return ""
+}
+
 // portFaultLimit is the number of readings in a row that have to fail on
 // the serial port itself (a read or a write that returns an error, not an
 // answer that does not come) before the port is taken to be gone and the
@@ -800,6 +814,16 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					return
 				}
 				endWith(fatal.Error())
+				closePort()
+				return
+			}
+			// An ECU that identified itself as another one, a line that
+			// keeps carrying answers no request asked for, a link on which
+			// too many requests went unanswered: the reader asks nothing
+			// more on this connection, and the link ends with the reason.
+			// The recording keeps what was read before.
+			if msg := endingRead(err); msg != "" {
+				endWith(msg)
 				closePort()
 				return
 			}

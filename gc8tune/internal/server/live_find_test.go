@@ -225,7 +225,10 @@ func TestIndependentFindDoesNotWriteAfterReportingTimeout(t *testing.T) {
 			release := make(chan struct{})
 			a := newAppWith(t, func(cfg *Config) {
 				cfg.ListPorts = func() []string { return []string{"COM7"} }
-				cfg.ProbeWait = 100 * time.Millisecond
+				// Before its first request a connection listens until the
+				// line has been quiet for 0.3 s (ssm.Client.Init): the
+				// window leaves room for that and for the answer.
+				cfg.ProbeWait = time.Second
 				cfg.OpenPort = func(string) (ssm.Port, error) {
 					if delayed {
 						<-release
@@ -261,7 +264,9 @@ func TestASearchThatHasReportedSendsNoSecondRequest(t *testing.T) {
 	p.Mute = true
 	a := newAppWith(t, func(cfg *Config) {
 		cfg.ListPorts = func() []string { return []string{"COM7"} }
-		cfg.ProbeWait = 300 * time.Millisecond
+		// The identify request is written once the line has been quiet for
+		// 0.3 s (ssm.Client.Init), well inside the window.
+		cfg.ProbeWait = time.Second
 		cfg.OpenPort = func(string) (ssm.Port, error) { return p, nil }
 	})
 	var reply findReply
