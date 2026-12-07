@@ -8,8 +8,8 @@ import (
 	"sort"
 )
 
-// StandardBaro is the atmospheric pressure assumed when a log has no
-// barometric channel, kPa.
+// StandardBaro is the fixed standard sea-level pressure in kPa. The same
+// number is used as a labeled atmosphere estimate when a log has no barometer.
 const StandardBaro = 101.325
 
 // Channel is one column of a log.
@@ -612,6 +612,11 @@ func (l *Log) derive() {
 	baroNote := "logged atmospheric pressure; rows without a valid reading are blank"
 	if baro == nil {
 		baroNote = "standard atmosphere (101.3 kPa); no atmospheric pressure channel in the log"
+	}
+	// A sea-level-relative reading has a fixed zero. Local atmosphere is
+	// needed only for local gauge pressure; a recorded MAP always wins.
+	if fixed := l.Get(SeaLevelBoost); fixed != nil && !l.Has(MAP) {
+		mk(MAP, "recorded sea-level-relative manifold pressure plus its fixed 101.325 kPa reference", func(i int) float64 { return fixed[i] + StandardBaro })
 	}
 	if m := l.Get(MAP); m != nil && !l.Has(Boost) {
 		mk(Boost, "manifold absolute pressure minus "+baroNote, func(i int) float64 { return m[i] - baroAt(i) })

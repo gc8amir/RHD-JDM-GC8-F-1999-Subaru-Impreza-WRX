@@ -37,10 +37,15 @@ func newProtectionSignals(cal *model.Cal, l *logdata.Log) protectionSignals {
 		mapKPA: direct(logdata.MAP), targetKPA: direct(logdata.BoostTarget), baro: direct(logdata.Baro),
 		injectorDuty: l.Get(logdata.InjDuty), estimatedTime: l.TimeEstimated, learningEnabled: ok && learning == 1,
 		nearTarget: DefaultBoostOptions().NearTarget, load: l.Get(logdata.Load)}
-	// Only gauge plus a recorded local atmosphere can establish absolute
-	// pressure. pressure() also validates that atmosphere on the same row.
-	if c := l.Channel(logdata.MAP); c != nil && c.Derived && direct(logdata.Boost) != nil && s.baro != nil {
-		s.mapKPA, s.gaugeDerived = c.Data, true
+	// Mirror the importer's source precedence. A fixed sea-level datum
+	// establishes absolute pressure by definition. Reconstructing it from
+	// local gauge pressure requires a valid measured atmosphere on that row.
+	if c := l.Channel(logdata.MAP); c != nil && c.Derived {
+		if direct(logdata.SeaLevelBoost) != nil {
+			s.mapKPA = c.Data
+		} else if direct(logdata.Boost) != nil && s.baro != nil {
+			s.mapKPA, s.gaugeDerived = c.Data, true
+		}
 	}
 	s.frontVoltage = stockFrontVoltage(cal, l)
 	return s

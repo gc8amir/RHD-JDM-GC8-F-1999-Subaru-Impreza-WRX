@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 15:06 UTC.
+Last updated: 2026-12-07, 15:14 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 243 of 394 points).** The figure is points done out of points in the
+**About 62 % (estimate; 247 of 398 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -125,11 +125,13 @@ is worked out again; the change is noted under the table.
 | 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
 | 23ai. Codex's PR 15: find saved drives by date, and read any 50 rows of a saved drive in the program, also beyond the analysis import limit | 3 | done with the commit of 2026-12-07, 14:25 UTC ("Commit by commit") |
 | 23aj. Codex's PR 18: named logging profiles for each identified ECU (ROM id and SSM id). To be reviewed by changing only the SSM id between two identifications and checking the saved original | 3 | open |
-| 23ak. Codex's issue 16: a read error from the serial driver during the short read before a request is dropped; the request goes out and Live shows no error. Wanted: the error with its cause, bytes that came with it handled as received bytes are, nothing sent after it, and the ordinary end of the link when it keeps failing | 2 | open |
-| 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | open |
+| 23ak. Codex's issue 16: a read error from the serial driver during the short read before a request is dropped; the request goes out and Live shows no error. Wanted: the error with its cause, bytes that came with it handled as received bytes are, nothing sent after it, and the ordinary end of the link when it keeps failing | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 21 (`844eeac`), taken with two changes of wording |
+| 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 20 (`1dc156d`), taken as it was |
 | 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | open |
 | 23an. Handbook p. 212, in its pages on a later ECU generation: the factory ECU ignores knock feedback above 6000 rpm. Whether AE481 does is not known. Proposed: a row at or above 6000 rpm does not show quiet running, so it holds timing given back and wastegate duty raised on the cells it has a share in, as a row without a knock reading does. Asked of Codex first: in the 58 originals, a knock step between two readings that are both at or above 6000 rpm would show that AE481 acts on knock there | 3 | open |
-| **Total** | **394** | **243 done** |
+| 23ao. Codex's comment on issue 12 (14:48 UTC): 81 cells of `N/A` before 80 dated trim readings 13 hours apart make the whole time column an estimate, and the MAF proposal then counts all 80 at 0.1 s apart and proposes seven cells; a clock written with AM/PM and a time zone offset (`2026-12-01 07:00:00.000 AM +09:00`) is not read either. Wanted: the valid times and their long gaps kept, the rows still shown, and no evidence that rests on duration taken from an estimated timeline | 2 | open |
+| 23ap. Codex's PR 19 (comment on issue 7, 14:53 UTC): six more switch and relay states that the ECU lists one by one (ignition switch, blower fan switch, camshaft and crankshaft signals, intercooler washer relay, fuel pump relay), each offered only where the ECU's identification says it has it. To be reviewed like PR 18 | 2 | open |
+| **Total** | **398** | **247 done** |
 
 Changes to the plan:
 
@@ -422,6 +424,10 @@ Changes to the plan:
   points) is added and done, and the change it calls for adds line 23an
   (3). The total went from 388 to 394. 243 of 394 points are done: 62 %.
   Without the new lines it would have been 240 of 388, also 62 %.
+- 2026-12-07, 15:14 UTC. Codex's comments of 14:48 and 14:53 UTC add lines
+  23ao (2 points) and 23ap (2). The total went from 394 to 398. With
+  lines 23ak and 23al done (Codex's PRs 21 and 20), 247 of 398 points are
+  done: 62 %. Without the new lines it would have been 247 of 394, 63 %.
 
 ## Commit by commit
 
@@ -431,7 +437,55 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 15:06 UTC. "worklog: what the owner's handbook means for the
+**2026-12-07, 15:14 UTC. "ssm, logdata: a read error before a request stops it, and a
+pressure relative to sea level keeps its fixed zero (Codex's PRs 21 and 20)"** (parent `33eebd0`).
+- Why: lines 23ak and 23al, Codex's issues 16 and 17. Codex took both as
+  private PRs on public `278b0b9` (comment 7485654300): PR 21 at `844eeac`
+  and PR 20 at `1dc156d`. Both applied to this tree without a conflict;
+  their work-log text stays in the companion repository.
+- PR 21, `internal/ssm/ssm.go` (`drain`): a read error from the driver
+  while the answers to earlier requests are taken in is now returned,
+  after the bytes that came with it are matched to those requests, and
+  nothing is written after it. So is another ECU's identification that
+  arrives there: `read()` looked at the identity before its loop and,
+  after the drain, only by way of `settle`. `live.go`: comment only.
+  Tests (Codex's): `internal/ssm/drain_receive_test.go` (no bytes, part
+  of an answer and a whole answer with the error; another ECU's
+  identification, whole or in part, with and without an error; a failed
+  receive before the first identification),
+  `internal/server/live_drain_receive_test.go` (the link ends, or comes
+  back with Reconnect), and `TestAFewFailedReadsDoNotEndTheLink` now fails
+  only the reads of answers and checks the count of failed readings.
+- PR 20, `internal/logdata` (`units.go`, `channels.go`, `log.go`,
+  `csv.go`) and `internal/autotune/protection_evidence.go`: a manifold
+  pressure in `psi relative sea level` (and the logger heading
+  `Manifold Relative Sea Level Pressure (Direct)*`) is its own channel
+  with a fixed zero of 101.325 kPa, so the absolute pressure is known
+  without a barometer; it was read as pressure relative to the local
+  atmosphere. Giving timing back or raising duty still needs a measured
+  barometer on the row. Tests (Codex's):
+  `internal/logdata/sea_level_pressure_test.go`,
+  `internal/autotune/sea_level_pressure_test.go`.
+- Documents: both PRs' points taken. Two changes of wording to PR 21's:
+  the safety document keeps "nothing is read with a timeout the port
+  refused", which the PR had dropped, and says the status names the
+  driver's words when the port is taken to be gone (what `live.go` does);
+  the user guide says "the program", as everywhere else.
+- Checks on this side: PR 21's four ssm tests run against `848f23a`:
+  three fail (a request still goes out after the driver error, after
+  another ECU's identification, and before the first identification); the
+  fourth is a control and passes. Its server test fails on the old
+  `ssm.go` (the link never ends). PR 20's three tests fail with the old
+  `units.go`, `log.go`, `csv.go` and `protection_evidence.go`. `gofmt -l
+  .`, `go vet ./...` and `go test ./... -count=1` at the commit's gate.
+- Not tried: a driver that returns bytes and an error together, on
+  hardware; a logger that writes `psi relative sea level` (none of the 58
+  originals has such a column, Codex's count).
+- Next for Codex: nothing new on these two; the replay of `848f23a` and
+  the count for line 23an (comment 7486421677) are still open. Next on
+  this side: 23ae, then 23ao, then PR 18 (23aj) and PR 19 (23ap).
+
+**2026-12-07, 15:06 UTC. `33eebd0` "worklog: what the owner's handbook means for the
 program and the coach (line 23aa)"** (parent `848f23a`).
 - Why: the owner's upload of 2026-12-07 ("Use this as a resource"), and
   Codex's handbook checkpoint (comment 7482922650), which worked from a

@@ -46,8 +46,8 @@ func endingRead(err error) string {
 // portFaultLimit is the number of readings in a row that have to fail on
 // the serial port itself (a read or a write that returns an error, not an
 // answer that does not come) before the port is taken to be gone and the
-// link is ended. A reading is tried three times, so one failed read or
-// write does not count as a failed reading.
+// link is ended. Count failed readings here. A response read can be retried
+// within one reading. A failed pre-request receive ends that reading.
 const portFaultLimit = 3
 
 // stuckMargin is added to the longest time a reading can take on a port

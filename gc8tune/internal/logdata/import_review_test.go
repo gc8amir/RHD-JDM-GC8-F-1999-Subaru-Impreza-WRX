@@ -233,7 +233,7 @@ func TestPressureUnitsThatSayGaugeOrAbsolute(t *testing.T) {
 		"Manifold Absolute Pressure (psi absolute)":           MAP,
 		"Manifold Absolute Pressure (bar abs)":                MAP,
 		"Manifold Absolute Pressure (kPa abs)":                MAP,
-		"Manifold Relative Pressure (psi relative sea level)": Boost,
+		"Manifold Relative Pressure (psi relative sea level)": SeaLevelBoost,
 		"Manifold Relative Pressure (bar gauge)":              Boost,
 		"Atmospheric Pressure (psi absolute)":                 Baro,
 	} {

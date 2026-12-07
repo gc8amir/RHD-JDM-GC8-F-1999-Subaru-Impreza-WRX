@@ -409,7 +409,7 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 		kindNote := ""
 		if key != "" {
-			k2, note, err := pressureKey(key, names[c], units[c])
+			k2, note, err := pressureKey(key, original, names[c], units[c])
 			if err != nil {
 				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
 			}
@@ -505,7 +505,7 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 // are not limits for the engine but a test of whether a column can be the
 // channel at all. A channel that is not listed can read anything.
 var plausible = map[string][2]float64{
-	RPM: {0, 12000}, Load: {0, 8}, MAF: {0, 700}, MAFVolts: {0, 5.5}, MAP: {0, 450}, Boost: {-110, 350}, Baro: {40, 115},
+	RPM: {0, 12000}, Load: {0, 8}, MAF: {0, 700}, MAFVolts: {0, 5.5}, MAP: {0, 450}, Boost: {-110, 350}, SeaLevelBoost: {-StandardBaro, 450 - StandardBaro}, Baro: {40, 115},
 	TPS: {-5, 105}, ECT: {-50, 160}, IAT: {-50, 160}, Battery: {0, 20}, Speed: {0, 400}, Gear: {0, 6},
 	Ignition: {-60, 80}, Knock: {-30, knockRounding}, FineKnock: {-30, 30}, IAM: {0, 1.001}, STFT: {-60, 60}, LTFT: {-60, 60},
 	Lambda: {0.4, 30}, ControllerLambda: {0.4, 30}, UnspecifiedLambda: {0.4, 30}, FrontLambda: {0.4, 30}, DiagnosticLambda: {0.4, 30}, LambdaTarget: {0.4, 30}, O2Front: {0, 5.5}, FrontControllerVolts: {0, 5.5}, InjPW: {0, 150}, InjDuty: {0, 200}, WGDuty: {0, 100.5},

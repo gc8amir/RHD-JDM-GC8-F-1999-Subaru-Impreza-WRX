@@ -713,14 +713,23 @@ func (c *Client) drain() error {
 	if err := c.port.SetReadTimeout(15 * time.Millisecond); err != nil {
 		return &PortError{Op: "read timeout", Err: err}
 	}
+	// A driver may return both bytes and an error. Account for those bytes
+	// before returning the error, so a later request cannot claim them.
+	var readErr error
 	for i := 0; i < 8; i++ {
-		n, err := c.fill()
-		if n == 0 || err != nil {
+		var n int
+		n, readErr = c.fill()
+		if n == 0 || readErr != nil {
 			break
 		}
 	}
 	c.leftovers()
-	return nil
+	if c.gone != nil {
+		// A completed identification can end the connection during this
+		// drain, including when its final bytes arrive with a driver error.
+		return errors.Join(c.gone, readErr)
+	}
+	return readErr
 }
 
 // leftovers takes every whole frame at the front of rx and notes the

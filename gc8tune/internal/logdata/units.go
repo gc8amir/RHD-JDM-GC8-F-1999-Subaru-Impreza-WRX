@@ -39,6 +39,7 @@ const (
 	pressUnstated = iota
 	pressAbsolute
 	pressGauge
+	pressSeaLevel
 )
 
 var pressureBases = []struct {
@@ -60,7 +61,8 @@ func init() {
 
 // pressureUnit reads a pressure unit (after normUnit): its factor to kPa, its
 // name for a note, and whether the unit itself says absolute ("psia", "psi
-// absolute", "bar abs") or gauge ("psig", "psi relative", "bar gauge").
+// absolute", "bar abs"), local gauge ("psig", "psi relative", "bar gauge")
+// or fixed sea level ("psi relative sea level").
 func pressureUnit(u string) (kPa float64, name string, kind int, ok bool) {
 	for _, b := range pressureBases {
 		if !strings.HasPrefix(u, b.unit) {
@@ -71,8 +73,10 @@ func pressureUnit(u string) (kPa float64, name string, kind int, ok bool) {
 			return b.kPa, b.name, pressUnstated, true
 		case "a", "abs", "absolute":
 			return b.kPa, b.name, pressAbsolute, true
-		case "g", "gauge", "gage", "rel", "relative", "relativesealevel":
+		case "g", "gauge", "gage", "rel", "relative":
 			return b.kPa, b.name, pressGauge, true
+		case "relativesealevel":
+			return b.kPa, b.name, pressSeaLevel, true
 		}
 	}
 	return 0, "", pressUnstated, false
@@ -93,13 +97,31 @@ func isUnit(u string) bool {
 // it as it stands would be wrong by a whole atmosphere. Where the name spells
 // out the opposite of the unit, or the channel has no gauge form, the column
 // is not used.
-func pressureKey(key, name, units string) (string, string, error) {
+func pressureKey(key, original, name, units string) (string, string, error) {
 	_, _, kind, ok := pressureUnit(normUnit(units))
+	n := strings.ToLower(name)
+	saysAbs := strings.Contains(n, "absolute") || strings.Contains(n, " abs")
+	const fixedNote = "pressure relative to a fixed 101.325 kPa sea-level reference"
+	if kind == pressSeaLevel {
+		manifold := key == MAP || key == Boost || key == SeaLevelBoost
+		manifoldSource := original == "" || original == MAP || original == Boost || original == SeaLevelBoost
+		if manifold && manifoldSource && !saysAbs {
+			return SeaLevelBoost, fixedNote, nil
+		}
+		return "", "", fmt.Errorf("the unit %q states a fixed sea-level reference inconsistent with this channel", units)
+	}
+	// Normalized exports state the datum in the channel name and use plain kPa.
+	// A manual assignment cannot grant that datum to an ordinary gauge or
+	// discard the stated reference from a normalized source.
+	if key == SeaLevelBoost || original == SeaLevelBoost {
+		if original == key && ok && kind == pressUnstated {
+			return SeaLevelBoost, fixedNote, nil
+		}
+		return "", "", fmt.Errorf("the source name and unit %q must support the fixed sea-level pressure reference", units)
+	}
 	if !ok || kind == pressUnstated {
 		return key, "", nil
 	}
-	n := strings.ToLower(name)
-	saysAbs := strings.Contains(n, "absolute") || strings.Contains(n, " abs")
 	saysRel := strings.Contains(n, "relative") || strings.Contains(n, "gauge") || strings.Contains(n, "gage")
 	switch {
 	case key == MAP && kind == pressGauge:
@@ -156,7 +178,7 @@ func converter(key, units string) (conv conversion, note string, ok bool) {
 		return nil, "", false
 	}
 	switch key {
-	case MAP, Boost, Baro, BoostTarget:
+	case MAP, Boost, SeaLevelBoost, Baro, BoostTarget:
 		return pressure()
 	case ECT, IAT:
 		return temperature()

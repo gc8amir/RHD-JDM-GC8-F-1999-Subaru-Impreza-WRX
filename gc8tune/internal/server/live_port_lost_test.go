@@ -17,11 +17,17 @@ import (
 // whose adapter was unplugged or whose Bluetooth connection is gone.
 type failingPort struct {
 	*ssm.SimECU
-	closed  atomic.Int32
-	tries   atomic.Int64 // writes attempted, failed ones included
-	gone    atomic.Bool  // every read and write fails
-	mute    atomic.Bool  // what is written goes nowhere: the port works, nothing answers
-	hiccups atomic.Int64 // this many reads fail, then the port works again
+	closed   atomic.Int32
+	tries    atomic.Int64 // writes attempted, failed ones included
+	gone     atomic.Bool  // every read and write fails
+	mute     atomic.Bool  // what is written goes nowhere: the port works, nothing answers
+	hiccups  atomic.Int64 // this many response reads fail, then the port works again
+	response atomic.Bool
+}
+
+func (p *failingPort) SetReadTimeout(d time.Duration) error {
+	p.response.Store(d == 60*time.Millisecond)
+	return p.SimECU.SetReadTimeout(d)
 }
 
 func (p *failingPort) Close() error {
@@ -44,7 +50,7 @@ func (p *failingPort) Read(b []byte) (int, error) {
 	if p.gone.Load() {
 		return 0, errors.New("made-up fault: the device is not connected")
 	}
-	if p.hiccups.Load() > 0 {
+	if p.response.Load() && p.hiccups.Load() > 0 {
 		p.hiccups.Add(-1)
 		return 0, errors.New("made-up fault: one failed read")
 	}
@@ -156,13 +162,18 @@ func TestAFewFailedReadsDoNotEndTheLink(t *testing.T) {
 	connectAndWait(t, a, "COM7")
 	port := ports.last()
 	for round := 0; round < 3; round++ {
-		// A request is tried three times; six failed reads are two readings
-		// lost in a row.
+		// Fail the three response attempts for each of two readings.
+		// A pre-request driver failure would end its reading immediately.
 		port.hiccups.Store(6)
 		if !within(5*time.Second, func() bool { return port.hiccups.Load() == 0 }) {
 			t.Fatalf("round %d: the failed reads were never used up; is the link still reading?", round)
 		}
 		waitForPolls(t, a, 2)
+		var live liveStatus
+		a.must("GET", "/api/live/status", nil, &live)
+		if live.Errors != 2*(round+1) {
+			t.Fatalf("round %d: counted %d failed readings", round, live.Errors)
+		}
 	}
 	var st linkStatus
 	a.must("GET", "/api/live/status", nil, &st)

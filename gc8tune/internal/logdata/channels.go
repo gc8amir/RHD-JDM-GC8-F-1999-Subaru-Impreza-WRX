@@ -12,6 +12,7 @@ const (
 	MAFVolts             = "maf_v"                  // MAF sensor voltage, V
 	MAP                  = "map"                    // manifold absolute pressure, kPa
 	Boost                = "boost"                  // manifold pressure relative to atmosphere, kPa
+	SeaLevelBoost        = "sea_level_boost"        // manifold pressure relative to a fixed 101.325 kPa, kPa
 	Baro                 = "baro"                   // atmospheric pressure, kPa
 	TPS                  = "tps"                    // throttle opening, %
 	ECT                  = "ect"                    // coolant temperature, °C
@@ -61,6 +62,7 @@ var Known = []Info{
 	{MAFVolts, "MAF sensor voltage", "V"},
 	{MAP, "Manifold absolute pressure", "kPa"},
 	{Boost, "Boost (relative)", "kPa"},
+	{SeaLevelBoost, "Manifold pressure relative to sea level", "kPa"},
 	{Baro, "Atmospheric pressure", "kPa"},
 	{TPS, "Throttle opening", "%"},
 	{ECT, "Coolant temperature", "°C"},
@@ -132,6 +134,9 @@ func init() {
 	alias(MAFVolts, "maf voltage", "maf sensor voltage", "mass airflow sensor voltage", "mass air flow sensor voltage", "maf v", "maf volts", "air flow sensor voltage", "airflow sensor voltage")
 	alias(MAP, "map", "manifold absolute pressure", "manifold pressure", "manifold pressure absolute", "intake manifold absolute pressure", "manifold abs pressure")
 	alias(Boost, "boost", "manifold relative pressure", "manifold relative pressure corrected", "manifold relative pressure direct", "boost pressure", "relative manifold pressure", "manifold gauge pressure")
+	// E21 is a CSV label for a fixed sea-level datum, independent of whether
+	// this car exposes the source parameter for live polling.
+	alias(SeaLevelBoost, "Manifold Relative Sea Level Pressure (Direct)*")
 	alias(Baro, "baro", "atmospheric pressure", "barometric pressure", "atmosphere pressure", "atm pressure")
 	alias(TPS, "tps", "throttle", "throttle opening angle", "throttle position", "throttle opening", "throttle angle", "throttle plate angle", "throttle sensor")
 	alias(ECT, "ect", "coolant temperature", "coolant temp", "engine coolant temperature", "water temperature", "water temp")
