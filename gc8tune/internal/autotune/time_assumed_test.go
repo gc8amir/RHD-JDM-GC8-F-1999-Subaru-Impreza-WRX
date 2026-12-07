@@ -438,6 +438,84 @@ func TestALeanReadingOnAnAssumedTimeStillCounts(t *testing.T) {
 	}
 }
 
+// A lean reading keeps its measured time when the wideband reads once more,
+// on a row whose time is an assumption, long after it (Codex's report of
+// 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a
+// measured lean reading changed the fuelling check's report from 1.0 s to
+// 0.5 s and four readings whose time is an assumption). Here the wideband
+// reads on the first 50 rows of a steady pull, the last ten of them lean,
+// and on the last row, whose time is not written; the rows between have
+// none. Neither the fuelling check's lean finding nor the MAF analysis's
+// lean findings change with that last reading.
+func TestALeanReadingKeepsItsTimeBesideAFarReadingOnAnAssumedTime(t *testing.T) {
+	_, cal := synth(t)
+	report := func(far bool) (fuel string, maf []string) {
+		l := leanThenFar(t, cal, far)
+		pf, err := Fuel(cal, []*logdata.Log{l}, DefaultFuelOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pm, err := MAF(cal, []*logdata.Log{l}, DefaultMAFOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range pm.Findings {
+			if strings.Contains(strings.ToLower(f.Title), "lean") {
+				maf = append(maf, f.Title+": "+f.Detail)
+			}
+		}
+		return findingText(pf, "Leaner than commanded under load"), maf
+	}
+	fuel, maf := report(false)
+	if !strings.HasPrefix(fuel, "For ") || strings.Contains(fuel, "whose time is an assumption") {
+		t.Fatalf("without the last reading: %q", fuel)
+	}
+	fuelFar, mafFar := report(true)
+	if fuelFar != fuel {
+		t.Errorf("the fuelling check, with the last reading:\n%s\nwithout it:\n%s", fuelFar, fuel)
+	}
+	if strings.Join(mafFar, "\n") != strings.Join(maf, "\n") {
+		t.Errorf("the MAF analysis, with the last reading:\n%s\nwithout it:\n%s", strings.Join(mafFar, "\n"), strings.Join(maf, "\n"))
+	}
+}
+
+// leanThenFar is a steady pull like leanEnd's, with the wideband read on
+// rows 0 to 49 only, lambda 0.900 on rows 40 to 49 and the commanded 0.80
+// before, and the time of row 299 not written. With far, the wideband
+// reads 0.80 on row 299 too.
+func leanThenFar(t *testing.T, cal *model.Cal, far bool) *logdata.Log {
+	t.Helper()
+	fb := cal.Table(model.FuelBase)
+	const row, col, point = 8, 11, 40
+	volts := cal.Table(model.MAFScale).X[point]
+	var csv strings.Builder
+	fmt.Fprintln(&csv, "Time (s),Engine speed (rpm),Engine load (g/rev),Throttle opening (%),Coolant temperature (C),MAF voltage (V),Lambda target (lambda),Long-term fuel trim (%),Short-term fuel trim (%),Front O2 sensor (V),AEM Lambda Ratio (lambda)")
+	for i := 0; i < 300; i++ {
+		read := ""
+		switch {
+		case i >= 40 && i < 50:
+			read = "0.900"
+		case i < 40 || far && i == 299:
+			read = "0.800"
+		}
+		stamp := timedRow(i)
+		if i == 299 {
+			stamp = ""
+		}
+		fmt.Fprintf(&csv, "%s,%.0f,%.3f,100,90,%.3f,0.80,0,0.00,0.88,%s\n", stamp, fb.Y[row], fb.X[col], volts, read)
+	}
+	l, err := logdata.ParseCSV("capture.csv", []byte(csv.String()), logdata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range l.TimeAssumed {
+		if a != (i == 299) {
+			t.Fatalf("row %d marked as assumed: %v; want row 299 only", i, a)
+		}
+	}
+	return knownMixtureSource(cal, nominalMixtureProtection(l), 0)
+}
+
 // leanEnd is a steady pull on one cell of the fuel map and one point of the
 // MAF curve, 300 rows 0.1 s apart, with a wideband whose source is
 // confirmed. It reads the commanded lambda 0.80, and lean (lambda) on the

@@ -442,7 +442,9 @@ func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float6
 // is taken from has such a time. Then when the reading was taken, against
 // the row's moment, is not known: it sizes nothing and qualifies nothing,
 // and how long a lean reading lasted is not known either (Codex's issue
-// 24). What it read still counts in the range, which warns. Nil when no
+// 24). What it read still counts in the range, which warns. Only the
+// readings the row's range is made of count (see ShiftedRange): a reading
+// of such a row further away changes nothing for the row. Nil when no
 // row's time is an assumption.
 func (l *Log) WidebandTimeAssumed(delay float64) []bool {
 	_, _, _, _, untimed := l.shifted(Lambda, delay)
@@ -597,14 +599,28 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 				nearB = b == j+1
 			}
 		}
+		// The readings the row's evidence rests on: a reading at exactly
+		// that time, or else the nearest one before it (useA) and the
+		// nearest one after it (useB), each where it lies in the row at or
+		// next before that time, in the row next after it, or no more than
+		// Bridge seconds from it. The range is made of these, and a value
+		// read off the line between two readings is read between these
+		// two.
+		exact := a >= 0 && l.Time[a] >= t
+		useA := a >= 0 && (exact || nearA || t-l.Time[a] <= Bridge)
+		useB := !exact && b >= 0 && (nearB || l.Time[b]-t <= Bridge)
 		// A reading moved onto a row whose time is an assumption, or taken
 		// from one, is not known to belong to this row's moment: it sizes
-		// and qualifies nothing. What it read still counts in the range.
-		late := untimed != nil && (assumed(i) || assumed(a) || assumed(b))
+		// and qualifies nothing. What it read still counts in the range. A
+		// reading the row's evidence does not rest on changes nothing for
+		// the row (Codex's report of 19:25 UTC on line 23au: an untimed
+		// reading 24.9 s after a lean one cut the lean one's measured time
+		// from 1.0 s to 0.5 s).
+		late := untimed != nil && (assumed(i) || useA && assumed(a) || useB && assumed(b))
 		if late {
 			untimed[i] = true
 		}
-		if a >= 0 && l.Time[a] >= t {
+		if exact {
 			// A reading at exactly that time.
 			lo[i], hi[i] = v[a], v[a]
 			if !late {
@@ -615,10 +631,10 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 			}
 			continue
 		}
-		if a >= 0 && (nearA || t-l.Time[a] <= Bridge) {
+		if useA {
 			lo[i], hi[i] = v[a], v[a]
 		}
-		if b >= 0 && (nearB || l.Time[b]-t <= Bridge) {
+		if useB {
 			if math.IsNaN(lo[i]) {
 				lo[i], hi[i] = v[b], v[b]
 			} else {

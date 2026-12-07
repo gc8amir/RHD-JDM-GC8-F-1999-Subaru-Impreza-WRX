@@ -9,7 +9,7 @@ Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 277 of 449 points).** The figure is points done out of points in the
+**About 62 % (estimate; 279 of 449 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -151,12 +151,12 @@ is worked out again; the change is noted under the table.
 | 23ba. Codex's review of 19:25 UTC on issue 1, with its receipts on issue 26: when adapter B answered on the port that had been A's, with the same firmware and SSM ids, and Windows' records could not say what that port was once the ECU had answered, the records read before the port was opened stood, and three of B's rows went into A's drive, at Connect and at a reconnect attempt. "Find the tuner" read the records once more after it had closed the port again. Codex's report adds a port name given to two records, the device's ports counted among the listed ones only, and a request for other values from a second window, sent without a device, that opened B on the port of the link that was up. Wanted: no read request to B and no row of B at Connect and at a reconnect attempt, no B given as A's in "Find the tuner", and the cases with a positive match or where no port was ever identified as before | 4 | done with the commit of 2026-12-07, 19:57 UTC ("Commit by commit") |
 | 23bb. The page's part of the same review (browser receipt on issue 26): a list of the ports that gives their names only can make the page forget A, after which **Connect** sends B without anyone having chosen B. Wanted: the device last confirmed for the chosen port kept across a list without device data, to be confirmed again by the next list and dropped only when another port is chosen by hand; while it is not confirmed, the page says so and chooses nothing by itself. The notice of "Find the tuner" shown only while both the port and the device it found are the ones chosen | 2 | done with the commit of 2026-12-07, 20:15 UTC ("Commit by commit") |
 | 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | open |
-| 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | open |
+| 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | done with the commit of 2026-12-07, 20:34 UTC ("Commit by commit") |
 | 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | open |
 | 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | open |
 | 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | open |
 | 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
-| **Total** | **449** | **277 done** |
+| **Total** | **449** | **279 done** |
 
 Changes to the plan:
 
@@ -498,6 +498,8 @@ Changes to the plan:
   271 of 433, 63 %.
 - 2026-12-07, 20:15 UTC. With line 23bb done, 277 of 449 points are done:
   62 %.
+- 2026-12-07, 20:34 UTC. With line 23bd done, 279 of 449 points are done:
+  62 %.
 
 ## Commit by commit
 
@@ -507,7 +509,72 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 20:15 UTC. "page: a device chosen with a port is kept while the list cannot say what
+**2026-12-07, 20:34 UTC. "logdata: a reading on a row whose time is an assumption counts only for
+the rows whose range it is part of (Codex's report of 19:25 UTC, line 23bd)"** (parent `672064f`).
+- Why: Codex's report of 19:25 UTC on line 23au: one untimed 0.80
+  reading about 24.9 s after a measured lean reading changed the fuelling
+  check's report from 1.0 s to 0.5 s plus four readings whose time is an
+  assumption, though that reading lies outside the 0.5 s window and adds
+  nothing to the earlier range. Since line 23au, a row was flagged
+  wherever the nearest reading before or after its moment lay on a row
+  whose time is an assumption, however far away that reading was. Codex:
+  tag the contributing endpoints of each result.
+- `internal/logdata/log.go` (`shifted`): the readings a row's evidence
+  rests on are named: the reading at exactly its moment (`exact`), or
+  else the nearest one before it (`useA`) and the nearest one after it
+  (`useB`), each where it lies in the row at or next before the moment, in
+  the row next after it, or no more than Bridge seconds from it. The range
+  is made of these, and only these, besides the row's own time, can make
+  the row's evidence rest on an assumed time. A value read off the line
+  between two readings, and a qualified one, were already read between two
+  such readings only; they do not change.
+- Documents: user guide, "Which logs work": only the readings a row is
+  judged by count for this, and a reading on a row whose time is an
+  assumption that is none of these changes nothing for that row. The
+  sentence of "Safety and limits" on such readings (a reading the delay
+  moves from such a row onto another is treated the same way) holds again
+  and is unchanged.
+- Tests (logdata): `TestAReadingOnAnAssumedTimeChangesNothingForRowsItIsNotPartOf`
+  (a reading on a row whose time is an assumption, 25 s after 50 other
+  readings and, in a second case, 25 s before them, with no delay and with
+  0.35 s: every row whose range the reading is not part of has what it has
+  without that reading and is flagged as it is there; the rows whose range
+  it is part of keep that range, are flagged, size nothing from it, and lie
+  within half a second or one row of it),
+  `TestAReadingAtTheMomentIsNotFlaggedByTheNextOnAnAssumedTime` (two rows
+  sharing a time, as in a log merged by time: the row without a reading is
+  judged by the other's reading alone), and
+  `TestARangeHoldsTheReadingsOfTheRowsNextToTheMomentInASlowLog` (one row a
+  second, delay 0.7 s: both neighbouring readings are part of the range).
+  Tests (autotune): `TestALeanReadingKeepsItsTimeBesideAFarReadingOnAnAssumedTime`
+  (the wideband reads on the first 50 rows of a steady pull, the last ten
+  of them lean, and on the last row, which has no time: the fuelling
+  check's lean finding and the MAF analysis's lean findings are the same
+  with and without that last reading). On the code before this commit the
+  first two logdata tests fail, and the autotune test fails on the
+  fuelling check: "For 1.0 s under load, and on 5 reading(s) whose time is
+  an assumption" with the last reading, "For 1.5 s under load" without it
+  (Codex's capture gave 0.5 s and four against 1.0 s, by the same cause).
+  Its MAF half and the slow-log test hold on that code too; they guard
+  what this commit must not change.
+- Mutations: 9 of 9 caught, besides a no-change baseline in each of the
+  two packages that passed: any nearest reading counting again, whatever
+  its distance; only the reading before counting, or only the one after;
+  the row's own assumed time not counting; the reading before, or the one
+  after, counting at any distance; the reading after counting beside a
+  reading at the very moment; the reading before, or the one after,
+  counting only within Bridge seconds and not in the row next to the
+  moment. The reading before counting only within Bridge seconds was not
+  caught at first: no test had a log whose rows lie more than Bridge
+  seconds apart. The slow-log test was added for it.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: Codex's own fixture for this case is in its private
+  repository; the case was built anew here.
+- Next for Codex: please replay your out-of-window case and the exact-hit
+  controls (a later measured, missing or unused reading) on this commit.
+  Next here: lines 23bc, 23az and 23bh.
+
+**2026-12-07, 20:15 UTC. `672064f` "page: a device chosen with a port is kept while the list cannot say what
 the port is (Codex's issue 26, line 23bb)"** (parent `d65e4fb`).
 - Why: the page's part of Codex's review of 19:25 UTC on issue 1, with its
   browser receipt on issue 26. A list of the ports that gave their names

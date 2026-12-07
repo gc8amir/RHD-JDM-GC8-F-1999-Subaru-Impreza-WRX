@@ -382,6 +382,117 @@ func TestConflictingCoTimedWidebandCannotClearTheCell(t *testing.T) {
 	}
 }
 
+// A reading on a row whose time is an assumption counts only for the rows
+// whose range it is part of (ShiftedRange); for any other row it changes
+// nothing (Codex's report of 19:25 UTC on line 23au: an untimed reading
+// 24.9 s after a lean one cut the lean one's measured time from 1.0 s to
+// 0.5 s). Here a 10 Hz log has readings on 50 rows at one end and one more,
+// on a row whose time is an assumption, at the other end, with no reading
+// between. Each row has what it has in the same log without that reading
+// and is flagged as it is there, unless the reading is part of its range:
+// then the range is the one the log gives with every time read, the row is
+// flagged, and the reading sizes nothing there (with no delay, the row of
+// that reading keeps it, flagged). Those rows lie within Bridge seconds,
+// or one row, of it.
+func TestAReadingOnAnAssumedTimeChangesNothingForRowsItIsNotPartOf(t *testing.T) {
+	nan := math.NaN()
+	same := func(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
+	for _, c := range []struct {
+		name   string
+		readOn func(i int) bool
+		far    int
+	}{
+		{"a reading 25 s after the others", func(i int) bool { return i < 50 || i == 299 }, 299},
+		{"a reading 25 s before the others", func(i int) bool { return i == 0 || i >= 250 }, 0},
+	} {
+		read := func(i int) float64 {
+			if !c.readOn(i) {
+				return nan
+			}
+			return 0.80 + 0.001*float64(i%50)
+		}
+		without := func(i int) float64 {
+			if i == c.far {
+				return nan
+			}
+			return read(i)
+		}
+		for _, delay := range []float64{0, 0.35} {
+			l, ref, timed := sparse(300, 0.1, read), sparse(300, 0.1, without), sparse(300, 0.1, read)
+			l.TimeAssumed, ref.TimeAssumed = make([]bool, 300), make([]bool, 300)
+			l.TimeAssumed[c.far], ref.TimeAssumed[c.far] = true, true
+			val, lo, hi, q := l.WidebandEvidence(delay)
+			rVal, rLo, rHi, rQ := ref.WidebandEvidence(delay)
+			_, tLo, tHi, _ := timed.WidebandEvidence(delay)
+			flags, rFlags := l.WidebandTimeAssumed(delay), ref.WidebandTimeAssumed(delay)
+			reached := 0
+			for i := 0; i < 300; i++ {
+				part := !same(tLo[i], rLo[i]) || !same(tHi[i], rHi[i])
+				if !part {
+					if flags[i] != rFlags[i] || !same(val[i], rVal[i]) || !same(lo[i], rLo[i]) || !same(hi[i], rHi[i]) || !same(q[i], rQ[i]) {
+						t.Errorf("%s, delay %v, row %d: flagged %v, value %v, range %v..%v, qualified %v; want flagged %v, %v, %v..%v, %v as without the reading", c.name, delay, i, flags[i], val[i], lo[i], hi[i], q[i], rFlags[i], rVal[i], rLo[i], rHi[i], rQ[i])
+					}
+					continue
+				}
+				reached++
+				own := nan
+				if delay == 0 && i == c.far {
+					own = read(i)
+				}
+				if !flags[i] || !same(lo[i], tLo[i]) || !same(hi[i], tHi[i]) || !same(val[i], own) || !same(q[i], own) {
+					t.Errorf("%s, delay %v, row %d: flagged %v, value %v, range %v..%v, qualified %v; want flagged, value %v, the range %v..%v, qualified %v", c.name, delay, i, flags[i], val[i], lo[i], hi[i], q[i], own, tLo[i], tHi[i], own)
+				}
+				if d := math.Abs(l.Time[i] + delay - l.Time[c.far]); d > Bridge+0.1+1e-9 {
+					t.Errorf("%s, delay %v, row %d: the reading is part of its range %.2f s from its moment", c.name, delay, i, d)
+				}
+			}
+			if reached == 0 {
+				t.Errorf("%s, delay %v: the reading is part of no row's range", c.name, delay)
+			}
+		}
+	}
+}
+
+// In a log written once a second, the reading in the row at or next before
+// a row's moment and the one in the row next after it are both part of its
+// range, though more than Bridge seconds from it: each is one step of the
+// log's clock away (ShiftedRange). Here the readings alternate between 0.80
+// and 0.90, and the wideband's delay is 0.7 s.
+func TestARangeHoldsTheReadingsOfTheRowsNextToTheMomentInASlowLog(t *testing.T) {
+	l := sparse(10, 1, func(i int) float64 {
+		if i%2 == 0 {
+			return 0.80
+		}
+		return 0.90
+	})
+	lo, hi := l.ShiftedRange(Lambda, 0.7)
+	for i := 0; i < 9; i++ {
+		if lo[i] != 0.80 || hi[i] != 0.90 {
+			t.Errorf("row %d: range %v..%v, want 0.80..0.90", i, lo[i], hi[i])
+		}
+	}
+}
+
+// A row with a reading at exactly its moment is judged by that reading
+// alone, also where it is another row's: the next reading, on a row whose
+// time is an assumption, does not flag it. Here two rows share a time, as
+// where ECU rows and wideband rows were merged by time, and only the first
+// has a reading.
+func TestAReadingAtTheMomentIsNotFlaggedByTheNextOnAnAssumedTime(t *testing.T) {
+	nan := math.NaN()
+	l := &Log{Name: "merged", Time: []float64{0, 0.1, 0.1, 0.2, 0.3}, Gap: make([]bool, 5)}
+	l.Add(&Channel{Name: "Lambda", Key: Lambda, Data: []float64{0.80, 0.81, nan, 0.82, 0.83}})
+	l.TimeAssumed = []bool{false, false, false, true, false}
+	flags := l.WidebandTimeAssumed(0)
+	val, lo, hi, q := l.WidebandEvidence(0)
+	if flags[2] || val[2] != 0.81 || lo[2] != 0.81 || hi[2] != 0.81 || q[2] != 0.81 {
+		t.Errorf("row 2: flagged %v, value %v, range %v..%v, qualified %v; want not flagged, 0.81 throughout", flags[2], val[2], lo[2], hi[2], q[2])
+	}
+	if !flags[3] {
+		t.Errorf("row 3, whose time is an assumption, is not flagged")
+	}
+}
+
 // A reading moved by the wideband's delay from a row whose time is an
 // assumption, or onto one, is not known to belong to the moment of the row
 // it is moved onto (Codex's issue 24): it sizes and qualifies nothing, and
