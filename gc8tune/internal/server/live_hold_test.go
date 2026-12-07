@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/csv"
 	"errors"
 	"os"
 	"path/filepath"
@@ -570,5 +571,161 @@ func TestALinkIsGivenUpWhileAnAttemptWaitsForTheECU(t *testing.T) {
 	silent := ports.last()
 	if !within(2*time.Second, func() bool { return silent.closed.Load() > 0 }) {
 		t.Error("the port of the attempt that was given up was not closed")
+	}
+}
+
+// midReadingPort is a simulated ECU whose port fails in the middle of a
+// reading: from its failFrom-th read request on, nothing can be written to
+// it or read from it.
+type midReadingPort struct {
+	*ssm.SimECU
+	reads    atomic.Int64
+	failFrom atomic.Int64
+	gone     atomic.Bool
+}
+
+func (p *midReadingPort) Write(b []byte) (int, error) {
+	if len(b) > 4 && b[0] == 0x80 && b[4] == 0xA8 {
+		if n, from := p.reads.Add(1), p.failFrom.Load(); from > 0 && n >= from {
+			p.gone.Store(true)
+		}
+	}
+	if p.gone.Load() {
+		return 0, errors.New("made-up fault: the device is not connected")
+	}
+	return p.SimECU.Write(b)
+}
+
+func (p *midReadingPort) Read(b []byte) (int, error) {
+	if p.gone.Load() {
+		return 0, errors.New("made-up fault: the device is not connected")
+	}
+	return p.SimECU.Read(b)
+}
+
+// The link drops in the middle of a reading that takes two requests: the
+// first has been answered, the second can no longer be sent. Nothing of
+// that reading reaches the recording. The link comes back to the same ECU
+// and reads the same values in the same order; the saved file marks the
+// gap, and every row of it is a whole reading from one of the two
+// connections, never part of one and part of the other. (The test Codex
+// asked for before reconnecting and the reading of every advertised value
+// are used together; companion repository, 9d32698.)
+func TestALinkLostInTheMiddleOfAReadingLeavesNoPartOfItInTheRecording(t *testing.T) {
+	// Every byte the first connection reads is 0x40, every byte the second
+	// reads 0x90, so that a row says which connection each value is from.
+	fill := func(e *ssm.SimECU, v byte) {
+		for _, p := range ssm.Params {
+			for b := 0; b < p.Size; b++ {
+				e.Mem[p.Addr+uint32(b)] = v
+			}
+		}
+	}
+	var opened atomic.Int32
+	first := &midReadingPort{SimECU: ssm.NewSimECU()}
+	fill(first.SimECU, 0x40)
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 300 * time.Millisecond
+		cfg.RetryDelays = []time.Duration{50 * time.Millisecond}
+		cfg.HoldFor = 20 * time.Second
+		cfg.OpenPort = func(string) (ssm.Port, error) {
+			if opened.Add(1) == 1 {
+				return first, nil
+			}
+			e := ssm.NewSimECU()
+			fill(e, 0x90)
+			return e, nil
+		}
+	})
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "profile": "all-supported", "reconnect": true}, nil)
+	waitForPolls(t, a, 2)
+	var plan struct {
+		RequestsPerPoll int `json:"requestsPerPoll"`
+	}
+	a.must("GET", "/api/live/status", nil, &plan)
+	if plan.RequestsPerPoll != 2 {
+		t.Fatalf("a reading of every advertised value takes %d request(s); the test is written for 2", plan.RequestsPerPoll)
+	}
+	before := waitHold(t, a, 5*time.Second, "the link", func(s holdStatus) bool { return s.State == "on" })
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	waitForPolls(t, a, 3)
+	// Read requests come in pairs. The port fails when the second request
+	// of a reading is written, at least one whole request from now.
+	at := first.reads.Load() + 2
+	at += at % 2
+	first.failFrom.Store(at)
+
+	back := waitHold(t, a, 10*time.Second, "the link back", func(s holdStatus) bool { return s.State == "on" && s.Restored == 1 })
+	if !back.Recording || len(back.Params) != len(before.Params) {
+		t.Fatalf("status once the link is back: recording %v, %d values (before: %d)", back.Recording, len(back.Params), len(before.Params))
+	}
+	for i := range back.Params {
+		if back.Params[i].ID != before.Params[i].ID {
+			t.Fatalf("value %d read once the link is back is %s, before it was %s", i, back.Params[i].ID, before.Params[i].ID)
+		}
+	}
+	if n := first.reads.Load(); n < at || n%2 != 0 && n == at-1 {
+		t.Fatalf("the first port saw %d read requests; it was to fail at request %d", n, at)
+	}
+	waitForPolls(t, a, 3)
+	var stopped struct {
+		Saved string `json:"saved"`
+	}
+	a.must("POST", "/api/live/record", map[string]any{"on": false}, &stopped)
+	if stopped.Saved == "" {
+		t.Fatal("the recording was not saved")
+	}
+	f, err := os.Open(stopped.Saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rd := csv.NewReader(f)
+	rd.FieldsPerRecord = -1 // the file begins with a line that says what it is
+	rows, err := rd.ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(rows) > 0 && rows[0][0] != "Time (s)" {
+		rows = rows[1:]
+	}
+	if len(rows) < 7 {
+		t.Fatalf("the file holds %d rows from its heading on", len(rows))
+	}
+	head, rows := rows[0], rows[1:]
+	if len(head) != len(before.Params)+2 || head[len(head)-1] != logdata.GapColumn {
+		t.Fatalf("the file has %d columns ending in %q; want the time, %d values and %q", len(head), head[len(head)-1], len(before.Params), logdata.GapColumn)
+	}
+	for i, r := range rows {
+		if len(r) != len(head) {
+			t.Fatalf("row %d has %d fields, the heading %d: part of a reading", i, len(r), len(head))
+		}
+	}
+	values := func(r []string) string { return strings.Join(r[1:len(r)-1], ",") }
+	old, fresh := values(rows[0]), values(rows[len(rows)-1])
+	if old == fresh {
+		t.Fatal("the two connections read the same values; the test cannot tell them apart")
+	}
+	gapAt := -1
+	for i, r := range rows {
+		if r[len(r)-1] == "1" {
+			if gapAt >= 0 {
+				t.Fatalf("the file marks a gap at rows %d and %d, want one", gapAt, i)
+			}
+			gapAt = i
+		}
+	}
+	if gapAt < 3 {
+		t.Fatalf("the gap is marked at row %d; at least 3 readings were recorded before the link was lost", gapAt)
+	}
+	for i, r := range rows {
+		want, which := old, "the first connection"
+		if i >= gapAt {
+			want, which = fresh, "the second connection"
+		}
+		if got := values(r); got != want {
+			t.Fatalf("row %d (gap at row %d) is not a whole reading from %s:\n got  %s\n want %s", i, gapAt, which, got, want)
+		}
 	}
 }
