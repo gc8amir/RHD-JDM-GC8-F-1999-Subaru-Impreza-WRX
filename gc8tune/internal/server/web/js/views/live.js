@@ -183,7 +183,7 @@ export default {
       return h('div', { class: 'notice ' + kind, style: { marginTop: '10px' } }, icon(kind), h('div', null,
         h('div', { text: r.note }),
         r.results && r.results.length ? h('ul', { class: 'small', style: { margin: '6px 0 0' } }, r.results.map((x) => h('li', null,
-          h('b', { text: x.port }), ': ', x.answered ? `the ECU answered (firmware id ${x.romId})` : x.note))) : null));
+          h('b', { text: x.port }), ': ', x.answered ? `the ECU answered (firmware id ${x.romId})${x.note ? '; ' + x.note : ''}` : x.note))) : null));
     }
 
     function retryText(s) {

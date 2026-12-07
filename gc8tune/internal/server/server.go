@@ -55,6 +55,7 @@ type Config struct {
 	WebDir         string                              // serve the page from this folder instead of the built-in copy (for working on the page)
 	ListPorts      func() []string                     // lists the serial ports; nil for the machine's own
 	ProbeWait      time.Duration                       // how long "Find the tuner" waits for one port; 0 for 20 s
+	ProbeCloseWait time.Duration                       // how long it waits for a port it opened to be closed again; 0 for 5 s
 	RetryDelays    []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
 	HoldFor        time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
 }

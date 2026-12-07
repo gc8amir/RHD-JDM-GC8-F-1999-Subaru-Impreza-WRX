@@ -2,8 +2,10 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -277,5 +279,105 @@ func TestASearchThatHasReportedSendsNoSecondRequest(t *testing.T) {
 	}
 	if sent, _ := p.sent(); len(sent) != 1 || sent[0] != 0xbf {
 		t.Errorf("requests sent to a port the search had reported on: %x, want the one identify request that was out", sent)
+	}
+}
+
+// closeGatedPort is a port that the test decides when to let close, and
+// that cannot be opened again before it has.
+type closeGatedPort struct {
+	*ssm.SimECU
+	began   chan struct{}
+	release chan struct{}
+	inUse   *atomic.Bool
+}
+
+func (p *closeGatedPort) Close() error {
+	close(p.began)
+	<-p.release
+	p.inUse.Store(false)
+	return p.SimECU.Close()
+}
+
+// The port the search names can be opened at once: the search has closed
+// its own handle before it reports. (Codex's reproduction from its review of
+// the reconnect code, companion repository 9d32698.)
+func TestIndependentFoundPortIsAvailableWhenSearchReturns(t *testing.T) {
+	var opened atomic.Int32
+	var inUse atomic.Bool
+	probe := &closeGatedPort{SimECU: ssm.NewSimECU(), began: make(chan struct{}), release: make(chan struct{}), inUse: &inUse}
+	release := sync.OnceFunc(func() { close(probe.release) })
+	defer release()
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ListPorts = func() []string { return []string{"COM7"} }
+		cfg.ProbeWait = 2 * time.Second
+		cfg.OpenPort = func(name string) (ssm.Port, error) {
+			if inUse.Load() {
+				return nil, fmt.Errorf("%s is already open", name)
+			}
+			if opened.Add(1) == 1 {
+				inUse.Store(true)
+				return probe, nil
+			}
+			return ssm.NewSimECU(), nil
+		}
+	})
+	// A search is allowed to await closure. Release the artificial stall even
+	// with the fix in place so that the test cannot deadlock.
+	var deadline = time.AfterFunc(400*time.Millisecond, release)
+	defer deadline.Stop()
+	var reply findReply
+	a.must("POST", "/api/live/find", nil, &reply)
+	if reply.Found != "COM7" {
+		t.Fatalf("expected COM7, got %+v", reply)
+	}
+	wasHeld := inUse.Load()
+	a.must("POST", "/api/live/connect", map[string]any{"port": reply.Found}, nil)
+	atFirst := waitHold(t, a, time.Second, "first connection", func(st holdStatus) bool { return st.State == "on" || st.State == "off" && st.Error != "" })
+	t.Logf("after discovery: port exclusively held=%v, immediate Connect=%s, message=%s", wasHeld, atFirst.State, atFirst.Error)
+	release()
+	if !within(time.Second, func() bool { return !inUse.Load() }) {
+		t.Fatal("late close never completed")
+	}
+	connectAndWait(t, a, "COM7")
+	if atFirst.State != "on" {
+		t.Fatal("search handed back a port that it still held; manual retry after closure succeeded")
+	}
+}
+
+// A port the search cannot get closed again does not hold the search up
+// for good: after the wait it is listed as still held, and the screen is
+// told what that means for Connect.
+func TestASearchReportsAPortItCouldNotCloseAsHeld(t *testing.T) {
+	probe := &closeGatedPort{SimECU: ssm.NewSimECU(), began: make(chan struct{}), release: make(chan struct{}), inUse: new(atomic.Bool)}
+	defer close(probe.release)
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ListPorts = func() []string { return []string{"COM7"} }
+		cfg.ProbeWait = 2 * time.Second
+		cfg.ProbeCloseWait = 200 * time.Millisecond
+		cfg.OpenPort = func(string) (ssm.Port, error) { return probe, nil }
+	})
+	var reply struct {
+		Results []struct {
+			Port     string `json:"port"`
+			Answered bool   `json:"answered"`
+			Held     bool   `json:"held"`
+			Note     string `json:"note"`
+		} `json:"results"`
+		Found string `json:"found"`
+		Note  string `json:"note"`
+	}
+	start := time.Now()
+	a.must("POST", "/api/live/find", nil, &reply)
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Errorf("the search took %v over a port that does not close; it waits 200 ms for that", took)
+	}
+	if reply.Found != "COM7" || len(reply.Results) != 1 || !reply.Results[0].Answered || !reply.Results[0].Held {
+		t.Fatalf("a port that answered and does not close was reported as %+v", reply)
+	}
+	if !strings.Contains(reply.Results[0].Note, "had not got this port closed again") {
+		t.Errorf("the port's line does not say that it is still held: %q", reply.Results[0].Note)
+	}
+	if !strings.Contains(reply.Note, "If Connect says the port is in use") {
+		t.Errorf("the result does not say what that means for Connect: %q", reply.Note)
 	}
 }

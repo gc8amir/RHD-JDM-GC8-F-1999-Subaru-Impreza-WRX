@@ -17,6 +17,11 @@ import (
 // try to reach it first, which can take this long.
 const defaultProbeWait = 20 * time.Second
 
+// defaultProbeCloseWait is how long the search waits for a port it opened
+// to be closed again before it reports on it. Until the port is closed,
+// Connect cannot open it.
+const defaultProbeCloseWait = 5 * time.Second
+
 // probeResult is what one port did when it was asked to identify the ECU.
 type probeResult struct {
 	Port     string `json:"port"`
@@ -24,6 +29,9 @@ type probeResult struct {
 	ROMID    string `json:"romId,omitempty"`
 	SSMID    string `json:"ssmId,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// Held is set when the search opened the port and had not got it
+	// closed again when it reported.
+	Held bool `json:"held,omitempty"`
 }
 
 type findAnswer struct {
@@ -63,18 +71,24 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	if wait <= 0 {
 		wait = defaultProbeWait
 	}
+	closeWait := sv.cfg.ProbeCloseWait
+	if closeWait <= 0 {
+		closeWait = defaultProbeCloseWait
+	}
 	results := make(chan probeResult, len(names))
 	for _, n := range names {
-		go func(name string) { results <- sv.probe(name, wait) }(n)
+		go func(name string) { results <- sv.probe(name, wait, closeWait) }(n)
 	}
 	for range names {
 		out.Results = append(out.Results, <-results)
 	}
 	sort.Slice(out.Results, func(i, j int) bool { return out.Results[i].Port < out.Results[j].Port })
 	var answered []string
+	held := map[string]bool{}
 	for _, r := range out.Results {
 		if r.Answered {
 			answered = append(answered, r.Port)
+			held[r.Port] = r.Held
 		}
 	}
 	switch len(answered) {
@@ -83,6 +97,9 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	case 1:
 		out.Found = answered[0]
 		out.Note = fmt.Sprintf("The ECU answered on %s. It is chosen, and remembered for next time.", out.Found)
+		if held[out.Found] {
+			out.Note += fmt.Sprintf(" The search had not got the port closed again after %.0f s. If Connect says the port is in use, wait a moment and connect again.", closeWait.Seconds())
+		}
 		sv.rememberPort(out.Found)
 	default:
 		out.Note = fmt.Sprintf("An ECU answered on more than one port (%s). Choose the one you mean.", strings.Join(answered, ", "))
@@ -124,15 +141,19 @@ func (p gatedPort) Write(b []byte) (int, error) {
 // probe opens one port, asks for the identification and closes the port.
 // A port that has not answered within wait is reported as such, and from
 // then on nothing more is sent to it: one that opens only later is closed
-// without a request.
-func (sv *Server) probe(name string, wait time.Duration) probeResult {
+// without a request. A port that did open in time is reported once it is
+// closed again, so that Connect finds it free; one that has not closed
+// within closeWait is reported as still held.
+func (sv *Server) probe(name string, wait, closeWait time.Duration) probeResult {
 	type got struct {
 		info *ssm.ECUInfo
 		err  error
 	}
 	gate := &probeGate{}
 	ch := make(chan got, 1)
+	released := make(chan struct{}) // closed when the port is closed again, or could not be opened
 	go func() {
+		defer close(released)
 		p, err := sv.cfg.OpenPort(name)
 		if err != nil {
 			ch <- got{err: fmt.Errorf("could not be opened: %v", err)}
@@ -156,6 +177,17 @@ func (sv *Server) probe(name string, wait time.Duration) probeResult {
 			r.Note = "opened, but nothing answered (the tuner's incoming port does this, and so does any port with no ECU behind it)"
 		default:
 			r.Note = g.err.Error()
+		}
+		t := time.NewTimer(closeWait)
+		defer t.Stop()
+		select {
+		case <-released:
+		case <-t.C:
+			r.Held = true
+			if r.Note != "" {
+				r.Note += "; "
+			}
+			r.Note += fmt.Sprintf("the search had not got this port closed again after %.0f s, and until it is closed no program can open it", closeWait.Seconds())
 		}
 		return r
 	case <-time.After(wait):
