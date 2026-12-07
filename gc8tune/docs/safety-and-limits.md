@@ -81,7 +81,7 @@ Short version:
 
 **The live link**
 
-- The program sends two kinds of request: identify, and read addresses. The code has no request that writes memory, clears codes or starts a flash. "Find the tuner" sends only the identify request, at most twice to each serial port, and only while the link is off; bringing a lost link back sends what Connect sends.
+- The program sends two kinds of request: identify, and read addresses. The code has no request that writes memory, clears codes or starts a flash. "Find the tuner" sends only the identify request, at most twice to each serial port, and only while the link is off; once it has listed a port as not having answered, it sends nothing more to that port, also when the port opens later; bringing a lost link back sends what Connect sends.
 - An answer whose checksum is wrong is not taken as a reading. It is asked for again at once, up to two more times; bytes that do not belong to an answer are skipped.
 - What the live link remembers between runs (the port the ECU last answered on, and the values chosen for each ECU by its firmware id) is kept in `live-settings.json` in the data folder. It decides only which port is offered first and which values are read; nothing from the simulated car is kept.
 - The ROM id the ECU reports is compared with the tune that is open as the current tune, and a mismatch is shown. The comparison follows the open tune: a tune opened while the link is up, in place of another one or where none was open, is compared as soon as it is open.

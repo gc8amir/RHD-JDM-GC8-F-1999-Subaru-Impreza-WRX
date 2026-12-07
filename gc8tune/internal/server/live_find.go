@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gc8tune/internal/ssm"
@@ -89,14 +90,47 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	return out, nil
 }
 
+// A probeGate takes back a search's leave to send. Once the search has
+// reported on a port it sends nothing more to it: a request that was going
+// out at that moment may still go out, none begins after it.
+type probeGate struct{ state atomic.Int32 }
+
+const (
+	gateIdle    = iota // nothing is being sent
+	gateSending        // a request is going out
+	gateShut           // the search has reported: nothing more is sent
+)
+
+func (g *probeGate) shut() { g.state.Store(gateShut) }
+
+// errSearchOver is what a request gets that comes too late.
+var errSearchOver = errors.New("the search had already reported on this port")
+
+// gatedPort is a port that sends only while its gate lets it.
+type gatedPort struct {
+	ssm.Port
+	gate *probeGate
+}
+
+func (p gatedPort) Write(b []byte) (int, error) {
+	if !p.gate.state.CompareAndSwap(gateIdle, gateSending) {
+		return 0, errSearchOver
+	}
+	// A gate shut meanwhile stays shut.
+	defer p.gate.state.CompareAndSwap(gateSending, gateIdle)
+	return p.Port.Write(b)
+}
+
 // probe opens one port, asks for the identification and closes the port.
-// A port that has not answered within wait is reported as such; it is
-// closed when its opening or its request comes back.
+// A port that has not answered within wait is reported as such, and from
+// then on nothing more is sent to it: one that opens only later is closed
+// without a request.
 func (sv *Server) probe(name string, wait time.Duration) probeResult {
 	type got struct {
 		info *ssm.ECUInfo
 		err  error
 	}
+	gate := &probeGate{}
 	ch := make(chan got, 1)
 	go func() {
 		p, err := sv.cfg.OpenPort(name)
@@ -105,7 +139,7 @@ func (sv *Server) probe(name string, wait time.Duration) probeResult {
 			return
 		}
 		defer p.Close()
-		c := ssm.NewClient(p)
+		c := ssm.NewClient(gatedPort{Port: p, gate: gate})
 		c.Retries = 1
 		info, err := c.Init()
 		ch <- got{info: info, err: err}
@@ -125,7 +159,8 @@ func (sv *Server) probe(name string, wait time.Duration) probeResult {
 		}
 		return r
 	case <-time.After(wait):
-		return probeResult{Port: name, Note: fmt.Sprintf("no answer within %.0f s (a Bluetooth port whose device is out of reach can take this long to open); it is closed as soon as it lets go", wait.Seconds())}
+		gate.shut()
+		return probeResult{Port: name, Note: fmt.Sprintf("no answer within %.0f s (a Bluetooth port whose device is out of reach can take this long to open); nothing more is sent to it, and it is closed as soon as it lets go", wait.Seconds())}
 	}
 }
 

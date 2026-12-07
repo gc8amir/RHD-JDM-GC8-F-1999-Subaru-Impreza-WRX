@@ -211,3 +211,71 @@ func TestFindTheTunerIsRefusedWhileConnected(t *testing.T) {
 	}
 	waitForPolls(t, a, 2)
 }
+
+// A port that opens only after the search has reported is closed without a
+// request. (Codex's reproduction from its review of the reconnect code,
+// companion repository 9d32698, with its positive control.)
+func TestIndependentFindDoesNotWriteAfterReportingTimeout(t *testing.T) {
+	for _, delayed := range []bool{false, true} {
+		name := map[bool]string{false: "normal", true: "late_open"}[delayed]
+		t.Run(name, func(t *testing.T) {
+			p := &cmdPort{SimECU: ssm.NewSimECU()}
+			release := make(chan struct{})
+			a := newAppWith(t, func(cfg *Config) {
+				cfg.ListPorts = func() []string { return []string{"COM7"} }
+				cfg.ProbeWait = 100 * time.Millisecond
+				cfg.OpenPort = func(string) (ssm.Port, error) {
+					if delayed {
+						<-release
+					}
+					return p, nil
+				}
+			})
+			var reply findReply
+			a.must("POST", "/api/live/find", nil, &reply)
+			before, _ := p.sent()
+			close(release)
+			if !within(time.Second, func() bool { _, closed := p.sent(); return closed }) {
+				t.Fatal("returned handle was not closed")
+			}
+			after, _ := p.sent()
+			t.Logf("found=%q, commands before HTTP result=%x, after releasing opener=%x", reply.Found, before, after)
+			if delayed {
+				if reply.Found != "" || len(before) != 0 || len(after) != 0 {
+					t.Error("expired discovery sent a request after it returned")
+				}
+			} else if reply.Found != "COM7" || len(after) != 1 || after[0] != 0xbf {
+				t.Fatal("positive control failed")
+			}
+		})
+	}
+}
+
+// A port that opened in time but had not answered when the search reported
+// gets no second request: the one that was out stays the only one, and the
+// port is closed.
+func TestASearchThatHasReportedSendsNoSecondRequest(t *testing.T) {
+	p := &cmdPort{SimECU: ssm.NewSimECU()}
+	p.Mute = true
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ListPorts = func() []string { return []string{"COM7"} }
+		cfg.ProbeWait = 300 * time.Millisecond
+		cfg.OpenPort = func(string) (ssm.Port, error) { return p, nil }
+	})
+	var reply findReply
+	a.must("POST", "/api/live/find", nil, &reply)
+	if reply.Found != "" || len(reply.Results) != 1 || reply.Results[0].Answered {
+		t.Fatalf("a port that says nothing was reported as %+v", reply)
+	}
+	if !strings.Contains(reply.Results[0].Note, "nothing more is sent to it") {
+		t.Errorf("the note does not say that nothing more is sent: %q", reply.Results[0].Note)
+	}
+	// The request that was out is waited for (1.2 s); the second try the
+	// client would make then is refused, and the port is closed.
+	if !within(4*time.Second, func() bool { _, closed := p.sent(); return closed }) {
+		t.Fatal("the port was not closed")
+	}
+	if sent, _ := p.sent(); len(sent) != 1 || sent[0] != 0xbf {
+		t.Errorf("requests sent to a port the search had reported on: %x, want the one identify request that was out", sent)
+	}
+}
