@@ -78,7 +78,7 @@ func compareRecordingNames(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-func listRecordingPage(ctx context.Context, dir *os.Root, before, after string) (recordingPage, error) {
+func listRecordingPage(ctx context.Context, dir *os.Root, before, after, onOrBeforeDay string) (recordingPage, error) {
 	page := recordingPage{Recordings: []recordingFile{}}
 	stream, err := dir.Open(".")
 	if err != nil {
@@ -97,6 +97,11 @@ func listRecordingPage(ctx context.Context, dir *os.Root, before, after string) 
 		for _, e := range entries {
 			name := e.Name()
 			if !e.Type().IsRegular() || !finalRecordingName.MatchString(name) {
+				continue
+			}
+			// The recorder writes its local start date into the filename.
+			if onOrBeforeDay != "" && name[len("live_"):len("live_20060102")] > onOrBeforeDay {
+				hasNewer = true
 				continue
 			}
 			if before != "" && compareRecordingNames(name, before) >= 0 {
@@ -157,6 +162,10 @@ func listRecordingPage(ctx context.Context, dir *os.Root, before, after string) 
 		if hasOlder {
 			page.Older = items[len(items)-1].Name
 		}
+	} else if onOrBeforeDay != "" && hasNewer {
+		// No capture exists on or before this day. This exclusive cursor
+		// lets the same Newer action reach the first real captures after it.
+		page.Newer = "live_" + onOrBeforeDay + "-000000.csv"
 	}
 	return page, nil
 }
@@ -173,8 +182,21 @@ func recordingReadError(w http.ResponseWriter, err error) {
 }
 
 func (sv *Server) hRecordingHistory(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	if err := r.ParseForm(); err != nil {
+		fail(w, http.StatusBadRequest, "Use a valid recording history query.")
+		return
+	}
+	q := r.Form
 	before, after := q.Get("before"), q.Get("after")
+	var onOrBeforeDay string
+	if q.Has("onOrBefore") {
+		date, err := time.Parse(time.DateOnly, q.Get("onOrBefore"))
+		if err != nil || date.Year() < 1 || len(q["onOrBefore"]) != 1 || q.Has("before") || q.Has("after") {
+			fail(w, http.StatusBadRequest, "Use one recording date in YYYY-MM-DD format without a page boundary.")
+			return
+		}
+		onOrBeforeDay = date.Format("20060102")
+	}
 	if (before != "" && after != "") || (before != "" && !finalRecordingName.MatchString(before)) || (after != "" && !finalRecordingName.MatchString(after)) {
 		fail(w, http.StatusBadRequest, "Use one valid recording filename as the page boundary.")
 		return
@@ -189,7 +211,7 @@ func (sv *Server) hRecordingHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dir.Close()
-	page, err := listRecordingPage(r.Context(), dir, before, after)
+	page, err := listRecordingPage(r.Context(), dir, before, after, onOrBeforeDay)
 	if err != nil {
 		recordingReadError(w, err)
 		return

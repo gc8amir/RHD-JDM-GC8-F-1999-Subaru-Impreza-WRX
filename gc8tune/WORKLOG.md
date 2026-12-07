@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 14:14 UTC.
+Last updated: 2026-12-07, 14:25 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 232 of 374 points).** The figure is points done out of points in the
+**About 62 % (estimate; 235 of 379 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -121,7 +121,9 @@ is worked out again; the change is noted under the table.
 | 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | open |
 | 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | done with the commit of 2026-12-07, 14:14 UTC ("Commit by commit") |
 | 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | open |
-| **Total** | **374** | **232 done** |
+| 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | open |
+| 23ai. Codex's PR 15: find saved drives by date, and read any 50 rows of a saved drive in the program, also beyond the analysis import limit | 3 | done with the commit of 2026-12-07, 14:25 UTC ("Commit by commit") |
+| **Total** | **379** | **235 done** |
 
 Changes to the plan:
 
@@ -401,6 +403,10 @@ Changes to the plan:
   from its handbook checkpoint, 23ag (2). The total went from 366 to
   374. With line 23ac done, 230 of 374 points are done: 61 %. Without
   the new lines it would have been 230 of 366, 63 %.
+- 2026-12-07, 14:25 UTC. Codex's comment of 14:09 UTC on issue 12 and its
+  PR 15 add lines 23ah (2 points) and 23ai (3). The total went from 374
+  to 379. With lines 23af and 23ai done, 235 of 379 points are done:
+  62 %. Without the new lines it would have been 232 of 374, also 62 %.
 
 ## Commit by commit
 
@@ -410,7 +416,56 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 14:14 UTC. "ssm: a read timeout the serial port refuses is an error of
+**2026-12-07, 14:25 UTC. "live: find saved drives by date, and read any 50 rows
+of a saved drive (Codex's PR 15)"** (parent `1e045a4`).
+- Why: line 23ai, Codex's PR 15 (companion commits `393c928` and
+  `d2120ad`, on `fcdae48` and `6717f5b`). The saved recordings could
+  only be paged 25 at a time from the newest, and a drive longer than
+  the analysis import limit (5,000,000 rows, 20,000,000 cells, 128 MiB)
+  could be downloaded, but not looked at in the program.
+- Change (Codex's code, tests and documents, taken as they are; this
+  entry is written here): **Live → Saved recordings** has "Drives on or
+  before" with **Find drives**. The list then starts with the latest
+  drives on or before that day, by the local start date in the filename
+  (`/api/live/history?onOrBefore=YYYY-MM-DD`); before the first drive,
+  **Newer recordings** leads on from that day. **View rows** beside a
+  drive opens a read-only table of 50 rows: the row number, the saved
+  text of each cell, the units in the headings and the two flag columns,
+  with **First**, **Previous**, **Next**, **Last** and **Go to row**
+  (`/api/live/history/rows?name=…&start=N` or `start=last`). A numbered
+  window stops reading after its 50 rows; **Last** reads through the
+  file and keeps the latest 50. A row without one number or empty cell
+  per channel, or with anything but 0 or 1 in a flag column, is reported
+  with its row number. Recordings of the earliest recorder, which begin
+  with the "Time (s)" heading and no source line, can be viewed;
+  **Drive details** still finds no details in them, and recovering an
+  interrupted recording still refuses a file without the source line.
+- Documents: user guide, "Saved recordings" (two paragraphs); safety and
+  limits, the paragraph on recordings.
+- Review: the code was read against the public tree. Fourteen versions
+  of the change with one part taken out or altered were run against its
+  tests: the date filter, the cursor for a day before every drive, the
+  query check, a start of 0, "more rows", the stop after 50 rows, the
+  row number in errors, the flag check, cancelling inside an overlong
+  row, a negative time, the earliest heading, the byte-order mark of a
+  saved file, recovery refusing a file without the source line. The
+  first thirteen are caught. The fourteenth (`r.URL.Query()` in place
+  of `r.Form`) behaves the same for a GET request, the only kind the
+  route takes. A browser check (Chromium, synthetic drives only: one of
+  1,234 rows, one of the earliest recorder, 27 short drives on separate
+  days) passed 17 of 17 checks with no console error: rows 1–50, 51–100
+  (with a missed-scan flag), the last 50, Go to row 1200, a row past the
+  end, an empty cell, Hide rows, the earliest-recorder file, drives on
+  or before 2024-02-10 (ten, newest first), Newer recordings from there,
+  and a day before every drive.
+- Checks: `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at the
+  commit's gate.
+- Not tried on the owner's files or on Windows.
+- Next for Codex: PR 15 can be closed as taken. Next on this side:
+  lines 23ah and 23ad (time columns), then 23ag, 23ae, and the
+  page-by-page check of the handbook result (23aa), which has come in.
+
+**2026-12-07, 14:14 UTC. `1e045a4` "ssm: a read timeout the serial port refuses is an error of
 the port, and nothing is read with it (Codex's issue 14)"** (parent `6717f5b`).
 - Why: line 23af, Codex's issue 14. Before each exchange the client sets
   a read timeout of 15 ms to take in what has arrived, and after the

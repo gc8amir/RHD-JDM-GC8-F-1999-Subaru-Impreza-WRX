@@ -77,39 +77,54 @@ func ReadDriveDetails(src io.Reader) (*DriveDetails, error) {
 // CSV heading, returning the exact byte count for torn-tail recovery. The
 // caller continues reading complete scan lines from the same buffered reader.
 func ReadRecordingHeading(r *bufio.Reader) (*DriveDetails, int, int64, error) {
+	details, columns, size, err := readRecordingColumns(r, false)
+	return details, len(columns), size, err
+}
+
+// ReadSavedRecordingColumns reads the headings for browsing finalized drives.
+// The earliest recorder began immediately with Time (s). Only this display
+// path accepts those files; journal recovery and metadata keep their rules.
+func ReadSavedRecordingColumns(r *bufio.Reader) ([]string, error) {
+	if prefix, _ := r.Peek(3); bytes.Equal(prefix, []byte{0xef, 0xbb, 0xbf}) {
+		_, _ = r.Discard(3)
+	}
+	_, fields, _, err := readRecordingColumns(r, true)
+	return fields, err
+}
+
+func readRecordingColumns(r *bufio.Reader, allowLegacy bool) (*DriveDetails, []string, int64, error) {
 	line, err := recordingHeaderLine(r)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("incomplete SSM source header: %w", err)
+		return nil, nil, 0, fmt.Errorf("incomplete SSM source header: %w", err)
+	}
+	if allowLegacy && bytes.HasPrefix(line, []byte("Time (s),")) {
+		fields, err := recordingFields(line)
+		return nil, fields, int64(len(line)), err
 	}
 	if strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r") != ssmMarker {
-		return nil, 0, 0, errors.New("unrecognized SSM source header")
+		return nil, nil, 0, errors.New("unrecognized SSM source header")
 	}
 	size := int64(len(line))
 	line, err = recordingHeaderLine(r)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("incomplete recording header: %w", err)
+		return nil, nil, 0, fmt.Errorf("incomplete recording header: %w", err)
 	}
 	size += int64(len(line))
 	var details *DriveDetails
 	if payload, ok := bytes.CutPrefix(line, []byte(driveDetailsPrefix)); ok {
 		details = &DriveDetails{}
 		if err := json.Unmarshal(payload, details); err != nil {
-			return nil, 0, 0, fmt.Errorf("invalid drive details: %w", err)
+			return nil, nil, 0, fmt.Errorf("invalid drive details: %w", err)
 		}
 		line, err = recordingHeaderLine(r)
 		if err != nil {
-			return nil, 0, 0, fmt.Errorf("incomplete channel header: %w", err)
+			return nil, nil, 0, fmt.Errorf("incomplete channel header: %w", err)
 		}
 		size += int64(len(line))
 	}
-	// The original journal inspector used a 128 KiB buffer for this physical
-	// channel heading. Its labels come from the recorder, never user input.
-	if len(line) > 128<<10 {
-		return nil, 0, 0, errors.New("recording channel header is too long")
-	}
-	fields, err := csv.NewReader(bytes.NewReader(line)).Read()
-	if err != nil || len(fields) < 2 || fields[0] != "Time (s)" {
-		return nil, 0, 0, errors.New("invalid recording channel header")
+	fields, err := recordingFields(line)
+	if err != nil {
+		return nil, nil, 0, err
 	}
 	if details != nil {
 		channels := len(fields) - 1
@@ -123,14 +138,27 @@ func ReadRecordingHeading(r *bufio.Reader) (*DriveDetails, int, int64, error) {
 		}
 		for _, field := range fields[1 : channels+1] {
 			if field == MissedScanColumn || field == GapColumn || field == BoundaryColumn {
-				return nil, 0, 0, errors.New("misplaced or repeated recording marker column")
+				return nil, nil, 0, errors.New("misplaced or repeated recording marker column")
 			}
 		}
 		if err := details.validate(channels); err != nil {
-			return nil, 0, 0, err
+			return nil, nil, 0, err
 		}
 	}
-	return details, len(fields), size, nil
+	return details, fields, size, nil
+}
+
+func recordingFields(line []byte) ([]string, error) {
+	// The original journal inspector used a 128 KiB buffer for this physical
+	// channel heading. Its labels come from the recorder, never user input.
+	if len(line) > 128<<10 {
+		return nil, errors.New("recording channel header is too long")
+	}
+	fields, err := csv.NewReader(bytes.NewReader(line)).Read()
+	if err != nil || len(fields) < 2 || fields[0] != "Time (s)" {
+		return nil, errors.New("invalid recording channel header")
+	}
+	return fields, nil
 }
 
 func recordingHeaderLine(r *bufio.Reader) ([]byte, error) {

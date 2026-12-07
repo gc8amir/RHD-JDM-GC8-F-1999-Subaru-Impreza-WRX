@@ -3,10 +3,11 @@ import * as api from './api.js';
 import { compareSHA256 } from './checksum.js';
 import { add, clear, fmtBytes, h } from './util.js';
 import { driveDetailsView } from './drive-details.js';
+import { viewRowsButton } from './recording-rows.js';
 
 function recordingRow(file, signal) {
-  const result = h('div');
-  const detailsPanel = h('div', { hidden: true });
+  const result = h('div', { 'aria-live': 'polite' });
+  const detailsPanel = h('div', { hidden: true, 'aria-live': 'polite' });
   const detailsButton = h('button', { class: 'small quiet', text: 'Drive details', 'aria-expanded': 'false',
     on: { click: async () => {
       detailsPanel.hidden = !detailsPanel.hidden;
@@ -51,14 +52,21 @@ function recordingRow(file, signal) {
     download: file.name, 'aria-label': 'Download ' + file.name });
   return h('tr', null,
     h('td', { text: file.name }), h('td', { text: new Date(file.modified).toLocaleString() }),
-    h('td', { text: fmtBytes(file.bytes) }), h('td', null, h('div', { class: 'row' }, download, detailsButton, button), detailsPanel, result));
+    h('td', { text: fmtBytes(file.bytes) }), h('td', null,
+      h('div', { class: 'row' }, download, viewRowsButton(file.name, signal), detailsButton, button), detailsPanel, result));
 }
 
 export function recordingHistory() {
   const panel = h('section', { class: 'card', 'aria-label': 'Saved recordings' });
-  const content = h('div', { 'aria-live': 'polite' });
+  const content = h('div');
   const refresh = h('button', { class: 'small quiet', text: 'Refresh', on: { click: () => load() } });
-  add(panel, [h('div', { class: 'row' }, h('h2', { text: 'Saved recordings' }), refresh), content]);
+  const day = h('input', { type: 'date', required: true, max: '9999-12-31' });
+  const find = h('form', { class: 'row', on: { submit: (event) => {
+    event.preventDefault();
+    load('onOrBefore', day.value);
+  } } }, h('label', null, 'Drives on or before ', day),
+  h('button', { type: 'submit', class: 'small', text: 'Find drives' }));
+  add(panel, [h('div', { class: 'row' }, h('h2', { text: 'Saved recordings' }), refresh), find, content]);
   let requests;
   let firstPage = true;
 
@@ -70,13 +78,17 @@ export function recordingHistory() {
     const query = direction ? '?' + new URLSearchParams({ [direction]: name }).toString() : '';
     refresh.disabled = true;
     clear(content);
-    add(content, [h('p', { class: 'small muted', text: 'Loading saved recordings…' })]);
+    add(content, [h('p', { class: 'small muted', role: 'status', text: 'Loading saved recordings…' })]);
     try {
       const page = await api.get('/api/live/history' + query, signal);
       if (signal.aborted) return;
       clear(content);
       if (!page.recordings.length) {
-        add(content, [h('p', { class: 'small muted', text: direction ? 'This page has no saved recordings. Refresh to see the latest files.' : 'No recordings have been saved to disk.' })]);
+        const message = direction === 'onOrBefore' ? 'No saved drives on or before ' + name + '.'
+          : direction ? 'This page has no saved recordings. Refresh to see the latest files.' : 'No recordings have been saved to disk.';
+        add(content, [h('p', { class: 'small muted', role: 'status', text: message })]);
+        if (page.newer) add(content, [h('button', { class: 'small', text: 'Newer recordings',
+          on: { click: () => load('after', page.newer) } })]);
         return;
       }
       add(content, [
@@ -87,11 +99,11 @@ export function recordingHistory() {
           page.newer ? h('button', { class: 'small', text: 'Newer recordings', on: { click: () => load('after', page.newer) } }) : null,
           page.older ? h('button', { class: 'small', text: 'Older recordings', on: { click: () => load('before', page.older) } }) : null),
       ]);
-      firstPage = !page.newer;
+      firstPage = direction !== 'onOrBefore' && !page.newer;
     } catch (err) {
       if (signal.aborted) return;
       clear(content);
-      add(content, [h('p', { class: 'notice', text: err.message })]);
+      add(content, [h('p', { class: 'notice', role: 'alert', text: err.message })]);
     } finally {
       if (!signal.aborted) refresh.disabled = false;
     }

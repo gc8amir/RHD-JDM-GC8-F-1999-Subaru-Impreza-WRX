@@ -299,6 +299,7 @@ func (sv *Server) routes() {
 	get("/api/live/history", sv.hRecordingHistory)
 	get("/api/live/history/download", sv.hRecordingDownload)
 	get("/api/live/history/details", sv.hRecordingDetails)
+	get("/api/live/history/rows", sv.hRecordingRows)
 	get("/api/live/history/sha256", sv.hRecordingSHA256)
 	get("/api/live/codes", sv.hCodes)
 	get("/api/live/stream", sv.hStream)
