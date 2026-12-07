@@ -52,6 +52,10 @@ type Config struct {
 	ReadWait      time.Duration                       // how long a file of the watched folder may take to read
 	ReadFile      func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
 	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
+	ListPorts     func() []string                     // lists the serial ports; nil for the machine's own
+	ProbeWait     time.Duration                       // how long "Find the tuner" waits for one port; 0 for 20 s
+	RetryDelays   []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
+	HoldFor       time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
 }
 
 // Server is the application.
@@ -78,6 +82,12 @@ type Server struct {
 	columns     map[string]columnSetting
 	columnsRev  int
 	columnsNote string
+	// liveSet is what the live link remembers between runs, and liveSetNote
+	// says when it could not be read or written. Both are guarded by setMu.
+	// See live_settings.go.
+	setMu       sync.Mutex
+	liveSet     liveSettings
+	liveSetNote string
 	done        chan struct{}
 	mux         *http.ServeMux
 }
@@ -115,6 +125,10 @@ func New(cfg Config) (*Server, error) {
 	if sv.columns, err = loadColumns(filepath.Join(cfg.DataDir, columnsFile)); err != nil {
 		sv.columnsNote = fmt.Sprintf("What columns of logs were set to by hand could not be read from the data folder (%v), so no column is set by hand now. Setting one writes the file anew.", err)
 		log.Printf("column settings not read: %v", err)
+	}
+	if sv.liveSet, err = loadLiveSettings(filepath.Join(cfg.DataDir, liveSettingsFile)); err != nil {
+		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for each ECU) could not be read from the data folder (%v). It starts afresh, and the file is written anew when something is remembered.", err)
+		log.Printf("live settings not read: %v", err)
 	}
 	sv.routes()
 	go sv.watchLoop()
@@ -252,8 +266,10 @@ func (sv *Server) routes() {
 	post("/api/watch", sv.hWatchSet)
 	post("/api/watch/import", sv.hWatchImport)
 	get("/api/live/ports", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ports": listPorts(), "params": allParams()})
+		mem, note := sv.liveMemory()
+		writeJSON(w, 200, map[string]any{"ports": sv.listPorts(), "params": allParams(), "last": mem.LastPort, "note": note})
 	})
+	post("/api/live/find", sv.hFind)
 	get("/api/live/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, sv.live.status()) })
 	post("/api/live/connect", sv.hConnect)
 	post("/api/live/disconnect", func(w http.ResponseWriter, r *http.Request) {

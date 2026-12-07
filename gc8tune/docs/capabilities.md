@@ -81,7 +81,9 @@ Every suggestion shows its evidence and is applied only when you accept it.
 |---|---|---|
 | Logging → Start / Stop: live values and a CSV log | Reduced | **Live** screen through the tuner's 'Outgoing' serial port. Read-only, about four or five readings per second, tested only against a simulated ECU |
 | Channels that need the vendor's knowledge of this ECU's memory (boost target, wastegate correction, advance multiplier, fine learning, load and others) | From its log files | The live link here reads the standard diagnostic values only. Record with projectLAMBDA when an analysis needs the others; this program opens those logs |
-| Logging profiles | Simplified | A tick list on the Live screen, not saved between runs |
+| Logging profiles | Simplified | The values ticked on the Live screen are remembered for each ECU, by its firmware id, and read again at the next connect, also after a restart. One choice per ECU, without names |
+| Reconnecting by itself when logging is interrupted | Yes | A Bluetooth link that drops is tried again on the same port for up to 5 minutes; a running recording goes on, with a marked gap. Untested on the real tuner |
+| Finding the tuner's port | Extra | "Find the tuner" asks every serial port to identify the ECU and remembers the one that answered (projectLAMBDA's own logs show it reaching the tuner through a Windows Bluetooth socket, not a COM port) |
 | Auxiliary logger (wideband controllers on a second port) | No | A wideband column in a log file is recognised and used |
 | Trouble codes: view | Yes | Decoded where the ECU reports a code layout the program knows; meanings unverified for this ECU |
 | Logging → Reset ECU (clears codes and learned values) | No | Left to projectLAMBDA |

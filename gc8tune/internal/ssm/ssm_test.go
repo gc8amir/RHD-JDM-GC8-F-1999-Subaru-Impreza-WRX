@@ -315,3 +315,55 @@ func TestSimCar(t *testing.T) {
 		t.Errorf("non-read requests: %d", e.Refused)
 	}
 }
+
+// A damaged answer is asked for again at once, not after the time an
+// answer is given has run out: on the owner's noisy line that wait made a
+// reading take seconds.
+func TestADamagedAnswerIsAskedForAgainAtOnce(t *testing.T) {
+	e := NewSimECU()
+	e.Echo = true
+	e.Mem[0x0E], e.Mem[0x0F] = 0x1F, 0x40
+	c := client(e)
+	plan, err := NewPlan([]Param{Params[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Garble = 2 // two damaged answers in a row
+	began := time.Now()
+	v, err := c.Poll(plan)
+	if err != nil || v[0] != 2000 {
+		t.Fatalf("poll after two damaged answers: %v, %v", v, err)
+	}
+	if took := time.Since(began); took > c.Timeout/2 {
+		t.Errorf("the reading took %s after two damaged answers; the wait for an answer (%s) was waited out", took, c.Timeout)
+	}
+	// Three in a row with two retries: said as damaged, not as silence.
+	e.Garble = 3
+	if _, err := c.Poll(plan); err != ErrDamaged {
+		t.Errorf("three damaged answers: err = %v, want ErrDamaged", err)
+	}
+}
+
+func TestDamagedAnswerIsOnlyAWholeFrameFromTheECU(t *testing.T) {
+	good := []byte{0x80, 0xF0, 0x10, 0x02, 0xE8, 0x05}
+	good = append(good, checksum(good))
+	bad := append([]byte(nil), good...)
+	bad[6] ^= 0x55
+	echo := append([]byte(nil), bad...)
+	echo[1], echo[2] = 0x10, 0xF0
+	for _, tc := range []struct {
+		name string
+		b    []byte
+		want bool
+	}{
+		{"good", good, false},
+		{"damaged", bad, true},
+		{"damaged, not all there yet", bad[:5], false},
+		{"our own echo", echo, false},
+		{"noise first", append([]byte{0x13}, bad...), false},
+	} {
+		if got := damagedAnswer(tc.b); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

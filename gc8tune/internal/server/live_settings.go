@@ -1,0 +1,250 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gc8tune/internal/ssm"
+)
+
+// liveSettingsFile is the file in the data folder that keeps what the live
+// link remembers between runs: the port the tuner last answered on, and the
+// values chosen for each ECU (by the firmware id it reports). projectLAMBDA
+// keeps "logging profiles" tied to an ECU id in the same spirit; nothing of
+// its files is read or written here.
+const liveSettingsFile = "live-settings.json"
+
+// maxProfiles bounds the number of ECUs whose choice is kept. This program
+// is for one car; a handful is plenty.
+const maxProfiles = 50
+
+type liveSettings struct {
+	LastPort string              `json:"lastPort,omitempty"`
+	Profiles map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values chosen
+}
+
+// loadLiveSettings reads what an earlier run kept. A file that is not there
+// is no settings; one that cannot be read is said so and left as it is until
+// something is remembered again.
+func loadLiveSettings(path string) (liveSettings, error) {
+	out := liveSettings{Profiles: map[string][]string{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	var disk liveSettings
+	if err := json.Unmarshal(data, &disk); err != nil {
+		return out, fmt.Errorf("%s does not hold what this program wrote there (%v)", filepath.Base(path), err)
+	}
+	out.LastPort = strings.TrimSpace(disk.LastPort)
+	known := map[string]bool{}
+	for _, p := range ssm.Params {
+		known[p.ID] = true
+	}
+	for rom, ids := range disk.Profiles {
+		rom = strings.ToUpper(strings.TrimSpace(rom))
+		var keep []string
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if known[id] && !seen[id] {
+				keep = append(keep, id)
+				seen[id] = true
+			}
+		}
+		if rom == "" || len(keep) == 0 || len(out.Profiles) >= maxProfiles {
+			continue
+		}
+		out.Profiles[rom] = keep
+	}
+	return out, nil
+}
+
+// saveLiveSettings writes the settings to the data folder: to a file beside
+// the one that is kept, which then takes its place, so that a write that
+// fails half way leaves the settings of before. The caller holds setMu.
+func (sv *Server) saveLiveSettings() error {
+	data, err := json.MarshalIndent(sv.liveSet, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(sv.cfg.DataDir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(sv.cfg.DataDir, liveSettingsFile)
+	tmp, err := os.CreateTemp(sv.cfg.DataDir, liveSettingsFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = writeTo(tmp, append(data, '\n'))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// changeLiveSettings applies change to the settings and writes them. A
+// change that changes nothing writes nothing. A failed write is noted (the
+// settings still hold until the program ends) and logged.
+func (sv *Server) changeLiveSettings(change func(s *liveSettings) bool) {
+	sv.setMu.Lock()
+	defer sv.setMu.Unlock()
+	if sv.liveSet.Profiles == nil {
+		sv.liveSet.Profiles = map[string][]string{}
+	}
+	if !change(&sv.liveSet) {
+		return
+	}
+	if err := sv.saveLiveSettings(); err != nil {
+		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for this ECU) could not be written to %s (%v). It holds until the program ends.", filepath.Join(sv.cfg.DataDir, liveSettingsFile), err)
+		log.Printf("live settings not written: %v", err)
+		return
+	}
+	sv.liveSetNote = ""
+}
+
+// rememberPort keeps the port a real ECU answered on.
+func (sv *Server) rememberPort(port string) {
+	if port == "" || port == SimPort {
+		return
+	}
+	sv.changeLiveSettings(func(s *liveSettings) bool {
+		if s.LastPort == port {
+			return false
+		}
+		s.LastPort = port
+		return true
+	})
+}
+
+// rememberChoice keeps the values chosen for the ECU with this firmware id;
+// with no values it forgets the choice.
+func (sv *Server) rememberChoice(rom string, ids []string) {
+	rom = strings.ToUpper(strings.TrimSpace(rom))
+	if rom == "" {
+		return
+	}
+	sv.changeLiveSettings(func(s *liveSettings) bool {
+		old, had := s.Profiles[rom]
+		if len(ids) == 0 {
+			if !had {
+				return false
+			}
+			delete(s.Profiles, rom)
+			return true
+		}
+		if had && strings.Join(old, ",") == strings.Join(ids, ",") {
+			return false
+		}
+		if !had && len(s.Profiles) >= maxProfiles {
+			// The oldest cannot be told from the others; the one first in
+			// order goes, so that the newest choice is kept.
+			roms := make([]string, 0, len(s.Profiles))
+			for r := range s.Profiles {
+				roms = append(roms, r)
+			}
+			sort.Strings(roms)
+			delete(s.Profiles, roms[0])
+		}
+		s.Profiles[rom] = append([]string(nil), ids...)
+		return true
+	})
+}
+
+// liveMemory returns what the live link remembers, and a note when it could
+// not be read or written.
+func (sv *Server) liveMemory() (liveSettings, string) {
+	sv.setMu.Lock()
+	defer sv.setMu.Unlock()
+	out := liveSettings{LastPort: sv.liveSet.LastPort, Profiles: map[string][]string{}}
+	for rom, ids := range sv.liveSet.Profiles {
+		out.Profiles[rom] = append([]string(nil), ids...)
+	}
+	return out, sv.liveSetNote
+}
+
+// chooseValues picks what a new link reads from what the ECU offers (avail,
+// with unconfirmed values only when the owner asked for them). Values asked
+// for by id are read as asked. Without them the standard set is read, unless
+// a choice was kept for this ECU and the request does not ask for the
+// standard set. The note says where the choice came from when it is not the
+// one asked for or the standard set.
+func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen []ssm.Param, note string) {
+	byID := map[string]ssm.Param{}
+	for _, p := range avail {
+		byID[p.ID] = p
+	}
+	switch {
+	case len(req.Params) > 0:
+		want := map[string]bool{}
+		for _, id := range req.Params {
+			want[id] = true
+		}
+		for _, p := range avail {
+			if want[p.ID] {
+				chosen = append(chosen, p)
+			}
+		}
+		return chosen, ""
+	case !req.Standard && len(kept) > 0:
+		var missing []string
+		for _, id := range kept {
+			if p, ok := byID[id]; ok {
+				chosen = append(chosen, p)
+			} else {
+				missing = append(missing, id)
+			}
+		}
+		if len(chosen) > 0 {
+			note = "Reading the values chosen for this ECU last time. \"Back to the standard set\" forgets that choice."
+			if len(missing) > 0 {
+				note += fmt.Sprintf(" %d of them %s not offered now and %s left out: %s (unconfirmed values are switched off, or the ECU does not report them).", len(missing), plural3(len(missing), "is", "are"), plural3(len(missing), "is", "are"), names(missing))
+			}
+			return chosen, note
+		}
+		note = fmt.Sprintf("None of the values chosen for this ECU last time is offered now (%s), so the standard set is read.", names(missing))
+	}
+	for _, p := range avail {
+		if p.Core {
+			chosen = append(chosen, p)
+		}
+	}
+	return chosen, note
+}
+
+func plural3(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// names gives the names of the values with these ids.
+func names(ids []string) string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		name := id
+		for _, p := range ssm.Params {
+			if p.ID == id {
+				name = p.Name
+				break
+			}
+		}
+		out = append(out, name)
+	}
+	return strings.Join(out, ", ")
+}

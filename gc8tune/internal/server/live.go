@@ -49,10 +49,15 @@ type portInfo struct {
 
 // listPorts returns the serial ports of the machine. Bluetooth serial ports
 // look like any other COM port; Windows does not say through this interface
-// which of the tuner's two ports is the outgoing one.
-func listPorts() []portInfo {
+// which of the tuner's two ports is the outgoing one ("Find the tuner" asks
+// them, see live_find.go).
+func (sv *Server) listPorts() []portInfo {
 	var out []portInfo
-	if det, err := enumerator.GetDetailedPortsList(); err == nil {
+	if sv.cfg.ListPorts != nil {
+		for _, n := range sv.cfg.ListPorts() {
+			out = append(out, portInfo{Name: n})
+		}
+	} else if det, err := enumerator.GetDetailedPortsList(); err == nil {
 		for _, d := range det {
 			p := portInfo{Name: d.Name}
 			if d.IsUSB {
@@ -92,7 +97,7 @@ func paramView(p ssm.Param) liveParam {
 }
 
 type liveStatus struct {
-	State      string      `json:"state"` // off, connecting, on, silent
+	State      string      `json:"state"` // off, connecting, on, silent, reconnecting
 	Port       string      `json:"port"`
 	Sim        bool        `json:"sim"`
 	Error      string      `json:"error,omitempty"`
@@ -109,6 +114,16 @@ type liveStatus struct {
 	RecSamples int         `json:"recSamples"`
 	RecSeconds float64     `json:"recSeconds"`
 	CodeFormat bool        `json:"codeFormat"` // trouble codes can be decoded
+	// Reconnect says that the link reconnects by itself when its port
+	// fails or stops answering (see live_hold.go).
+	Reconnect bool `json:"reconnect,omitempty"`
+	// Retry says how reconnecting is going, while State is "reconnecting".
+	Retry *retryStatus `json:"retry,omitempty"`
+	// Restored counts the times the link came back by itself since Connect.
+	Restored int `json:"restored,omitempty"`
+	// Profile says where the values being read came from, when they were
+	// not the ones asked for or the standard set.
+	Profile string `json:"profile,omitempty"`
 	// LastRecording says what became of the recording that ended last,
 	// however it ended: by "Stop", with the link, or with a fault on it.
 	LastRecording *lastRecording `json:"lastRecording,omitempty"`
@@ -129,6 +144,11 @@ type recording struct {
 	t      []float64
 	cols   [][]float64
 	params []ssm.Param
+	// lostAt is when the link was lost while this recording ran, until a
+	// reading comes again; outages lists the stretches without readings
+	// that ended with the link back (see live_hold.go).
+	lostAt  time.Time
+	outages []outage
 }
 
 // wireLock is the lock of one link's port: one request on the wire at a time.
@@ -178,6 +198,11 @@ type live struct {
 	// compared with it whenever the status is read.
 	tuneROM  string
 	tuneOpen bool
+	// cur is what the link that is up, or being reconnected, was asked for
+	// and found: what reconnecting needs to bring the same link back.
+	cur *linkInfo
+	// restored counts the times the link came back by itself since Connect.
+	restored int
 }
 
 func newLive() *live {
@@ -240,6 +265,12 @@ type connectRequest struct {
 	Port       string   `json:"port"`
 	Params     []string `json:"params"`
 	Unverified bool     `json:"unverified"`
+	// Standard asks for the standard set of values, and forgets the values
+	// chosen for this ECU before (see live_settings.go).
+	Standard bool `json:"standard"`
+	// Reconnect asks the link to reconnect by itself when its port fails
+	// or stops answering, instead of ending (see live_hold.go).
+	Reconnect bool `json:"reconnect"`
 }
 
 // romCheck compares the firmware id the ECU reported with the ROM id of the
@@ -292,13 +323,97 @@ func (sv *Server) showTune() {
 // closes its port and goes, without touching the status, the readings or a
 // recording.
 func (sv *Server) connect(req connectRequest) error {
-	l := sv.live
 	if req.Port == "" {
 		return errors.New("choose a port")
 	}
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
 	sv.disconnectLocked()
+	l := sv.live
+	l.mu.Lock()
+	l.restored = 0
+	l.mu.Unlock()
+	sv.startLinkLocked(req, nil)
+	return nil
+}
+
+// dialed is what opening a port and identifying the ECU gave.
+type dialed struct {
+	port     ssm.Port
+	closeNow func() // closes the port once, whoever comes first
+	client   *ssm.Client
+	info     *ssm.ECUInfo
+}
+
+// dial opens the port of the link and asks the ECU to identify itself, up
+// to three times. It fills d as soon as each part exists, so that the
+// caller can close the port if anything goes wrong. It returns a message
+// for the owner when that did not work (the port is closed then), and
+// given up when the link was given up meanwhile (the port is closed then
+// too, and nothing is to be said).
+func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, d *dialed) (msg string, givenUp bool) {
+	l := sv.live
+	var err error
+	if req.Port == SimPort {
+		if cal == nil {
+			f, perr := tune.Parse(sim.Tune(sim.TuneOptions{}))
+			if perr != nil {
+				return perr.Error(), false
+			}
+			cal = model.Bind(f)
+		}
+		d.port = ssm.NewSimCar(cal, time.Now().UnixNano())
+	} else if d.port, err = sv.cfg.OpenPort(req.Port); err != nil {
+		d.port = nil
+		// Windows ends its messages with a full stop of their own.
+		return fmt.Sprintf("%s could not be opened: %s. Check that the tuner is powered and paired, and that no other program (projectLAMBDA included) has the port open.", req.Port, strings.TrimRight(err.Error(), ". ")), false
+	}
+	// Opening can take long (a Bluetooth port whose device is not there).
+	// If the link was given up meanwhile, the port is closed again and
+	// nothing is said. Otherwise the link keeps a way to close it, for
+	// Disconnect.
+	port := d.port
+	d.closeNow = sync.OnceFunc(func() { port.Close() })
+	l.mu.Lock()
+	mine := l.stop == stop
+	if mine {
+		l.closePort = d.closeNow
+	}
+	l.mu.Unlock()
+	if !mine {
+		d.closeNow()
+		return "", true
+	}
+	d.client = ssm.NewClient(port)
+	for try := 0; try < 3 && d.info == nil; try++ {
+		select {
+		case <-stop:
+			d.closeNow()
+			return "", true
+		default:
+		}
+		d.info, err = d.client.Init()
+	}
+	if err != nil {
+		d.closeNow()
+		if errors.Is(err, ssm.ErrDamaged) {
+			return "The ECU answered, but each of its answers arrived damaged (wrong checksum). The link to it is noisy: check that the tuner sits firmly in the diagnostic connector, and connect again.", false
+		}
+		if errors.Is(err, ssm.ErrNoAnswer) {
+			return "The port opened, but the ECU did not answer. Check that the ignition is on, that the tuner is plugged into the diagnostic connector, and that this is the tuner's outgoing port (Windows creates two; \"Find the tuner\" tries them all).", false
+		}
+		return err.Error(), false
+	}
+	return "", false
+}
+
+// startLinkLocked starts a link for a caller that holds linkMu and has
+// ended the link before. With hold, the link is one that was lost and is
+// being brought back (see live_hold.go): it waits before each attempt,
+// keeps trying until the hold runs out, takes only the same ECU and reads
+// the same values, into the recording that was running.
+func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
+	l := sv.live
 	sv.mu.Lock()
 	var cal *model.Cal
 	if sv.s.current != nil {
@@ -308,7 +423,11 @@ func (sv *Server) connect(req connectRequest) error {
 
 	stop, ended := make(chan struct{}), make(chan struct{})
 	l.mu.Lock()
-	l.st = liveStatus{State: "connecting", Port: req.Port, Sim: req.Port == SimPort}
+	if hold == nil {
+		l.st = liveStatus{State: "connecting", Port: req.Port, Sim: req.Port == SimPort, Reconnect: req.Reconnect}
+	} else {
+		l.st = hold.status(req, l.restored)
+	}
 	l.stop, l.ended = stop, ended
 	l.mu.Unlock()
 	l.publish("status", l.status())
@@ -324,7 +443,7 @@ func (sv *Server) connect(req connectRequest) error {
 				return
 			}
 			l.st = liveStatus{State: "off", Port: req.Port, Error: msg}
-			l.client = nil
+			l.client, l.cur = nil, nil
 			l.mu.Unlock()
 			l.publish("status", l.status())
 		}
@@ -348,11 +467,7 @@ func (sv *Server) connect(req connectRequest) error {
 				l.publish("status", l.status())
 			}
 		}
-		var port ssm.Port
-		var err error
-		// closeNow closes the port once, whoever comes first: this loop, or
-		// Disconnect when this loop does not let go of the port in time.
-		var closeNow func()
+		var d dialed
 		// This loop runs on its own, outside any request. A fault in it
 		// (an answer from the ECU the code does not expect, say) ends the
 		// link, not the program.
@@ -362,80 +477,72 @@ func (sv *Server) connect(req connectRequest) error {
 				return
 			}
 			log.Printf("internal error on the live link: %v\n%s", v, debug.Stack())
-			if closeNow != nil {
-				closeNow()
-			} else if port != nil {
-				port.Close()
+			if d.closeNow != nil {
+				d.closeNow()
+			} else if d.port != nil {
+				d.port.Close()
 			}
 			endWith(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
 		}()
-		if req.Port == SimPort {
-			if cal == nil {
-				f, perr := tune.Parse(sim.Tune(sim.TuneOptions{}))
-				if perr != nil {
-					fail(perr.Error())
-					return
-				}
-				cal = model.Bind(f)
-			}
-			port = ssm.NewSimCar(cal, time.Now().UnixNano())
-		} else if port, err = sv.cfg.OpenPort(req.Port); err != nil {
-			fail(fmt.Sprintf("%s could not be opened: %v. Check that the tuner is powered and paired, and that no other program (projectLAMBDA included) has the port open.", req.Port, err))
-			return
-		}
-		// Opening can take long (a Bluetooth port whose device is not
-		// there). If the link was given up meanwhile, the port is closed
-		// again and nothing is said. Otherwise the link keeps a way to
-		// close it, for Disconnect.
-		closeNow = sync.OnceFunc(func() { port.Close() })
-		l.mu.Lock()
-		mine := current()
-		if mine {
-			l.closePort = closeNow
-		}
-		l.mu.Unlock()
-		if !mine {
-			closeNow()
-			return
-		}
-		client := ssm.NewClient(port)
-		var info *ssm.ECUInfo
-		for try := 0; try < 3 && info == nil; try++ {
-			select {
-			case <-stop:
-				closeNow()
+		for {
+			if hold != nil && !sv.waitToRetry(stop, req, hold) {
 				return
-			default:
 			}
-			info, err = client.Init()
-		}
-		if err != nil {
-			closeNow()
-			if errors.Is(err, ssm.ErrNoAnswer) {
-				fail("The port opened, but the ECU did not answer. Check that the ignition is on, that the tuner is plugged into the diagnostic connector, and that this is the tuner's outgoing port (Windows creates two).")
-			} else {
-				fail(err.Error())
+			d = dialed{}
+			msg, givenUp := sv.dial(req, cal, stop, &d)
+			if givenUp {
+				return
 			}
-			return
+			if msg == "" {
+				break
+			}
+			if hold == nil {
+				fail(msg)
+				return
+			}
+			hold.tries++
+			hold.last = msg
+			if !time.Now().Before(hold.until) {
+				endWith(hold.givingUp(req.Port))
+				return
+			}
 		}
-		avail := ssm.Available(info, req.Unverified)
+		client, info, closeNow := d.client, d.info, d.closeNow
 		var chosen []ssm.Param
-		if len(req.Params) > 0 {
-			want := map[string]bool{}
-			for _, id := range req.Params {
-				want[id] = true
+		profile := ""
+		if hold != nil {
+			// The link that was lost is brought back only to the same ECU,
+			// reading the same values in the same order, so that the
+			// recording goes on with the same columns.
+			if !strings.EqualFold(info.ROMID, hold.romID) {
+				closeNow()
+				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and a connection came back on %s, but the ECU there reports firmware id %s, not %s as before. The link has ended rather than read another ECU into the same recording. Connect again to read this one.", hold.why, req.Port, strings.ToUpper(info.ROMID), strings.ToUpper(hold.romID)))
+				return
 			}
-			for _, p := range avail {
-				if want[p.ID] {
+			offered := map[string]ssm.Param{}
+			for _, p := range ssm.Available(info, true) {
+				offered[p.ID] = p
+			}
+			var missing []string
+			for _, id := range hold.params {
+				if p, ok := offered[id]; ok {
 					chosen = append(chosen, p)
+				} else {
+					missing = append(missing, id)
 				}
+			}
+			if len(missing) > 0 {
+				closeNow()
+				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and came back, but the ECU no longer reports %s as supported. The link has ended rather than go on with other columns in the same recording. Connect again.", hold.why, names(missing)))
+				return
 			}
 		} else {
-			for _, p := range avail {
-				if p.Core {
-					chosen = append(chosen, p)
-				}
+			var kept []string
+			if req.Port != SimPort {
+				mem, _ := sv.liveMemory()
+				kept = mem.Profiles[strings.ToUpper(info.ROMID)]
 			}
+			chosen, profile = chooseValues(req, ssm.Available(info, req.Unverified), kept)
 		}
 		if len(chosen) == 0 {
 			closeNow()
@@ -448,9 +555,13 @@ func (sv *Server) connect(req connectRequest) error {
 			fail(err.Error())
 			return
 		}
+		ids := make([]string, len(chosen))
+		for i, p := range chosen {
+			ids[i] = p.ID
+		}
 		// The comparison of ROM ids is made by status(), against the tune
 		// that is open whenever the status is read.
-		st := liveStatus{State: "on", Port: req.Port, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes()}
+		st := liveStatus{State: "on", Port: req.Port, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes(), Reconnect: req.Reconnect, Profile: profile}
 		for _, p := range chosen {
 			st.Params = append(st.Params, paramView(p))
 		}
@@ -464,9 +575,24 @@ func (sv *Server) connect(req connectRequest) error {
 			closeNow()
 			return
 		}
+		if hold != nil {
+			l.restored++
+		}
+		st.Restored = l.restored
 		l.st, l.client, l.info, l.plan, l.wire = st, client, info, plan, wire
+		l.cur = &linkInfo{req: req, romID: info.ROMID, params: ids}
 		l.mu.Unlock()
 		l.publish("status", l.status())
+		if req.Port != SimPort {
+			sv.rememberPort(req.Port)
+			switch {
+			case hold != nil:
+			case len(req.Params) > 0:
+				sv.rememberChoice(info.ROMID, ids)
+			case req.Standard:
+				sv.rememberChoice(info.ROMID, nil)
+			}
+		}
 
 		start := time.Now()
 		lastPoll := start
@@ -485,7 +611,7 @@ func (sv *Server) connect(req connectRequest) error {
 		// and can report nothing, so somebody else has to notice. turn
 		// counts the readings this loop has begun. A reading that has been
 		// out for longer than one can take on a port that works ends the
-		// link, as Disconnect would.
+		// link, as Disconnect would, or has it reconnected.
 		var turn atomic.Int64
 		limit := sv.cfg.StuckAfter
 		if limit <= 0 {
@@ -589,6 +715,7 @@ func (sv *Server) connect(req connectRequest) error {
 				recN := 0
 				if l.rec != nil {
 					if len(vals) == len(l.rec.cols) {
+						l.rec.resumeAt(now)
 						l.rec.t = append(l.rec.t, now.Sub(l.rec.start).Seconds())
 						for i := range vals {
 							l.rec.cols[i] = append(l.rec.cols[i], vals[i])
@@ -607,12 +734,21 @@ func (sv *Server) connect(req connectRequest) error {
 				// An ECU that does not answer is waited for. A port that
 				// fails is not: nothing sent to it comes back, and a link
 				// shown as "still trying" would keep a recording open that
-				// no reading is added to. The recording is saved and the
-				// windows are told before the port is closed, so that
-				// neither waits for a port that takes long to close.
+				// no reading is added to. With Reconnect the port is closed
+				// and opened anew (see live_hold.go); otherwise the
+				// recording is saved and the windows are told before the
+				// port is closed, so that neither waits for a port that
+				// takes long to close.
 				how := "reading from it"
 				if gone.Op == "write" {
 					how = "writing to it"
+				}
+				if req.Reconnect {
+					why := fmt.Sprintf("the serial port %s stopped working: %s failed on %d readings in a row (%v)", req.Port, how, portFaultLimit, gone.Err)
+					sv.markLost(stop, why)
+					closePort()
+					go sv.holdLink(stop, why)
+					return
 				}
 				endWith(fmt.Sprintf("The serial port %s stopped working: %s failed on %d readings in a row (%v). The connection to the tuner was most likely lost. The link has ended. Connect again once the tuner is back.", req.Port, how, portFaultLimit, gone.Err))
 				closePort()
@@ -631,7 +767,6 @@ func (sv *Server) connect(req connectRequest) error {
 			l.publish("sample", sample)
 		}
 	}()
-	return nil
 }
 
 // disconnect stops reading and closes the port. A recording that is still
@@ -644,16 +779,24 @@ func (sv *Server) disconnect() {
 }
 
 // linkStuck ends a link whose reading has not come back from the port for
-// the time out. stop names the link that was found stuck: if it has been
-// disconnected or replaced since, nothing is done.
+// the time out, or, with Reconnect, has it brought back (see live_hold.go).
+// stop names the link that was found stuck: if it has been disconnected or
+// replaced since, nothing is done.
 func (sv *Server) linkStuck(stop chan struct{}, port string, out time.Duration) {
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
 	l := sv.live
 	l.mu.Lock()
 	mine := l.stop == stop
+	reconnect := mine && l.cur != nil && l.cur.req.Reconnect
 	l.mu.Unlock()
 	if !mine {
+		return
+	}
+	if reconnect {
+		why := fmt.Sprintf("a request sent to the serial port %s had not come back for %.0f s", port, out.Seconds())
+		sv.markLost(stop, why)
+		sv.holdLinkLocked(stop, why)
 		return
 	}
 	sv.endLinkLocked(port, fmt.Sprintf("A request sent to the serial port %s has not come back for %.0f s, so the port is not responding. A Bluetooth connection that was lost can do this. The link has ended. Connect again once the tuner is back.", port, out.Seconds()))
@@ -699,7 +842,7 @@ func (sv *Server) endLinkLocked(port, why string) {
 	if why != "" {
 		l.st.Port, l.st.Error = port, why
 	}
-	l.client, l.wire, l.rec = nil, nil, nil
+	l.client, l.wire, l.rec, l.cur = nil, nil, nil, nil
 	l.mu.Unlock()
 	l.publish("status", l.status())
 }
@@ -762,6 +905,14 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 		return nil, errors.New("the recording holds no readings")
 	}
 	lg := &logdata.Log{Name: name, Time: r.t, Gap: make([]bool, len(r.t))}
+	// Where the link was lost the log has a gap, however short the
+	// stretch: the file marks it, so that it is a gap whenever the log is
+	// opened again.
+	for _, o := range r.outages {
+		if o.Row > 0 && o.Row < len(r.t) {
+			lg.Gap[o.Row] = true
+		}
+	}
 	for i, p := range r.params {
 		ch := &logdata.Channel{Name: p.Name, Units: p.Units, SrcUnits: p.Units, Data: r.cols[i]}
 		if info, ok := logdata.InfoFor(p.Key); ok {
@@ -886,6 +1037,9 @@ func (sv *Server) endRecording(r *recording) (e *logEntry, saved, note string, e
 	e, err = sv.s.importLog(name, "live", path, data)
 	if err == nil && e != nil && e.Log != nil {
 		e.Log.Warnings = append(e.Log.Warnings, liveLogNote)
+		if n := outageNote(r); n != "" {
+			e.Log.Warnings = append(e.Log.Warnings, n)
+		}
 		if saveErr != nil {
 			e.Log.Warnings = append(e.Log.Warnings, "This recording could not be saved to a file. It is lost when the program ends.")
 		}

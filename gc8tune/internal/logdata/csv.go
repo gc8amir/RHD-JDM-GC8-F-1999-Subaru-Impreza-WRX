@@ -194,7 +194,13 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	// were stated: "psi abs" under a pressure is not kPa.
 	strange := make([]string, ncol)
 	knownInRow := 0
+	gcol := -1
 	for c, h := range heads {
+		if gcol < 0 && strings.EqualFold(strings.TrimSpace(strings.Trim(strings.TrimSpace(h), `"`)), GapColumn) {
+			// Not a channel: where the log has gaps (see WriteCSV).
+			gcol = c
+			continue
+		}
 		names[c], units[c] = splitHeader(h)
 		if unitRow != nil && units[c] == "" {
 			u := strings.TrimSpace(strings.Trim(strings.TrimSpace(unitRow[c]), `"`))
@@ -258,6 +264,19 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 
 	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows)
 	timeText = nil
+	if gcol >= 0 {
+		marked := 0
+		for i := 1; i < rows; i++ {
+			if v := cols[gcol][i]; v != 0 && !math.IsNaN(v) {
+				marked++
+				l.Gap[i] = true
+			}
+		}
+		if marked > 0 {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the column %q marks %d place(s) where readings stop for a while, such as where the link to the logger was lost; the log has a gap at each, and nothing is drawn across it", GapColumn, marked))
+		}
+		cols[gcol] = nil
+	}
 
 	// Channels. The columns that were set by hand are settled first, so
 	// that such a column is the one that is used where another column comes
@@ -1171,8 +1190,17 @@ func minOf(v []float64) float64 {
 	return m
 }
 
+// GapColumn is the header of the column in which this tool's own CSV
+// layout marks the rows that follow a stretch without readings, such as
+// when the link to the logger was lost: 1 on such a row, 0 elsewhere. The
+// reader turns it back into gaps and keeps no channel for it, so that no
+// analysis bridges a stretch the log holds nothing about, however short it
+// is next to the logging rate.
+const GapColumn = "Link lost before this row"
+
 // WriteCSV writes a log in this tool's own CSV layout: a "Time (s)" column
-// followed by one column per channel named "Name (units)".
+// followed by one column per channel named "Name (units)", and a last
+// column named GapColumn where the log has a gap.
 func WriteCSV(w io.Writer, l *Log) error {
 	bw := bufio.NewWriter(w)
 	bw.WriteString("Time (s)")
@@ -1185,6 +1213,14 @@ func WriteCSV(w io.Writer, l *Log) error {
 		bw.WriteByte(',')
 		bw.WriteString(csvField(headerFor(c)))
 	}
+	gaps := false
+	for i := 1; i < len(l.Gap) && i < len(l.Time); i++ {
+		gaps = gaps || l.Gap[i]
+	}
+	if gaps {
+		bw.WriteByte(',')
+		bw.WriteString(csvField(GapColumn))
+	}
 	bw.WriteString("\r\n")
 	for i := range l.Time {
 		bw.WriteString(strconv.FormatFloat(l.Time[i], 'f', 3, 64))
@@ -1192,6 +1228,13 @@ func WriteCSV(w io.Writer, l *Log) error {
 			bw.WriteByte(',')
 			if v := c.Data[i]; !math.IsNaN(v) {
 				bw.WriteString(strconv.FormatFloat(v, 'f', -1, 64))
+			}
+		}
+		if gaps {
+			if i > 0 && l.Gap[i] {
+				bw.WriteString(",1")
+			} else {
+				bw.WriteString(",0")
 			}
 		}
 		bw.WriteString("\r\n")

@@ -77,6 +77,13 @@ func checksum(b []byte) byte {
 // ErrNoAnswer means nothing valid came back in time.
 var ErrNoAnswer = errors.New("ssm: no answer from the ECU")
 
+// ErrDamaged means an answer from the ECU came back whole but damaged: its
+// checksum is wrong. The request is sent again at once rather than after
+// waiting out the time an answer is given; on a noisy line (the owner's own
+// logs hold minutes with several damaged answers a second) that wait would
+// cost more readings than the noise does.
+var ErrDamaged = errors.New("ssm: the ECU's answer arrived damaged (wrong checksum)")
+
 // PortError is a failure of the serial port itself: it could not be written
 // to or read from. That is another matter than an ECU that does not answer
 // (ErrNoAnswer) or answers something else. A port that fails again and
@@ -139,6 +146,9 @@ func (c *Client) readAnswer(want byte) ([]byte, error) {
 		}
 		acc = append(acc, buf[:n]...)
 		for {
+			if damagedAnswer(acc) {
+				return nil, ErrDamaged
+			}
 			f, rest, state := nextFrame(acc)
 			if state == frameIncomplete {
 				break
@@ -161,6 +171,18 @@ func (c *Client) readAnswer(want byte) ([]byte, error) {
 		}
 	}
 	return nil, ErrNoAnswer
+}
+
+// damagedAnswer reports whether b begins with a whole frame from the ECU to
+// the tool whose checksum is wrong. Noise that happens to look like the
+// start of such a frame is possible but rare; it costs no more than one
+// extra request.
+func damagedAnswer(b []byte) bool {
+	if len(b) < 5 || b[0] != header || b[1] != toolAdr || b[2] != ecuAddr || b[3] == 0 {
+		return false
+	}
+	n := int(b[3]) + 5
+	return len(b) >= n && checksum(b[:n-1]) != b[n-1]
 }
 
 const (

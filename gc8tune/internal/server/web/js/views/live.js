@@ -42,7 +42,8 @@ export default {
   title: 'Live',
   mount(host, app) {
     collect(app);
-    const mem = app.memory.live || (app.memory.live = { port: '', unverified: false, params: null, codes: null });
+    const mem = app.memory.live || (app.memory.live = { port: '', unverified: false, reconnect: true, codes: null, find: null });
+    if (mem.reconnect === undefined) mem.reconnect = true;
     const page = h('div', { class: 'page' });
     host.append(page);
     const connectCard = h('div', { class: 'card' });
@@ -54,6 +55,8 @@ export default {
     let tilesFor = '';
     let dead = false;
     let busy = false;
+    let finding = false;
+    let settingsNote = '';
 
     const st = () => app.state.live || { state: 'off', params: [] };
 
@@ -62,19 +65,26 @@ export default {
         const r = await api.get('/api/live/ports');
         if (dead) return;
         ports = r.ports || [];
+        settingsNote = r.note || '';
         if (!mem.port || !ports.some((p) => p.name === mem.port)) {
+          // The port the tuner last answered on comes first; it is
+          // remembered by the program between runs.
           const real = ports.filter((p) => !p.sim);
-          mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
+          if (r.last && real.some((p) => p.name === r.last)) mem.port = r.last;
+          else mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
         }
       } catch (e) { app.toast('danger', e.message); }
       drawConnect();
     }
 
-    async function connect(params) {
+    // connect starts the link. Without values the program reads what was
+    // chosen for this ECU last time, or the standard set; standard asks for
+    // the standard set and forgets that choice.
+    async function connect(params, standard) {
       if (!mem.port) { app.toast('info', 'Choose a port first.'); return; }
       busy = true;
       drawConnect();
-      const s = await app.run(() => api.post('/api/live/connect', { port: mem.port, params: params || mem.params || [], unverified: mem.unverified }));
+      const s = await app.run(() => api.post('/api/live/connect', { port: mem.port, params: params || [], unverified: mem.unverified, reconnect: mem.reconnect, standard: !!standard }));
       busy = false;
       if (s) { app.state.live = s; }
       drawAll();
@@ -129,6 +139,47 @@ export default {
       return h('div', { class: 'notice ' + kind, style: { marginTop: '10px' } }, icon(kind), h('div', { text: text.trim() }));
     }
 
+    // findTuner asks every serial port to identify the ECU and chooses the
+    // one that answers.
+    async function findTuner() {
+      finding = true;
+      mem.find = null;
+      drawConnect();
+      const r = await app.run(() => api.post('/api/live/find'));
+      finding = false;
+      if (dead) return;
+      if (r) {
+        mem.find = r;
+        if (r.found) mem.port = r.found;
+      }
+      await loadPorts();
+    }
+
+    function findResult() {
+      const r = mem.find;
+      if (finding) {
+        return h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'),
+          h('div', { text: 'Asking every serial port to identify the ECU, all at the same time. A Bluetooth port whose device is out of reach can take up to 20 s to answer.' }));
+      }
+      if (!r) return null;
+      const kind = r.found ? 'ok' : 'warn';
+      return h('div', { class: 'notice ' + kind, style: { marginTop: '10px' } }, icon(kind), h('div', null,
+        h('div', { text: r.note }),
+        r.results && r.results.length ? h('ul', { class: 'small', style: { margin: '6px 0 0' } }, r.results.map((x) => h('li', null,
+          h('b', { text: x.port }), ': ', x.answered ? `the ECU answered (firmware id ${x.romId})` : x.note))) : null));
+    }
+
+    function retryText(s) {
+      const r = s.retry;
+      if (!r) return '';
+      const at = (ms) => new Date(ms).toLocaleTimeString();
+      let t = `${plural(r.tries || 0, 'attempt')} so far. `;
+      t += r.nextAt ? `The next one at ${at(r.nextAt)}. ` : 'Trying now. ';
+      t += `It keeps trying until ${at(r.until)}.`;
+      if (r.last) t += ` The last attempt: ${r.last}`;
+      return t;
+    }
+
     async function readCodes() {
       const r = await app.run(() => api.get('/api/live/codes'));
       if (r) { mem.codes = r; drawCodes(); }
@@ -137,30 +188,40 @@ export default {
     function drawConnect() {
       const s = st();
       const on = s.state === 'on' || s.state === 'silent';
+      // up is any state in which the link holds or wants its port.
+      const up = on || s.state === 'connecting' || s.state === 'reconnecting';
       clear(connectCard);
-      const select = h('select', { 'aria-label': 'Serial port', disabled: on || s.state === 'connecting', on: { change: (e) => { mem.port = e.target.value; } } },
+      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; } } },
         h('option', { value: '', text: 'Choose a port…', selected: !mem.port }),
         ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === mem.port })));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
-      const label = { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', silent: 'Connected, but the ECU is not answering' }[s.state] || s.state;
+      const label = { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', silent: 'Connected, but the ECU is not answering', reconnecting: 'Link lost, reconnecting by itself…' }[s.state] || s.state;
       add(connectCard, [
         h('div', { class: 'row' }, h('h2', { text: 'Live link to the ECU' }), h('span', { class: 'status' }, dot, label), s.sim && on ? h('span', { class: 'chip', text: 'simulated car: made-up values' }) : null),
         h('div', { class: 'row', style: { marginTop: '10px' } }, select,
-          h('button', { class: 'quiet small', text: 'Look again', disabled: on, title: 'List the serial ports again', on: { click: loadPorts } }),
-          on || s.state === 'connecting' ? h('button', { text: 'Disconnect', on: { click: disconnect } }) : h('button', { class: 'primary', disabled: busy || !mem.port, text: 'Connect', on: { click: () => connect() } }),
+          h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: loadPorts } }),
+          h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding, title: 'Ask every serial port to identify the ECU, and choose the one that answers. Nothing else is sent.', on: { click: findTuner } }),
+          up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : h('button', { class: 'primary', disabled: busy || finding || !mem.port, text: 'Connect', on: { click: () => connect() } })),
+        h('div', { class: 'row', style: { marginTop: '6px' } },
+          h('label', { class: 'check small', title: 'If the Bluetooth link drops, the program keeps trying the same port for up to 5 minutes, waiting longer between attempts, and goes on with a recording that was running, with a gap where there are no readings. After the tuner has lost power, Windows can take about 20 s before it lets it connect again.' },
+            h('input', { type: 'checkbox', checked: mem.reconnect, disabled: up, on: { change: (e) => { mem.reconnect = e.target.checked; } } }), 'Reconnect by itself if the link drops'),
           h('label', { class: 'check small', title: 'A few values are read from addresses taken from open-source definitions for related ECUs that could not be confirmed for this one. They may show nonsense.' },
-            h('input', { type: 'checkbox', checked: mem.unverified, disabled: on, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too')),
-        s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: s.error })) : null,
+            h('input', { type: 'checkbox', checked: mem.unverified, disabled: up, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too')),
+        settingsNote ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: settingsNote })) : null,
+        up ? null : findResult(),
+        s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', null, h('div', { text: s.error }), s.state === 'reconnecting' ? h('div', { class: 'small', style: { marginTop: '4px' }, text: retryText(s) }) : null)) : null,
+        on && s.profile ? h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'), h('div', { text: s.profile })) : null,
         lastRecording(s),
         on ? h('dl', { class: 'kv small' },
           h('dt', { text: 'ECU firmware id' }), h('dd', null, h('code', { text: s.romId || '–' }), ' ', s.romCheck === 'match' ? h('span', { class: 'status' }, icon('ok'), s.romNote) : s.romCheck === 'mismatch' ? h('span', { class: 'status' }, icon('danger'), s.romNote) : h('span', { class: 'muted', text: s.romNote || '' })),
-          h('dt', { text: 'Reading' }), h('dd', { id: 'live-rate', text: rateText(s) })) : null,
+          h('dt', { text: 'Reading' }), h('dd', { id: 'live-rate', text: rateText(s) }),
+          s.restored ? [h('dt', { text: 'Link lost and back' }), h('dd', { text: `${plural(s.restored, 'time')} since Connect` })] : null) : null,
         on ? chooser(s) : null,
         h('details', { class: 'acc', open: !on, style: { marginTop: '10px' } },
           h('summary', null, h('b', { text: 'Connecting through the projectLAMBDA Bluetooth tuner' })),
           h('ol', { class: 'steps small' },
             h('li', { text: 'Plug the tuner into the car\'s diagnostic connector, switch the ignition on, and pair the tuner in the Windows Bluetooth settings.' }),
-            h('li', { text: 'Windows creates two COM ports for it. Use the one listed as "Outgoing" (Bluetooth settings → More Bluetooth settings → COM Ports). If one port does not answer, try the other.' }),
+            h('li', { text: 'Windows creates two COM ports for it. Use the one listed as "Outgoing" (Bluetooth settings → More Bluetooth settings → COM Ports), or press "Find the tuner": it asks every port to identify the ECU and chooses the one that answers. The port that answered is remembered for next time.' }),
             h('li', { text: 'Close projectLAMBDA first. Only one program can hold the port at a time; flashing and live tuning stay in projectLAMBDA.' }),
             h('li', { text: 'Choose the port above and connect.' })),
           h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
@@ -177,13 +238,13 @@ export default {
       const chosen = new Set(reading);
       const avail = (s.available || []).filter((p) => mem.unverified || !p.unverified || reading.has(p.id));
       return h('details', { class: 'acc', style: { marginTop: '10px' } },
-        h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} the ECU offers; every extra value slows the readings down` })),
+        h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} the ECU offers; every extra value slows the readings down.${s.sim ? '' : ' The choice is remembered for this ECU (by its firmware id).'}` })),
         h('div', { class: 'opts' }, avail.map((p) => h('label', { class: 'check small' },
           h('input', { type: 'checkbox', checked: reading.has(p.id), on: { change: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); } } }),
           h('span', null, p.name, p.units ? h('span', { class: 'muted', text: ' ' + p.units }) : null, p.unverified ? h('span', { class: 'muted', text: ' (unconfirmed)' }) : null)))),
         h('div', { class: 'row', style: { marginTop: '8px' } },
-          h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } mem.params = [...chosen]; connect(mem.params); } } }),
-          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => { mem.params = null; connect([]); } } })));
+          h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } connect([...chosen]); } } }),
+          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => connect([], true) } })));
     }
 
     function drawTiles() {
@@ -224,14 +285,17 @@ export default {
     function drawRecord() {
       const s = st();
       const on = s.state === 'on' || s.state === 'silent';
+      // A recording goes on while a lost link is brought back, and can be
+      // stopped then; a new one starts only on a link that is up.
+      const holding = s.state === 'reconnecting' && s.recording;
       clear(recordCard);
-      recordCard.hidden = !on;
-      if (!on) return;
+      recordCard.hidden = !on && !holding;
+      if (!on && !holding) return;
       // The simulated car gives made-up values. A recording of it belongs to
       // the demonstration and is not made next to a tune of the owner's.
       const cur = app.state.current;
       const ownTune = !!cur && !cur.demo;
-      const blocked = s.sim && ownTune && !s.recording;
+      const blocked = (s.sim && ownTune && !s.recording) || !on;
       const about = !s.sim
         ? 'The recording is saved as a CSV file in the data folder and opened under Logs, where the analyses can use it like any other log. Record with the tune that is currently in the car open here.'
         : (ownTune

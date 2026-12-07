@@ -13,7 +13,7 @@ It opens the `.tune` files projectLAMBDA saves and the logs it records, suggests
 - **Logs.** Opens CSV data logs, recognises the channel names the projectLAMBDA logger uses, and shows the drive together with what each of the three tunes would have looked up along it. Any channel of the logs can be laid over a map: the mean, lowest or highest reading on each cell.
 - **Auto-tune.** Four analyses that work from logs: MAF sensor calibration from fuel trims, ignition timing from knock events, wastegate duty from the boost control's corrections, and a fuelling check. Each shows its evidence cell by cell; nothing enters the draft until you accept it. Timing given back and wastegate duty raised are held, and listed with the reason, where the logs show the engine at a limit there (knock, a lean mixture, boost over target or near the fuel cut) or cannot rule that out; from 5000 rpm on only a wideband rules out a lean mixture.
 - **Review & write.** Lists every changed cell, runs checks on the draft, shows the effect along a logged drive, then writes a new file and reads it back to prove that exactly the intended cells differ. A change report is saved beside each draft.
-- **Live.** Reads live values and trouble codes from the ECU through the projectLAMBDA Bluetooth tuner's serial port, shows where the engine is on the open map, and records a log.
+- **Live.** Reads live values and trouble codes from the ECU through the projectLAMBDA Bluetooth tuner's serial port, shows where the engine is on the open map, and records a log. It can find the tuner's port, reconnects by itself when the Bluetooth link drops, and remembers the values chosen for your ECU.
 
 ## What it does not do
 
@@ -70,6 +70,7 @@ If your Documents folder is somewhere else (for example redirected to a cloud dr
 - Drafts: `<data>/drafts/<name>.tune`, each with `<name>.changes.md` beside it. A draft never replaces a file; an existing name is refused.
 - A draft is written and checked as `<name>.tune.part` and gets its name only when the read-back check has passed. A file that fails the check is set aside as `<name>.tune.REJECTED` (`-2`, `-3` and so on when that name is taken); it never has a name that ends in `.tune`.
 - Live recordings: `<data>/logs/live_<date>-<time>.csv`. (A recording of the simulated car is not saved.)
+- What the Live screen remembers (the tuner's port, the values chosen for each ECU): `<data>/live-settings.json`.
 - The tune and logs you open are read and never modified.
 
 ## Privacy and network
