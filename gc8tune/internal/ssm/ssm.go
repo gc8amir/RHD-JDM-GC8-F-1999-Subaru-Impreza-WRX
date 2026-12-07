@@ -1,0 +1,269 @@
+// Package ssm reads live data from the engine ECU over SSM2, the diagnostic
+// protocol Subaru ECUs of this era speak on the K-line at 4800 baud.
+//
+// The package is read-only by construction: it implements the ECU
+// identification request and the "read these addresses" request and nothing
+// else. There is no code here that can write ECU memory, clear learned
+// values or put the ECU into a programming mode.
+//
+// The protocol facts (framing, commands, the standard parameter addresses in
+// params.go) come from the open-source FreeSSM and RomRaider projects.
+package ssm
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+const (
+	header  = 0x80
+	ecuAddr = 0x10 // engine control unit
+	toolAdr = 0xF0 // diagnostic tool
+
+	cmdRead     = 0xA8 // read single addresses
+	cmdInit     = 0xBF // identify
+	respRead    = 0xE8
+	respInit    = 0xFF
+	maxPerFrame = 32 // addresses per request; keeps a frame well inside the ECU's buffer
+)
+
+// Baud is the line speed of SSM2 on the K-line.
+const Baud = 4800
+
+// Port is the serial link to the car. A serial port opened by the caller
+// (for the Bluetooth tuner: the COM port Windows calls "Outgoing") satisfies
+// it.
+type Port interface {
+	io.ReadWriteCloser
+	SetReadTimeout(time.Duration) error
+}
+
+// Client talks SSM2 over a Port.
+type Client struct {
+	port    Port
+	Timeout time.Duration // time allowed for a complete answer
+	Retries int           // extra attempts after a failed exchange
+	// Trace, when set, receives every frame sent and received.
+	Trace func(dir string, frame []byte)
+}
+
+// NewClient wraps an open port.
+func NewClient(p Port) *Client {
+	return &Client{port: p, Timeout: 1200 * time.Millisecond, Retries: 2}
+}
+
+// Close closes the port.
+func (c *Client) Close() error { return c.port.Close() }
+
+// frame builds a request to the engine ECU.
+func frame(payload ...byte) []byte {
+	f := make([]byte, 0, len(payload)+5)
+	f = append(f, header, ecuAddr, toolAdr, byte(len(payload)))
+	f = append(f, payload...)
+	return append(f, checksum(f))
+}
+
+func checksum(b []byte) byte {
+	var s byte
+	for _, x := range b {
+		s += x
+	}
+	return s
+}
+
+// ErrNoAnswer means nothing valid came back in time.
+var ErrNoAnswer = errors.New("ssm: no answer from the ECU")
+
+// PortError is a failure of the serial port itself: it could not be written
+// to or read from. That is another matter than an ECU that does not answer
+// (ErrNoAnswer) or answers something else. A port that fails again and
+// again is gone, an adapter unplugged or a Bluetooth connection lost, and
+// nothing sent to it will come back.
+type PortError struct {
+	Op  string // "write" or "read"
+	Err error
+}
+
+func (e *PortError) Error() string { return "ssm: " + e.Op + ": " + e.Err.Error() }
+
+// Unwrap returns what the port reported.
+func (e *PortError) Unwrap() error { return e.Err }
+
+// exchange sends a request and returns the payload of the ECU's answer.
+// A K-line is a single wire, so most interfaces echo what was sent; the
+// reader therefore scans the incoming bytes for a frame addressed from the
+// ECU to the tool and skips everything else, including its own echo.
+func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
+	var last error
+	for attempt := 0; attempt <= c.Retries; attempt++ {
+		c.drain()
+		if c.Trace != nil {
+			c.Trace("tx", req)
+		}
+		if _, err := c.port.Write(req); err != nil {
+			return nil, &PortError{Op: "write", Err: err}
+		}
+		p, err := c.readAnswer(want)
+		if err == nil {
+			return p, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+// drain discards bytes left over from an earlier exchange.
+func (c *Client) drain() {
+	c.port.SetReadTimeout(15 * time.Millisecond)
+	buf := make([]byte, 256)
+	for i := 0; i < 8; i++ {
+		n, err := c.port.Read(buf)
+		if n == 0 || err != nil {
+			return
+		}
+	}
+}
+
+func (c *Client) readAnswer(want byte) ([]byte, error) {
+	deadline := time.Now().Add(c.Timeout)
+	c.port.SetReadTimeout(60 * time.Millisecond)
+	var acc []byte
+	buf := make([]byte, 256)
+	for time.Now().Before(deadline) {
+		n, err := c.port.Read(buf)
+		if err != nil && err != io.EOF {
+			return nil, &PortError{Op: "read", Err: err}
+		}
+		acc = append(acc, buf[:n]...)
+		for {
+			f, rest, state := nextFrame(acc)
+			if state == frameIncomplete {
+				break
+			}
+			acc = rest
+			if state != frameOK {
+				continue
+			}
+			if c.Trace != nil {
+				c.Trace("rx", f)
+			}
+			if f[1] != toolAdr || f[2] != ecuAddr {
+				continue // our own echo, or traffic for someone else
+			}
+			payload := f[4 : len(f)-1]
+			if len(payload) == 0 || payload[0] != want {
+				return nil, fmt.Errorf("ssm: unexpected answer %s", hexs(f))
+			}
+			return payload[1:], nil
+		}
+	}
+	return nil, ErrNoAnswer
+}
+
+const (
+	frameOK = iota
+	frameIncomplete
+	frameSkipped
+)
+
+// nextFrame looks for one complete, checksum-correct frame at the start of b.
+// It returns the frame and the remaining bytes. frameSkipped means bytes were
+// discarded (noise or a damaged frame) and the caller should call again.
+func nextFrame(b []byte) (f, rest []byte, state int) {
+	i := 0
+	for i < len(b) && b[i] != header {
+		i++
+	}
+	if i > 0 {
+		return nil, b[i:], frameSkipped
+	}
+	if len(b) < 5 {
+		return nil, b, frameIncomplete
+	}
+	n := int(b[3]) + 5
+	if b[3] == 0 {
+		return nil, b[1:], frameSkipped
+	}
+	if len(b) < n {
+		return nil, b, frameIncomplete
+	}
+	if checksum(b[:n-1]) != b[n-1] {
+		return nil, b[1:], frameSkipped
+	}
+	return b[:n], b[n:], frameOK
+}
+
+func hexs(b []byte) string {
+	var sb strings.Builder
+	for i, x := range b {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+		fmt.Fprintf(&sb, "%02X", x)
+	}
+	return sb.String()
+}
+
+// ECUInfo is what the ECU says about itself.
+type ECUInfo struct {
+	SSMID string // 3 bytes, hex
+	ROMID string // 5 bytes, hex; the same form as the rom id in a tune file
+	Caps  []byte // capability flags: which standard parameters the ECU supports
+}
+
+// Supports reports whether a capability flag is set. byteNo counts from 1,
+// bit from 1 (least significant) to 8, as the parameter table gives them.
+func (e *ECUInfo) Supports(byteNo, bit int) bool {
+	if byteNo < 1 || byteNo > len(e.Caps) || bit < 1 || bit > 8 {
+		return false
+	}
+	return e.Caps[byteNo-1]&(1<<(bit-1)) != 0
+}
+
+// Init asks the ECU to identify itself.
+func (c *Client) Init() (*ECUInfo, error) {
+	p, err := c.exchange(frame(cmdInit), respInit)
+	if err != nil {
+		return nil, err
+	}
+	if len(p) < 8 {
+		return nil, fmt.Errorf("ssm: identification answer too short (%d bytes)", len(p))
+	}
+	return &ECUInfo{
+		SSMID: strings.ReplaceAll(hexs(p[0:3]), " ", ""),
+		ROMID: strings.ReplaceAll(hexs(p[3:8]), " ", ""),
+		Caps:  append([]byte(nil), p[8:]...),
+	}, nil
+}
+
+// ReadBytes reads one byte from each address.
+func (c *Client) ReadBytes(addrs []uint32) ([]byte, error) {
+	out := make([]byte, 0, len(addrs))
+	for len(addrs) > 0 {
+		n := len(addrs)
+		if n > maxPerFrame {
+			n = maxPerFrame
+		}
+		payload := make([]byte, 0, 2+3*n)
+		payload = append(payload, cmdRead, 0x00) // 0x00: answer once
+		for _, a := range addrs[:n] {
+			if a > 0xFFFFFF {
+				return nil, fmt.Errorf("ssm: address %#x out of range", a)
+			}
+			payload = append(payload, byte(a>>16), byte(a>>8), byte(a))
+		}
+		p, err := c.exchange(frame(payload...), respRead)
+		if err != nil {
+			return nil, err
+		}
+		if len(p) != n {
+			return nil, fmt.Errorf("ssm: asked for %d bytes, got %d", n, len(p))
+		}
+		out = append(out, p...)
+		addrs = addrs[n:]
+	}
+	return out, nil
+}

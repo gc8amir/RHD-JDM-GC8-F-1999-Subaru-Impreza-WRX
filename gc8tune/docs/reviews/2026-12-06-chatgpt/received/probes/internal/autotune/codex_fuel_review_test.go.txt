@@ -1,0 +1,153 @@
+package autotune
+
+import (
+	"math"
+	"testing"
+
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
+)
+
+func TestReviewFuelHoldsWhereOxygenSensorsDisagree(t *testing.T) {
+	_, cal := synth(t)
+	fb := cal.Table(model.FuelBase)
+	l := handLog("sensor disagreement", 120, map[string]func(int) float64{
+		logdata.RPM: konst(fb.Y[8]), logdata.Load: konst(fb.X[11]),
+		logdata.TPS: konst(100), logdata.LTFT: konst(0),
+		logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(0.752),
+		logdata.O2Front: konst(0.2), logdata.ECT: konst(90),
+	})
+	opt := DefaultFuelOptions()
+	opt.Correct, opt.AllowLeaner = true, true
+	p, err := Fuel(cal, []*logdata.Log{l}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFinding(p.Findings, "two oxygen sensors disagree") {
+		t.Fatal("setup did not trigger the sensor conflict")
+	}
+	for _, c := range p.Maps[0].Cells {
+		if c.New < c.Old {
+			t.Errorf("sustained sensor disagreement at the same cell still suggests removing %.2f%% of its fuel", 100*(1-c.New/c.Old))
+		}
+	}
+}
+
+func TestReviewFuelMissingTrimOnTransientStillProtectsCell(t *testing.T) {
+	_, cal := synth(t)
+	fb := cal.Table(model.FuelBase)
+	drive := func(name string, tps, lt func(int) float64) *logdata.Log {
+		return handLog(name, 120, map[string]func(int) float64{
+			logdata.RPM: konst(fb.Y[8]), logdata.Load: konst(fb.X[11]),
+			logdata.TPS: tps, logdata.LTFT: lt, logdata.ECT: konst(90),
+			logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(0.752),
+		})
+	}
+	opt := DefaultFuelOptions()
+	opt.Correct, opt.AllowLeaner = true, true
+	// The second log is independently recorded in power mode, rich, but with
+	// no valid learned trim and continually changing throttle.
+	moving := drive("unresolved trim", func(i int) float64 { return 70 + float64(i%3)*10 }, konst(math.NaN()))
+	p, err := Fuel(cal, []*logdata.Log{drive("steady", konst(100), konst(0)), moving}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p.Maps[0].Cells {
+		if c.New < c.Old {
+			t.Errorf("missing long-term trim on transient samples of this cell still permits removing %.2f%% of its fuel", 100*(1-c.New/c.Old))
+		}
+	}
+}
+
+func TestReviewGapTimeDoesNotCountAsObservedSteadyRunning(t *testing.T) {
+	_, cal := synth(t)
+	fb := cal.Table(model.FuelBase)
+	// Each recording contains only two rows 0.10s apart. No recording
+	// contained the minimum 0.30s of observed, steady power-mode operation.
+	l := handLog("short bursts", 30, map[string]func(int) float64{
+		logdata.RPM: konst(fb.Y[8]), logdata.Load: konst(fb.X[11]), logdata.TPS: konst(100),
+		logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(0.752),
+		logdata.ECT: konst(90), logdata.LTFT: konst(0),
+	})
+	for i := range l.Time {
+		l.Gap[i] = i > 0 && i%2 == 0
+		l.Time[i] += float64(i/2) * 20
+	}
+	opt := DefaultFuelOptions()
+	opt.Correct, opt.AllowLeaner = true, true
+	opt.WidebandDelay = 0
+	p, err := Fuel(cal, []*logdata.Log{l}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p.Maps[0].Cells {
+		if c.New < c.Old {
+			t.Errorf("15 recordings covering 0.1s each, separated by 20s gaps, provided %d usable rows and a %.2f%% fueling reduction despite the 0.3s settling condition", p.Samples.Used, 100*(1-c.New/c.Old))
+		}
+	}
+}
+
+func TestReviewMAFDoesNotInvertAClippedAirflowReading(t *testing.T) {
+	ft, old := synth(t)
+	v := old.Table(model.MAFScale).X
+	cap := math.Round(old.Airflow(v[len(v)-15]))
+	setCell(t, ft, model.MAFLimit, 0, 0, cap)
+	cal := model.Bind(ft)
+	if cal.Airflow(v[len(v)-1]) != cap || cal.Airflow(v[len(v)-9]) != cap {
+		t.Fatal("two distinct voltages should map to the same capped reading")
+	}
+	l := handLog("airflow only at cap", 120, map[string]func(int) float64{
+		logdata.RPM: konst(4500), logdata.Load: konst(2.0), logdata.TPS: konst(100),
+		logdata.MAF: konst(cap), logdata.LambdaTarget: konst(0.80), logdata.Lambda: konst(0.752),
+		logdata.LTFT: konst(0), logdata.ECT: konst(90),
+	})
+	p, err := MAF(cal, []*logdata.Log{l}, DefaultMAFOptions())
+	if err != nil {
+		return
+	} // refusing an unlocatable log is valid
+	for _, c := range p.Maps[0].Cells {
+		if c.New < c.Old {
+			t.Errorf("airflow at %.0f g/s cap without voltage supports several breakpoints but lowered cell %d by %.2f g/s", cap, c.Col, c.Old-c.New)
+		}
+	}
+}
+
+func TestReviewFuelDoesNotLearnFromContinuallyChangingThrottle(t *testing.T) {
+	_, cal := synth(t)
+	fb := cal.Table(model.FuelBase)
+	l := handLog("oscillating throttle", 120, map[string]func(int) float64{
+		logdata.RPM: konst(fb.Y[8]), logdata.Load: konst(fb.X[11]),
+		// 4 percentage points every 0.10 s: 40 percentage points/s on every interval.
+		logdata.TPS:          func(i int) float64 { return 65 + float64(i%2)*4 },
+		logdata.LambdaTarget: konst(0.80), logdata.Lambda: konst(0.752),
+		logdata.LTFT: konst(0), logdata.ECT: konst(90),
+	})
+	opt := DefaultFuelOptions()
+	opt.Correct, opt.AllowLeaner = true, true
+	p, err := Fuel(cal, []*logdata.Log{l}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p.Maps[0].Cells {
+		if c.New < c.Old {
+			t.Errorf("every adjacent throttle change is 40 percentage points/s, yet %d rows were accepted and %.2f%% fuel removed", p.Samples.Used, 100*(1-c.New/c.Old))
+		}
+	}
+}
+
+func TestReviewExactLeanThresholdIsNotOverLimit(t *testing.T) {
+	_, cal := synth(t)
+	fb := cal.Table(model.FuelBase)
+	l := handLog("exactly four percent", 120, map[string]func(int) float64{
+		logdata.RPM: konst(fb.Y[8]), logdata.Load: konst(fb.X[11]), logdata.TPS: konst(100),
+		logdata.LambdaTarget: konst(0.75), logdata.Lambda: konst(0.78),
+		logdata.LTFT: konst(0), logdata.ECT: konst(90),
+	})
+	p, err := Fuel(cal, []*logdata.Log{l}, DefaultFuelOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasFinding(p.Findings, "Leaner than commanded under load") {
+		t.Errorf("exactly 4%% lean (0.78 / 0.75) is reported as exceeding 4%%: %s", findingText(p, "Leaner than commanded under load"))
+	}
+}

@@ -1,0 +1,1220 @@
+package logdata
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Options adjusts how a CSV log is imported.
+type Options struct {
+	// Mapping overrides the automatic choice of canonical channel for a
+	// column: what the owner said a column is. Keys are column names
+	// (compared after Normalize); a value of "-" leaves the column unmapped.
+	//
+	// A column that is set by hand is believed, within limits: the unit in
+	// its header must be one the channel can be converted from, the checks
+	// every column of that channel has to pass apply, and its readings must
+	// lie in the range the channel can read on this engine (see plausible).
+	// Where two columns come out as the same channel, the one set by hand
+	// is used.
+	Mapping map[string]string
+	// MaxBytes limits the size of the file read; 0 means 256 MiB.
+	MaxBytes int64
+}
+
+// maxRows bounds the number of samples kept from one file.
+const maxRows = 5_000_000
+
+// MaxColumns is the largest number of columns a log may have. Loggers for
+// this car write a few dozen; the limit keeps a file of a few megabytes with
+// a million columns from taking gigabytes of memory.
+const MaxColumns = 512
+
+// maxCells bounds rows times columns: the number of values kept from one
+// file. Eight hours at ten rows a second with sixty channels is below it.
+// A variable so that a test can lower it.
+var maxCells = 20_000_000
+
+var unitSuffix = regexp.MustCompile(`^(.*\S)\s*[(\[]\s*([^()\[\]]*?)\s*[)\]]\s*$`)
+
+// knownUnits lists unit spellings (after normUnit) recognised in a column
+// header. A trailing parenthesis that is not in this list is treated as part
+// of the name, e.g. "Manifold Relative Pressure (Corrected)".
+var knownUnits = map[string]bool{}
+
+func init() {
+	for _, u := range []string{
+		"%", "v", "volts", "volt", "mv", "ms", "msec", "us", "µs", "usec", "s", "sec", "rpm", "r/min", "1/min",
+		"kpa", "psi", "psig", "psia", "bar", "mbar", "hpa", "mmhg", "inhg", "kg/cm2", "kgf/cm2", "kg/cm^2",
+		"°c", "c", "°f", "f", "g/s", "gps", "grams/s", "g/sec", "lb/min", "lbs/min", "kg/h", "kg/hr", "g/rev", "g/r",
+		"km/h", "kph", "kmh", "mph", "λ", "lambda", "la", "afr", "a/f", ":1", "afr(gasoline)",
+		"°", "°btdc", "°atdc", "°ca", "steps", "hz", "a", "ma", "n·m", "nm", "cc", "raw", "count", "counts",
+		"gear", "on/off", "mm", "km", "mi", "l/h", "cc/min", "mpg", "l/100km", "ohm", "ohms", "bit", "hex",
+		"multiplier", "grams/sec", "%duty",
+	} {
+		knownUnits[u] = true
+	}
+}
+
+// splitHeader separates "Name (unit)" into its parts.
+func splitHeader(h string) (name, units string) {
+	h = strings.TrimSpace(strings.Trim(strings.TrimSpace(h), `"`))
+	if m := unitSuffix.FindStringSubmatch(h); m != nil {
+		if isUnit(normUnit(m[2])) {
+			return strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
+		}
+	}
+	return h, ""
+}
+
+var timeNames = map[string]bool{
+	"time": true, "timestamp": true, "elapsed": true, "elapsedtime": true, "logtime": true,
+	"timems": true, "timemsec": true, "times": true, "timesec": true, "t": true, "timestampms": true,
+}
+
+// LoadCSV reads a log file from disk.
+func LoadCSV(path string, opt Options) (*Log, error) {
+	limit := opt.MaxBytes
+	if limit <= 0 {
+		limit = 256 << 20
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > limit {
+		return nil, fmt.Errorf("%s is %d bytes; larger than the %d byte limit", filepath.Base(path), st.Size(), limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	return ParseCSV(filepath.Base(path), data, opt)
+}
+
+// ParseCSV reads a delimited text log. It accepts comma, semicolon or tab
+// separated files, an optional units row under the header, comment lines
+// starting with '#', and time given in seconds, milliseconds or as a clock
+// time. Columns it recognises are converted to canonical units; all other
+// columns are kept unchanged under their own names.
+func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	if len(data) >= 2 && (data[0] == 0xFF && data[1] == 0xFE || data[0] == 0xFE && data[1] == 0xFF) {
+		return nil, errors.New("the file is UTF-16 encoded; save it as UTF-8 or plain CSV first")
+	}
+	if !utf8.Valid(data) {
+		// Loggers on Windows often write the degree sign in a legacy code
+		// page. Interpret the bytes as Latin-1 so that such headers survive.
+		var b bytes.Buffer
+		b.Grow(len(data) + len(data)/8)
+		for _, c := range data {
+			if c < utf8.RuneSelf {
+				b.WriteByte(c)
+			} else {
+				b.WriteRune(rune(c))
+			}
+		}
+		data = b.Bytes()
+	}
+	var lines []string
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	for sc.Scan() {
+		lines = append(lines, strings.TrimRight(sc.Text(), "\r"))
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", name, err)
+	}
+
+	l := &Log{Name: name}
+	// Locate the header: the first line that splits into at least two fields
+	// and is followed, within two lines, by a mostly numeric row with the
+	// same number of fields.
+	hdr, delim := -1, byte(',')
+	for i := 0; i < len(lines) && i < 200 && hdr < 0; i++ {
+		ln := lines[i]
+		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
+			continue
+		}
+		for _, d := range []byte{',', ';', '\t'} {
+			f := headerFields(ln, d)
+			if len(f) < 2 || numericShare(f, d) > 0.5 {
+				continue
+			}
+			for k := i + 1; k < len(lines) && k <= i+2; k++ {
+				if g, ok := rowFields(lines[k], d, len(f)); ok && numericShare(g, d) >= 0.5 {
+					hdr, delim = i, d
+					break
+				}
+			}
+			if hdr >= 0 {
+				break
+			}
+		}
+	}
+	if hdr < 0 {
+		return nil, errors.New("no header row followed by numeric data was found; is this a CSV data log?")
+	}
+	heads := headerFields(lines[hdr], delim)
+	ncol := len(heads)
+	if ncol > MaxColumns {
+		return nil, fmt.Errorf("the header has %d columns; this program reads logs with up to %d", ncol, MaxColumns)
+	}
+	first := hdr + 1
+	// A units row, where there is one, sits directly under the header and
+	// has one field per column. Any other line there (blank, a comment, a
+	// stray word) is left to the row loop below, which skips it.
+	var unitRow []string
+	if first < len(lines) {
+		if g, ok := rowFields(lines[first], delim, ncol); ok && numericShare(g, delim) < 0.5 {
+			unitRow = g
+			first++
+		}
+	}
+
+	// Names, units and the time column come from the header alone, so they
+	// are settled before the rows are read.
+	tcol := -1
+	names := make([]string, ncol)
+	units := make([]string, ncol)
+	// strange holds, per column, what the units row says where that is not a
+	// unit this program knows. Such a column must not be read as if no unit
+	// were stated: "psi abs" under a pressure is not kPa.
+	strange := make([]string, ncol)
+	knownInRow := 0
+	for c, h := range heads {
+		names[c], units[c] = splitHeader(h)
+		if unitRow != nil && units[c] == "" {
+			u := strings.TrimSpace(strings.Trim(strings.TrimSpace(unitRow[c]), `"`))
+			switch nu := normUnit(u); {
+			case nu == "":
+			case isUnit(nu):
+				units[c] = u
+				knownInRow++
+			default:
+				strange[c] = u
+			}
+		}
+		if tcol < 0 && timeNames[Normalize(names[c])] {
+			tcol = c
+		}
+	}
+	if unitRow != nil && knownInRow == 0 {
+		// Not one unit in it: some other line of text, not a row of units.
+		for c := range strange {
+			strange[c] = ""
+		}
+		l.Warnings = append(l.Warnings, "the line under the header holds no unit this program knows; it was not read as a row of units, and every column is taken to be in its usual unit")
+	}
+
+	cols := make([][]float64, ncol)
+	var timeText []string // the time column as written, for clock times
+	skipped := 0
+	rows := 0
+	for i := first; i < len(lines); i++ {
+		ln := lines[i]
+		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
+			continue
+		}
+		f, ok := rowFields(ln, delim, ncol)
+		if !ok {
+			skipped++
+			continue
+		}
+		if rows >= maxRows {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read", maxRows))
+			break
+		}
+		if (rows+1)*ncol > maxCells {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read: with %d columns the file holds more values than this program keeps from one log (%d). What happened after that is not in any analysis; split the file to use the rest", rows, ncol, maxCells))
+			break
+		}
+		for c := 0; c < ncol; c++ {
+			cols[c] = append(cols[c], parseNumber(f[c], delim))
+		}
+		if tcol >= 0 {
+			timeText = append(timeText, f[tcol])
+		}
+		rows++
+	}
+	if rows == 0 {
+		return nil, errors.New("the file has a header but no data rows")
+	}
+	if skipped > 0 {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("%d row(s) with a different number of fields were skipped", skipped))
+	}
+
+	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows)
+	timeText = nil
+
+	// Channels. The columns that were set by hand are settled first, so
+	// that such a column is the one that is used where another column comes
+	// out as the same channel by its name. Without a column set by hand the
+	// columns are settled in the order of the file.
+	taken := map[string]string{}
+	chans := make([]*Channel, ncol)
+	byHand := make([]string, ncol)
+	for c := 0; c < ncol; c++ {
+		if n := Normalize(names[c]); n != "" {
+			if m, ok := opt.Mapping[n]; ok {
+				if _, known := InfoFor(m); known || m == "-" {
+					byHand[c] = m
+				}
+			}
+		}
+	}
+	settle := func(c int) {
+		ch := &Channel{Name: names[c], SrcUnits: units[c], Units: units[c], Data: cols[c]}
+		chans[c] = ch
+		key := KeyFor(names[c])
+		if key == "" {
+			key = KeyFor(strings.TrimSpace(strings.Trim(strings.TrimSpace(heads[c]), `"`)))
+		}
+		if m := byHand[c]; m != "" {
+			ch.ByHand = true
+			key = m
+			if m == "-" {
+				key = ""
+			}
+		}
+		if key != "" && c < len(strange) && strange[c] != "" {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: the units row says %q, which is not a unit this program knows; the column is kept but not used for analysis", names[c], strange[c]))
+			ch.SrcUnits, ch.Units = strange[c], strange[c]
+			key = ""
+		}
+		kindNote := ""
+		if key != "" {
+			k2, note, err := pressureKey(key, names[c], units[c])
+			if err != nil {
+				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
+			}
+			key, kindNote = k2, note
+		}
+		if key != "" {
+			if prev, dup := taken[key]; dup {
+				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q looks like the same channel as %q; only %q is used", names[c], prev, prev))
+				key = ""
+			}
+		}
+		if key != "" {
+			asWritten := ch.Data
+			err := canonicalise(ch, key)
+			if err == nil && ch.ByHand {
+				if err = implausible(key, ch.Data); err != nil {
+					// Not this channel after all: the column is kept
+					// as the file holds it.
+					ch.Data, ch.Key, ch.Units, ch.Note = asWritten, "", ch.SrcUnits, ""
+				}
+			}
+			if err != nil {
+				l.Warnings = append(l.Warnings, fmt.Sprintf("column %q: %v; it is kept but not used for analysis", names[c], err))
+			} else {
+				taken[key] = names[c]
+				if kindNote != "" {
+					if ch.Note != "" {
+						ch.Note += "; "
+					}
+					ch.Note += kindNote
+				}
+				if ch.ByHand {
+					if ch.Note != "" {
+						ch.Note += "; "
+					}
+					ch.Note += "what this column is was set by hand"
+				}
+			}
+		}
+	}
+	use := func(c int) bool { return c != tcol && names[c] != "" }
+	for c := 0; c < ncol; c++ {
+		if use(c) && byHand[c] != "" {
+			settle(c)
+		}
+	}
+	for c := 0; c < ncol; c++ {
+		if use(c) && byHand[c] == "" {
+			settle(c)
+		}
+	}
+	for c := 0; c < ncol; c++ {
+		if chans[c] != nil {
+			l.Channels = append(l.Channels, chans[c])
+		}
+	}
+	l.reindex()
+	l.derive()
+	if len(l.byKey) == 0 {
+		l.Warnings = append(l.Warnings, "none of the columns were recognised; map them by hand before analysing this log")
+	}
+	return l, nil
+}
+
+// plausible gives the range, in canonical units, that the readings of a
+// channel do not leave on this engine. The ranges are wide on purpose: they
+// are not limits for the engine but a test of whether a column can be the
+// channel at all. A channel that is not listed can read anything.
+var plausible = map[string][2]float64{
+	RPM: {0, 12000}, Load: {0, 8}, MAF: {0, 700}, MAFVolts: {0, 5.5}, MAP: {0, 450}, Boost: {-110, 350}, Baro: {40, 115},
+	TPS: {-5, 105}, ECT: {-50, 160}, IAT: {-50, 160}, Battery: {0, 20}, Speed: {0, 400}, Gear: {0, 6},
+	Ignition: {-60, 80}, Knock: {-30, knockRounding}, FineKnock: {-30, 30}, IAM: {0, 1.001}, STFT: {-60, 60}, LTFT: {-60, 60},
+	Lambda: {0.4, 30}, LambdaTarget: {0.4, 30}, O2Front: {0, 5.5}, InjPW: {0, 150}, InjDuty: {0, 200}, WGDuty: {0, 100.5},
+	BoostTarget: {0, 450}, WGIntegral: {-100.5, 100.5}, WGMaxDuty: {0, 100.5}, IgnBase: {-60, 80}, IdleDuty: {0, 100.5},
+	IdleSwitch: {0, 1}, NeutralSw: {0, 1},
+}
+
+// implausible says why a column that was set by hand cannot be the channel:
+// more than one in a hundred of its readings, after conversion, lie outside
+// what the channel can read on this engine. A single stray reading (a
+// sensor that dropped out for a row) does not rule a long column out. A
+// column that was recognised by its name is not tested this way; what a
+// logger writes under a name this program knows has been looked at, what
+// stands in a column of any other name has not.
+func implausible(key string, data []float64) error {
+	lim, ok := plausible[key]
+	if !ok {
+		return nil
+	}
+	n, out := 0, 0
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, v := range data {
+		if math.IsNaN(v) {
+			continue
+		}
+		n++
+		lo, hi = math.Min(lo, v), math.Max(hi, v)
+		if v < lim[0] || v > lim[1] {
+			out++
+		}
+	}
+	if out*100 <= n {
+		return nil
+	}
+	info, _ := InfoFor(key)
+	unit := ""
+	if info.Units != "" {
+		unit = " " + info.Units
+	}
+	return fmt.Errorf("it was set by hand to %q, but %d of its %d readings lie outside what that channel can read on this engine (%g to %g%s); the column runs from %g to %g", info.Name, out, n, lim[0], lim[1], unit, lo, hi)
+}
+
+// canonicalise converts a channel in place to the canonical units of key.
+func canonicalise(ch *Channel, key string) error {
+	conv, note, ok := converter(key, ch.SrcUnits)
+	if !ok {
+		return fmt.Errorf("units %q are not understood for %s", ch.SrcUnits, key)
+	}
+	info, _ := InfoFor(key)
+	med := medianAbs(ch.Data)
+	switch key {
+	case Lambda, LambdaTarget:
+		// Without units, tell lambda from AFR by magnitude.
+		if normUnit(ch.SrcUnits) == "" && med > 5 {
+			conv, note = scale(1/StoichAFR), fmt.Sprintf("values look like AFR; converted to λ (÷%.1f)", StoichAFR)
+		}
+	case IAM:
+		// Some ECUs report the multiplier on a 0..16 scale.
+		if normUnit(ch.SrcUnits) != "%" {
+			if mx := maxOf(ch.Data); mx > 1.5 && mx <= 16 {
+				conv, note = scale(1.0/16), "values look like a 0..16 scale; converted to 0..1"
+			} else if mx > 16 && mx <= 100 {
+				conv, note = scale(0.01), "values look like a percentage; converted to 0..1"
+			}
+		}
+	case Knock, FineKnock:
+		// Canonical sign: negative is retard. A column named "... retard"
+		// that holds positive numbers uses the opposite convention.
+		if strings.Contains(strings.ToLower(ch.Name), "retard") && maxOf(ch.Data) > 0 && minOf(ch.Data) >= 0 {
+			conv, note = scale(-1), "positive retard values; sign flipped so that negative means retard"
+		}
+		// Feedback knock retard is never positive. A "knock correction"
+		// column that is, holds the whole advance the knock control adds
+		// (base map advance included, positive while there is no knock).
+		// Read as retard it would make a knocking engine look quiet, so it
+		// is not accepted as this channel.
+		//
+		// Such a column stays above zero for as long as the engine is under
+		// load, so two readings above zero in a row settle it, however short
+		// that stretch is against the whole log: the seconds of one pull in
+		// a long drive are the ones that matter. A single reading above zero
+		// between two that are not is taken for a glitch; the knock analysis
+		// leaves such a row out and reports it. More than one of those in a
+		// thousand readings is no glitch either.
+		if key == Knock {
+			n, pos, run, longest, first, worst := 0, 0, 0, 0, -1, 0.0
+			for i, v := range ch.Data {
+				if math.IsNaN(v) {
+					continue
+				}
+				n++
+				cv := conv(v)
+				if cv <= knockRounding {
+					run = 0
+					continue
+				}
+				pos++
+				run++
+				longest = max(longest, run)
+				if first < 0 {
+					first = i
+				}
+				worst = math.Max(worst, cv)
+			}
+			if longest >= 2 || pos > max(1, n/1000) {
+				return fmt.Errorf("it is above zero in %d of %d samples (first in data row %d, up to %+.1f°, %d in a row), which feedback knock retard never is; it looks like the advance the knock control adds, which is a different quantity", pos, n, first+1, worst, longest)
+			}
+		}
+	case O2Front, MAFVolts, Battery:
+		// Without units, tell volts from millivolts by magnitude: none of
+		// these sensors reads tens of volts (the battery: hundreds).
+		limit := 10.0
+		if key == O2Front {
+			limit = 5
+		}
+		if key == Battery {
+			limit = 100
+		}
+		if normUnit(ch.SrcUnits) == "" && maxOf(ch.Data) > limit {
+			conv, note = scale(0.001), "values look like millivolts; converted to volts"
+		}
+	case Load:
+		// Load in g/rev stays in single digits on this engine. Larger
+		// numbers without a unit are a percentage load.
+		if normUnit(ch.SrcUnits) == "" {
+			if mx := maxOf(ch.Data); mx > 8 {
+				return fmt.Errorf("values up to %.0f do not look like g/rev (a calculated load in %% is a different quantity)", mx)
+			}
+		}
+	}
+	out := make([]float64, len(ch.Data))
+	for i, v := range ch.Data {
+		out[i] = conv(v)
+	}
+	ch.Data = out
+	ch.Key = key
+	ch.Units = info.Units
+	ch.Note = note
+	return nil
+}
+
+// knockRounding is how far above zero a knock retard reading may lie and
+// still be zero: half a degree is the smallest step these ECUs report.
+const knockRounding = 0.25
+
+func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []string, rows int) ([]float64, []bool) {
+	t := make([]float64, rows)
+	gap := make([]bool, rows)
+	evenly := func() ([]float64, []bool) {
+		for i := range t {
+			t[i] = float64(i) * 0.1
+		}
+		l.TimeEstimated = true
+		return t, gap
+	}
+	if tcol < 0 {
+		l.Warnings = append(l.Warnings, "no time column was found; samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate")
+		return evenly()
+	}
+	raw := cols[tcol]
+	// Clock times such as 12:34:56.789.
+	clock := 0
+	for i := 0; i < rows && i < 50; i++ {
+		if _, ok := parseClock(timeText[i]); ok {
+			clock++
+		}
+	}
+	k := 1.0
+	if clock > 0 && clock >= min(rows, 50)/2 {
+		// A time of day starts again at midnight; carry the day over.
+		day, last := 0.0, math.NaN()
+		for i := 0; i < rows; i++ {
+			if v, ok := parseClock(timeText[i]); ok {
+				if !math.IsNaN(last) && v < last-43200 {
+					day += 86400
+				}
+				last = v
+				raw[i] = v + day
+			} else {
+				raw[i] = math.NaN()
+			}
+		}
+	} else {
+		switch normUnit(units[tcol]) {
+		case "ms", "msec":
+			k = 0.001
+		case "us", "µs", "usec":
+			k = 1e-6
+		case "s", "sec":
+			k = 1
+		default:
+			// No units: decide from the typical step between rows. Loggers
+			// sample faster than once every five seconds, so a step of five
+			// or more must be milliseconds.
+			var d []float64
+			for i := 1; i < rows; i++ {
+				if dv := raw[i] - raw[i-1]; dv > 0 {
+					d = append(d, dv)
+				}
+			}
+			if len(d) > 0 {
+				sort.Float64s(d)
+				if d[len(d)/2] >= 5 {
+					k = 0.001
+					l.Warnings = append(l.Warnings, "the time column has no units; it was read as milliseconds")
+				}
+			}
+		}
+	}
+	// Rows whose time could not be read. A row without a time is still a
+	// row of the recording: to treat each as the start of a new recording
+	// would hide every knock event and every lean stretch next to it.
+	bad, example := 0, ""
+	for i := 0; i < rows; i++ {
+		if math.IsNaN(raw[i]) {
+			if bad == 0 {
+				example = strings.TrimSpace(timeText[i])
+			}
+			bad++
+		}
+	}
+	if bad > rows/2 {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: %d of %d rows hold neither a number nor a clock time this program knows (for example %q). Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", bad, rows, example))
+		return evenly()
+	}
+	// Normalise: start at zero, never decrease, mark discontinuities.
+	var steps []float64
+	for i := 1; i < rows; i++ {
+		if dv := (raw[i] - raw[i-1]) * k; dv > 0 {
+			steps = append(steps, dv)
+		}
+	}
+	typical := 0.1
+	if len(steps) > 0 {
+		sort.Float64s(steps)
+		typical = steps[len(steps)/2]
+	}
+	if bad > 0 {
+		filled := fillTimes(raw, typical/k)
+		note := "they were given times in step with the rows around them"
+		if filled < bad {
+			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
+		}
+		l.Warnings = append(l.Warnings, fmt.Sprintf("the time could not be read on %d of %d rows (for example %q); %s", bad, rows, example, note))
+	}
+	var offset, prev float64
+	started := false
+	back := 0
+	for i := 0; i < rows; i++ {
+		v := raw[i] * k
+		if math.IsNaN(v) {
+			if started {
+				t[i] = prev
+			}
+			gap[i] = true
+			continue
+		}
+		if !started {
+			offset = -v
+			prev = 0
+			t[i] = 0
+			started = true
+			continue
+		}
+		cur := v + offset
+		switch {
+		case cur < prev:
+			// Time went backwards: a new recording appended to the file.
+			offset += prev - cur + typical
+			cur = prev + typical
+			gap[i] = true
+			if l.Restart == nil {
+				l.Restart = make([]bool, rows)
+			}
+			l.Restart[i] = true
+			back++
+		case cur-prev > 10*typical && cur-prev > 1.0:
+			gap[i] = true
+		}
+		t[i] = cur
+		prev = cur
+	}
+	if back > 0 {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("time restarts %d time(s) in this file; the recordings were joined end to end", back))
+	}
+	// A time column coarser than the logging rate: a clock that counts
+	// whole seconds, written ten times a second, in the whole file or in a
+	// part of it. The step of the clock is only known where it moves.
+	step := 0.0
+	if len(steps) > 0 {
+		step = typical
+	}
+	if s := spreadStamps(t, gap, step); s.coarse {
+		l.TimeEstimated = true
+		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread over that step (about %s apart), so times within a step are estimates", s.shared, rows, seconds(typical), seconds(s.pace))
+		if s.ends > 0 {
+			note += fmt.Sprintf(". %d rows share the first or the last time of a recording. The column does not say how long they took, so they were laid out at the pace of the rows near them", s.ends)
+		}
+		if s.holes > 0 {
+			note += fmt.Sprintf(". %d rows share a time after which the column moves on by more than its usual step. Whether they took one step or all of that time is not known; they were laid out over it at about the pace of the rows near them", s.holes)
+		}
+		note += ". Rates of change are approximate, and timing is not restored from this log"
+		if s.guessed > 0 {
+			note += fmt.Sprintf(". %d rows lie where the column changes too rarely to tell how far apart they are; they were laid out at that pace as a guess", s.guessed)
+		}
+		l.Warnings = append(l.Warnings, note)
+	}
+	return t, gap
+}
+
+// seconds prints a length of time for a note.
+func seconds(v float64) string {
+	switch {
+	case v >= 10:
+		return fmt.Sprintf("%.0f s", v)
+	case v >= 1:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + " s"
+	default:
+		return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.3f", v), "0"), ".") + " s"
+	}
+}
+
+// spread is what spreadStamps found and did.
+type spread struct {
+	shared  int     // rows that carry the same time as the row before
+	guessed int     // rows in a stretch without a complete stamp: their pace is a guess
+	pace    float64 // the time between two rows that shared a time, as they were laid out
+	coarse  bool    // the times of the rows are estimates
+	ends    int     // rows on a first or last time of a stretch that three rows or more share
+	holes   int     // rows on a time in the middle of a stretch that three rows or more share, laid out over more than a usual step of the column
+}
+
+// spreadStamps deals with rows that carry the same time as the row before.
+// Left alone, each of them would count for a whole step of the clock. A
+// stretch is the part of the file between two pauses, and a stamp one time
+// of the column with the rows that carry it. step is the usual step of the
+// column from one row to the next (0 where it is not known).
+//
+// The rows of a stamp in the middle of a stretch are spread evenly up to the
+// next stamp: the clock shows where they begin and where they end. Where the
+// column then moves on by more than twice what those rows need at the pace
+// of the rows near them, there is a hole in the clock after them; they are
+// laid out at that pace, and the hole stays a hole.
+//
+// The rows of the first and of the last stamp of a stretch have no such
+// frame. Those of a first stamp are laid out so that they end where the next
+// stamp begins, those of a last stamp run on from it, both at the pace of
+// the nearest complete stamps of the stretch (the stamps of the whole file
+// where the stretch has none). How long such rows took is not in the column:
+// the clock may have stood still while they were written, it may count in
+// coarser steps there, or they may have been written in a burst. They are
+// given the longest of these readings. A run of lean readings on them is
+// then not cut short, and where three rows or more share such a time the
+// times count as estimates, so nothing that needs time as evidence is drawn
+// from the log.
+//
+// The times are estimates (coarse) when more than one row in ten of a
+// stretch shares its time, when three rows or more share the first or the
+// last time of a stretch, or when three rows or more share a time in the
+// middle and had to be laid out over more than one and a half usual steps of
+// the column (a hole in the clock after them: whether they took one step or
+// all of it is not known). Two rows that share a time now and then, a fine
+// clock with some jitter, do not count as such by themselves, and neither do
+// the rows of a few steps in the middle of a stretch that each keep the
+// length of a usual step.
+func spreadStamps(t []float64, gap []bool, step float64) spread {
+	var s spread
+	n := len(t)
+	type run struct{ at, count int }
+	var stretches [][]run
+	for a := 0; a < n; {
+		b := a + 1
+		for b < n && !gap[b] {
+			b++
+		}
+		var runs []run
+		repeated := 0
+		for i := a; i < b; {
+			j := i + 1
+			for j < b && t[j] == t[i] {
+				j++
+			}
+			runs = append(runs, run{i, j - i})
+			repeated += j - i - 1
+			i = j
+		}
+		// A clock coarser than the logging rate in this stretch, whatever
+		// the rest of the file does.
+		if repeated > (b-a)/10 {
+			s.coarse = true
+		}
+		s.shared += repeated
+		stretches = append(stretches, runs)
+		a = b
+	}
+	if s.shared == 0 {
+		return spread{}
+	}
+	// complete is the time per row of stamp k of a stretch, which has a stamp
+	// before and after it.
+	complete := func(runs []run, k int) float64 {
+		return (t[runs[k+1].at] - t[runs[k].at]) / float64(runs[k].count)
+	}
+	// The pace of the file: time per row in the stamps that have a stamp
+	// before and after them. Where there is none, the fuller of two stamps
+	// that are both cut short is the better guide; failing that, a tenth of
+	// a second.
+	var paces, rough []float64
+	for _, runs := range stretches {
+		for k := 1; k+1 < len(runs); k++ {
+			paces = append(paces, complete(runs, k))
+		}
+		if len(runs) == 2 {
+			rough = append(rough, (t[runs[1].at]-t[runs[0].at])/float64(max(runs[0].count, runs[1].count)))
+		}
+	}
+	known := len(paces) > 0
+	filePace := 0.1
+	switch {
+	case known:
+		sort.Float64s(paces)
+		filePace = paces[len(paces)/2]
+	case len(rough) > 0:
+		sort.Float64s(rough)
+		filePace = rough[len(rough)/2]
+	}
+	// used holds the time between two rows of each stamp of more than one
+	// row, as it was laid out.
+	var used []float64
+	for _, runs := range stretches {
+		rows, repeats := 0, false
+		stamps := make([]float64, len(runs))
+		for k, r := range runs {
+			stamps[k] = t[r.at]
+			rows += r.count
+			repeats = repeats || r.count > 1
+		}
+		if !repeats {
+			continue
+		}
+		if !known || len(runs) < 3 {
+			s.guessed += rows
+		}
+		// near is the pace at stamp k of the stretch: that of the (up to
+		// three) complete stamps nearest to it. A file whose logging rate
+		// changes keeps the rate of the part the stamp is in. It reads the
+		// stamps as the file gave them, not the rows as laid out so far.
+		near := func(k int) float64 {
+			var ps []float64
+			for d := 1; d < len(runs) && len(ps) < 3; d++ {
+				for _, j := range [2]int{k - d, k + d} {
+					if j >= 1 && j+1 < len(runs) && len(ps) < 3 {
+						ps = append(ps, (stamps[j+1]-stamps[j])/float64(runs[j].count))
+					}
+				}
+			}
+			if len(ps) == 0 {
+				return filePace
+			}
+			sort.Float64s(ps)
+			return ps[len(ps)/2]
+		}
+		for k, r := range runs {
+			var each float64
+			switch {
+			case k > 0 && k+1 < len(runs):
+				// A stamp in the middle of the stretch.
+				each = (stamps[k+1] - stamps[k]) / float64(r.count)
+				if r.count > 1 {
+					if p := near(k); each > 2*p*(1+1e-9) {
+						// A hole in the clock after these rows.
+						each = p
+					}
+					if r.count > 2 && step > 0 && float64(r.count)*each > 1.5*step {
+						s.coarse = true
+						s.holes += r.count
+					}
+				}
+				for j := 0; j < r.count; j++ {
+					t[r.at+j] = stamps[k] + float64(j)*each
+				}
+			case r.count == 1:
+				// One row on the first or the last time of the stretch. A
+				// first row that the next stamp follows later than the rows
+				// near it follow each other is moved up to it: with a coarse
+				// clock it is the last row of its step.
+				if k+1 < len(runs) {
+					each = math.Min(near(k), stamps[k+1]-stamps[k])
+					if step > 0 {
+						each = math.Min(each, step)
+					}
+					t[r.at] = stamps[k+1] - each
+				}
+			default:
+				// Several rows on the first or the last time of the stretch.
+				if r.count > 2 {
+					s.coarse = true
+					s.ends += r.count
+				}
+				each = near(k)
+				if k+1 < len(runs) {
+					for j := 0; j < r.count; j++ {
+						t[r.at+j] = stamps[k+1] - float64(r.count-j)*each
+					}
+				} else {
+					for j := 0; j < r.count; j++ {
+						t[r.at+j] = stamps[k] + float64(j)*each
+					}
+				}
+			}
+			if r.count > 1 {
+				used = append(used, each)
+			}
+		}
+	}
+	s.pace = filePace
+	if len(used) > 0 {
+		sort.Float64s(used)
+		s.pace = used[len(used)/2]
+	}
+	// Time starts at zero and never runs backwards, across stretches too.
+	// The rows of a first stamp can reach back past the end of the stretch
+	// before, and those of a last stamp past the start of the next: how long
+	// the pause between the two was is then not known, and a usual step of
+	// the column is left between them, as it is where the time starts again.
+	if n > 0 && t[0] != 0 {
+		first := t[0]
+		for i := range t {
+			t[i] -= first
+		}
+	}
+	shift := 0.0
+	for i := 1; i < n; i++ {
+		t[i] += shift
+		if t[i] < t[i-1] {
+			least := t[i-1]
+			if gap[i] {
+				least += step
+			}
+			shift += least - t[i]
+			t[i] = least
+		}
+	}
+	return s
+}
+
+// fillTimes gives the rows of raw that hold no time (NaN) one, where the
+// rows around them show that the recording ran on: a run of such rows
+// between two rows that are no further apart than three typical steps per
+// row is spread evenly between them, and a run at the start or the end of
+// the file continues at the typical step. Runs that lie in a pause stay
+// without a time. It returns the number of rows filled.
+func fillTimes(raw []float64, typical float64) int {
+	n, filled := len(raw), 0
+	if !(typical > 0) {
+		return 0
+	}
+	for i := 0; i < n; {
+		if !math.IsNaN(raw[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < n && math.IsNaN(raw[j]) {
+			j++
+		}
+		// Rows i..j-1 hold no time; a is the row before, j the row after.
+		a := i - 1
+		switch {
+		case a < 0 && j >= n:
+			// Nothing to go by.
+		case a < 0:
+			for m := j - 1; m >= i; m-- {
+				raw[m] = raw[m+1] - typical
+				filled++
+			}
+		case j >= n:
+			for m := i; m < j; m++ {
+				raw[m] = raw[m-1] + typical
+				filled++
+			}
+		default:
+			span, parts := raw[j]-raw[a], float64(j-a)
+			if span > 0 && span <= 3*typical*parts {
+				for m := i; m < j; m++ {
+					raw[m] = raw[a] + span*float64(m-a)/parts
+					filled++
+				}
+			}
+		}
+		i = j
+	}
+	return filled
+}
+
+// A zone at the end of a time: "+02:00", "-0500", "+02".
+var zoneSuffix = regexp.MustCompile(`[+-]\d{2}(:?\d{2})?$`)
+
+// parseClock reads a time of day or an elapsed time written with colons and
+// returns it in seconds. It accepts minutes:seconds and
+// hours:minutes:seconds, a fraction after a point, a comma or a third colon
+// ("15:30:20:100"), a date in front, "AM"/"PM" behind, and a zone ("Z",
+// "+02:00") at the end, which is dropped: only differences between rows
+// matter.
+func parseClock(s string) (float64, bool) {
+	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), `"`))
+	// A twelve-hour clock.
+	twelve, pm := false, false
+	up := strings.ToUpper(s)
+	for _, suf := range []string{"A.M.", "P.M.", "AM", "PM"} {
+		if strings.HasSuffix(up, suf) {
+			twelve, pm = true, suf[0] == 'P'
+			s = strings.TrimSpace(s[:len(s)-len(suf)])
+			break
+		}
+	}
+	if !twelve {
+		if strings.HasSuffix(s, "Z") || strings.HasSuffix(s, "z") {
+			s = strings.TrimSpace(s[:len(s)-1])
+		} else if strings.Contains(s, ":") {
+			if m := zoneSuffix.FindStringIndex(s); m != nil && strings.Contains(s[:m[0]], ":") {
+				s = strings.TrimSpace(s[:m[0]])
+			}
+		}
+	}
+	// Drop a leading date ("2026-06-01 12:34:56.7" or "2026-06-01T12:34:56").
+	if i := strings.LastIndexAny(s, " T"); i >= 0 {
+		s = s[i+1:]
+	}
+	p := strings.Split(s, ":")
+	if len(p) < 2 || len(p) > 4 {
+		return 0, false
+	}
+	frac := 0.0
+	if len(p) == 4 {
+		// The last field is a fraction of a second: three digits are
+		// milliseconds, and any other width is read the same way, as the
+		// digits behind the point.
+		d := p[3]
+		if d == "" || len(d) > 9 || strings.Trim(d, "0123456789") != "" {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat("0."+d, 64)
+		if err != nil {
+			return 0, false
+		}
+		frac, p = v, p[:3]
+	}
+	var total float64
+	for i, part := range p {
+		part = strings.Replace(part, ",", ".", 1)
+		v, err := strconv.ParseFloat(part, 64)
+		if err != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
+			return 0, false
+		}
+		if i < len(p)-1 && v != math.Trunc(v) {
+			return 0, false
+		}
+		if twelve && i == 0 {
+			if v < 1 || v > 12 {
+				return 0, false
+			}
+			if v == 12 {
+				v = 0
+			}
+			if pm {
+				v += 12
+			}
+		}
+		total = total*60 + v
+	}
+	if twelve && len(p) == 2 {
+		total *= 60 // "3:30 PM" is hours and minutes, not minutes and seconds
+	}
+	return total + frac, true
+}
+
+// headerFields splits a header line. A delimiter at the end of the line
+// leaves an empty last field, which is not a column.
+func headerFields(ln string, delim byte) []string {
+	f := splitLine(ln, delim)
+	if n := len(f); n > 1 && strings.TrimSpace(f[n-1]) == "" {
+		f = f[:n-1]
+	}
+	return f
+}
+
+// rowFields splits a line under the header and reports whether it has one
+// field per column. One extra empty field from a trailing delimiter is
+// accepted and dropped.
+func rowFields(ln string, delim byte, ncol int) ([]string, bool) {
+	f := splitLine(ln, delim)
+	if len(f) == ncol+1 && strings.TrimSpace(f[ncol]) == "" {
+		f = f[:ncol]
+	}
+	return f, len(f) == ncol
+}
+
+// splitLine splits one CSV line, honouring double quotes.
+func splitLine(ln string, delim byte) []string {
+	if !strings.Contains(ln, `"`) {
+		return strings.Split(ln, string(delim))
+	}
+	var out []string
+	var b strings.Builder
+	quoted := false
+	for i := 0; i < len(ln); i++ {
+		ch := ln[i]
+		switch {
+		case ch == '"':
+			if quoted && i+1 < len(ln) && ln[i+1] == '"' {
+				b.WriteByte('"')
+				i++
+			} else {
+				quoted = !quoted
+			}
+		case ch == delim && !quoted:
+			out = append(out, b.String())
+			b.Reset()
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return append(out, b.String())
+}
+
+// parseNumber reads one field. Text that is not a number becomes NaN, except
+// for on/off style flags.
+func parseNumber(s string, delim byte) float64 {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return math.NaN()
+	}
+	if delim != ',' && strings.Count(s, ",") == 1 && !strings.Contains(s, ".") {
+		s = strings.Replace(s, ",", ".", 1) // decimal comma
+	}
+	if v, err := strconv.ParseFloat(s, 64); err == nil {
+		if math.IsInf(v, 0) {
+			return math.NaN()
+		}
+		return v
+	}
+	switch strings.ToLower(s) {
+	case "on", "true", "yes":
+		return 1
+	case "off", "false", "no":
+		return 0
+	}
+	return math.NaN()
+}
+
+func numericShare(f []string, delim byte) float64 {
+	if len(f) == 0 {
+		return 0
+	}
+	n := 0
+	for _, s := range f {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if !math.IsNaN(parseNumber(s, delim)) {
+			n++
+		} else if _, ok := parseClock(s); ok {
+			n++
+		}
+	}
+	return float64(n) / float64(len(f))
+}
+
+func medianAbs(v []float64) float64 {
+	var a []float64
+	for _, x := range v {
+		if !math.IsNaN(x) {
+			a = append(a, math.Abs(x))
+		}
+	}
+	if len(a) == 0 {
+		return 0
+	}
+	sort.Float64s(a)
+	return a[len(a)/2]
+}
+
+func maxOf(v []float64) float64 {
+	m := math.Inf(-1)
+	for _, x := range v {
+		if !math.IsNaN(x) && x > m {
+			m = x
+		}
+	}
+	return m
+}
+
+func minOf(v []float64) float64 {
+	m := math.Inf(1)
+	for _, x := range v {
+		if !math.IsNaN(x) && x < m {
+			m = x
+		}
+	}
+	return m
+}
+
+// WriteCSV writes a log in this tool's own CSV layout: a "Time (s)" column
+// followed by one column per channel named "Name (units)".
+func WriteCSV(w io.Writer, l *Log) error {
+	bw := bufio.NewWriter(w)
+	bw.WriteString("Time (s)")
+	var chans []*Channel
+	for _, c := range l.Channels {
+		if c.Derived {
+			continue
+		}
+		chans = append(chans, c)
+		bw.WriteByte(',')
+		bw.WriteString(csvField(headerFor(c)))
+	}
+	bw.WriteString("\r\n")
+	for i := range l.Time {
+		bw.WriteString(strconv.FormatFloat(l.Time[i], 'f', 3, 64))
+		for _, c := range chans {
+			bw.WriteByte(',')
+			if v := c.Data[i]; !math.IsNaN(v) {
+				bw.WriteString(strconv.FormatFloat(v, 'f', -1, 64))
+			}
+		}
+		bw.WriteString("\r\n")
+	}
+	return bw.Flush()
+}
+
+func headerFor(c *Channel) string {
+	name := c.Name
+	if c.Key != "" {
+		if info, ok := InfoFor(c.Key); ok {
+			name = info.Name
+		}
+	}
+	if c.Units != "" {
+		return name + " (" + c.Units + ")"
+	}
+	return name
+}
+
+func csvField(s string) string {
+	if strings.ContainsAny(s, ",\"\r\n") {
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+	}
+	return s
+}

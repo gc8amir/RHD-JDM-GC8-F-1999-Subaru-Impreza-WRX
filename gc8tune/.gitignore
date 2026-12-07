@@ -1,0 +1,9 @@
+# build output
+/dist/
+/gc8tune
+/gc8tune.exe
+*.test
+# local working files
+/drafts/
+/logs/
+*.tmp

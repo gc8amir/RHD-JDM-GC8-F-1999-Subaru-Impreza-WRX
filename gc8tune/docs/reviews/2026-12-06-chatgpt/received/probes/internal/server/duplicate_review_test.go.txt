@@ -1,0 +1,40 @@
+package server
+
+import (
+	"fmt"
+	"gc8tune/internal/model"
+	"strings"
+	"testing"
+)
+
+func TestReviewDuplicateUploadDoesNotIncreaseBoostEvidence(t *testing.T) {
+	s := newSession(nil)
+	if err := s.loadTune("current", "fixture.tune", plainTune()); err != nil {
+		t.Fatal(err)
+	}
+	m := s.current.Cal.Table(model.WGBase)
+	rpm := m.Y[len(m.Y)/2]
+	tps := m.X[len(m.X)-1]
+	base := s.current.Cal.WGBaseDuty(rpm, tps)
+	var csv strings.Builder
+	csv.WriteString("Time (s),RPM,Throttle Position (%),Manifold Absolute Pressure (kPa),Boost Target (kPa),Wastegate Duty (%),Wastegate Duty Integral (%)\n")
+	for i := 0; i < 4; i++ {
+		fmt.Fprintf(&csv, "%.2f,%v,%v,200,200,%v,5\n", 0.1*float64(i), rpm, tps, base+5)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		if _, err := s.importLog("same.csv", "file", "", []byte(csv.String())); err != nil {
+			t.Fatal(err)
+		}
+		logs, err := s.logsByID(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.runModule("boost", logs, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cs := p.Maps[0].Cells; len(cs) > 0 {
+			t.Fatalf("after %d import(s) of the same four rows the default six-sample gate proposed %v to %v at %.0f rpm/%.0f%% throttle: %s", pass, cs[0].Old, cs[0].New, rpm, tps, cs[0].Reason)
+		}
+	}
+}

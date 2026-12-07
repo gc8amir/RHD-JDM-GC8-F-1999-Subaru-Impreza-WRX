@@ -1,0 +1,336 @@
+package logdata
+
+import (
+	"fmt"
+	"math"
+	"testing"
+)
+
+// sparse builds a log sampled every step seconds whose channel holds a
+// reading only where at returns a number.
+func sparse(n int, step float64, at func(i int) float64) *Log {
+	l := &Log{Name: "sparse", Time: make([]float64, n), Gap: make([]bool, n)}
+	d := make([]float64, n)
+	for i := range d {
+		l.Time[i] = float64(i) * step
+		d[i] = at(i)
+	}
+	l.Add(&Channel{Name: "Lambda", Key: Lambda, Data: d})
+	return l
+}
+
+// A channel that is read less often than the log is written leaves empty
+// fields between its readings. Up to Bridge seconds they are read across;
+// further apart, nothing is made up for the time in between.
+func TestShiftedReadsAcrossEmptyFields(t *testing.T) {
+	nan := math.NaN()
+	// A reading every third row of a 10 Hz log: 0.3 s apart.
+	l := sparse(31, 0.1, func(i int) float64 {
+		if i%3 != 0 {
+			return nan
+		}
+		return 0.80 + 0.01*float64(i/3)
+	})
+	got := l.Shifted(Lambda, 0.15)
+	for i := 0; i < 28; i++ {
+		// Time[i]+0.15 lies between the readings at rows 3k and 3k+3.
+		tm := float64(i)*0.1 + 0.15
+		want := 0.80 + 0.01*tm/0.3
+		if !near(got[i], want, 1e-9) {
+			t.Fatalf("row %d: got %v, want %v (read off the line between the readings on both sides)", i, got[i], want)
+		}
+	}
+	for i := 29; i < 31; i++ {
+		if !math.IsNaN(got[i]) {
+			t.Errorf("row %d: got %v past the last reading, want no value", i, got[i])
+		}
+	}
+	// With no delay a row keeps its own reading, and a row without one is
+	// read off the line.
+	zero := l.Shifted(Lambda, 0)
+	if zero[3] != 0.81 || !near(zero[4], 0.81+0.01/3, 1e-9) {
+		t.Errorf("no delay: row 3 = %v, row 4 = %v", zero[3], zero[4])
+	}
+
+	// A reading once a second in a 10 Hz log: 1 s apart, further than
+	// Bridge. Nothing is read off a line that long.
+	l = sparse(41, 0.1, func(i int) float64 {
+		if i%10 != 0 {
+			return nan
+		}
+		return 0.80
+	})
+	got = l.Shifted(Lambda, 0.15)
+	for i, v := range got {
+		if !math.IsNaN(v) {
+			t.Fatalf("row %d: got %v between readings %v s apart, want no value", i, v, 1.0)
+		}
+	}
+	// A log written once a second holds a reading in every row. Two
+	// neighbouring rows are one step of its clock and are read across.
+	l = sparse(5, 1, func(i int) float64 { return 0.80 + 0.1*float64(i) })
+	got = l.Shifted(Lambda, 0.25)
+	if !near(got[0], 0.825, 1e-9) || !near(got[3], 1.125, 1e-9) || !math.IsNaN(got[4]) {
+		t.Errorf("slow log: %v", got)
+	}
+}
+
+// Every reading of a recording is seen by at least one row of ShiftedRange,
+// at full size: a reading that stands alone between two others is not
+// halved, and a reading with empty fields around it is not lost.
+func TestShiftedRangeSeesEveryReading(t *testing.T) {
+	nan := math.NaN()
+	type layout struct {
+		name  string
+		n     int
+		step  float64
+		every int // a reading in every so many rows
+		delay float64
+	}
+	for _, c := range []layout{
+		{"every row, 10 Hz", 60, 0.1, 1, 0.15},
+		{"every row, 10 Hz, delay a whole number of rows", 60, 0.1, 1, 0.1},
+		{"every row, no delay", 60, 0.1, 1, 0},
+		{"every third row", 60, 0.1, 3, 0.15},
+		{"once a second in a 10 Hz log", 100, 0.1, 10, 0.15},
+		{"once in three seconds in a 10 Hz log", 200, 0.1, 30, 0.15},
+		{"a log written once a second", 30, 1, 1, 0.15},
+		{"a log written every two seconds, long delay", 30, 2, 1, 0.75},
+		{"long delay in a fast log", 120, 0.1, 1, 1.2},
+	} {
+		for spike := 0; spike < c.n; spike += c.every {
+			if float64(spike)*c.step < c.delay+c.step {
+				continue // taken before the recording can place it
+			}
+			l := sparse(c.n, c.step, func(i int) float64 {
+				switch {
+				case i%c.every != 0:
+					return nan
+				case i == spike:
+					return 1.04
+				}
+				return 0.78
+			})
+			lo, hi := l.ShiftedRange(Lambda, c.delay)
+			seen := 0
+			for i := range hi {
+				if hi[i] == 1.04 {
+					seen++
+				}
+				if !math.IsNaN(hi[i]) && (hi[i] != 0.78 && hi[i] != 1.04 || lo[i] != 0.78 && lo[i] != 1.04 || lo[i] > hi[i]) {
+					t.Fatalf("%s: row %d holds %v..%v, which is no reading of the channel", c.name, i, lo[i], hi[i])
+				}
+			}
+			if seen == 0 {
+				t.Fatalf("%s: the reading of 1.04 in row %d (%.1f s) is seen by no row", c.name, spike, float64(spike)*c.step)
+			}
+			// A reading is not spread over more of the recording than the
+			// reach on either side of it, or one step of the clock.
+			reach := 2*Bridge + 2*c.step
+			if got := float64(seen) * c.step; got > reach+1e-9 {
+				t.Fatalf("%s: the reading in row %d is seen by %d rows (%.1f s), more than %.1f s", c.name, spike, seen, got, reach)
+			}
+		}
+	}
+}
+
+// The range does not reach across a pause in the recording, and a row with
+// no reading within reach has none.
+func TestShiftedRangeStaysInItsRecording(t *testing.T) {
+	nan := math.NaN()
+	l := sparse(40, 0.1, func(i int) float64 {
+		switch i {
+		case 5:
+			return 1.04
+		case 30:
+			return 0.78
+		}
+		return nan
+	})
+	l.Gap[10] = true // rows 10.. belong to another recording
+	for i := 10; i < 40; i++ {
+		l.Time[i] += 100
+	}
+	lo, hi := l.ShiftedRange(Lambda, 0.15)
+	for i := 0; i < 40; i++ {
+		tm := l.Time[i] + 0.15
+		var want float64
+		switch {
+		case i < 10 && math.Abs(tm-0.5) <= Bridge+1e-9:
+			want = 1.04
+		case i >= 10 && math.Abs(tm-103.0) <= Bridge+1e-9:
+			want = 0.78
+		default:
+			want = nan
+		}
+		if math.IsNaN(want) != math.IsNaN(hi[i]) || !math.IsNaN(want) && (hi[i] != want || lo[i] != want) {
+			t.Errorf("row %d (%.2f s): range %v..%v, want %v", i, l.Time[i], lo[i], hi[i], want)
+		}
+	}
+}
+
+// A log into which a wideband log was merged by time: the rows of the ECU
+// alternate with rows that hold the wideband reading and nothing else, and
+// the file was stopped and started again half way. Without the rows that
+// hold no engine channel the log is what the ECU's logger wrote; the
+// wideband is read from the whole log by time and picked for those rows.
+func TestEngineRows(t *testing.T) {
+	const n = 40
+	l := &Log{Name: "merged", TimeEstimated: true, Warnings: []string{"a note"}}
+	l.Time = make([]float64, 2*n)
+	l.Gap = make([]bool, 2*n)
+	l.Restart = make([]bool, 2*n)
+	rpm, maf, lam, other := make([]float64, 2*n), make([]float64, 2*n), make([]float64, 2*n), make([]float64, 2*n)
+	for i := 0; i < n; i++ {
+		at := float64(i) * 0.1
+		if i >= n/2 {
+			at += 100 // the second recording
+		}
+		l.Time[2*i], l.Time[2*i+1] = at, at+0.04
+		rpm[2*i], rpm[2*i+1] = 3000+float64(i), math.NaN()
+		maf[2*i], maf[2*i+1] = 2+float64(i)*0.01, math.NaN()
+		lam[2*i], lam[2*i+1] = math.NaN(), 0.8+float64(i)*0.001
+		other[2*i], other[2*i+1] = math.NaN(), 7
+	}
+	// The break falls between the two sources' rows: it is flagged on the
+	// first row after it, which is an ECU row here.
+	l.Gap[n], l.Restart[n] = true, true
+	// One ECU row lost its engine speed but kept its MAF voltage: still an
+	// engine row. One lost both: no engine row.
+	rpm[10] = math.NaN()
+	rpm[20], maf[20] = math.NaN(), math.NaN()
+	l.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: rpm})
+	l.Add(&Channel{Name: "MAF Voltage", Key: MAFVolts, Data: maf})
+	l.Add(&Channel{Name: "Lambda", Key: Lambda, Data: lam})
+	l.Add(&Channel{Name: "EGT", Data: other})
+
+	e, rows := l.EngineRows()
+	if e == l || len(rows) != n-1 || e.Len() != n-1 {
+		t.Fatalf("%d rows left of %d, list of %d", e.Len(), 2*n, len(rows))
+	}
+	if !e.TimeEstimated || len(e.Warnings) != 1 || e.Name != "merged" || len(e.Channels) != 4 {
+		t.Errorf("what belongs to the log was not carried over: %+v", e)
+	}
+	for k, i := range rows {
+		if i%2 != 0 || i == 20 {
+			t.Fatalf("row %d of the log is among the engine rows", i)
+		}
+		if e.Time[k] != l.Time[i] || !same(e.Get(RPM)[k], rpm[i]) || !same(e.Get(MAFVolts)[k], maf[i]) || !math.IsNaN(e.Get(Lambda)[k]) {
+			t.Fatalf("engine row %d is not row %d of the log", k, i)
+		}
+		wantBreak := i == n
+		if e.Gap[k] != wantBreak || e.Restarts(k) != wantBreak {
+			t.Errorf("engine row %d (row %d of the log): break %v, restart %v, want %v", k, i, e.Gap[k], e.Restarts(k), wantBreak)
+		}
+	}
+	// The wideband, read from the whole log at the time of each engine row
+	// and picked: every engine row away from the break has a value, read
+	// between the two wideband rows around it.
+	w := Pick(l.Shifted(Lambda, 0), rows)
+	for k, i := range rows {
+		if i == 0 || i == n {
+			continue // no reading before the first row of a recording
+		}
+		if math.IsNaN(w[k]) || math.Abs(w[k]-(0.8+float64(i/2)*0.001)) > 0.001 {
+			t.Errorf("engine row %d (row %d of the log): wideband %v", k, i, w[k])
+		}
+	}
+
+	// A break that is flagged on a row that is set aside counts for the
+	// next engine row.
+	l.Gap[n], l.Restart[n] = false, false
+	l.Gap[n-1], l.Restart[n-1] = true, true
+	e, rows = l.EngineRows()
+	for k, i := range rows {
+		if want := i == n; e.Gap[k] != want || e.Restarts(k) != want {
+			t.Errorf("break on a row that was set aside: engine row %d (row %d of the log): break %v, restart %v", k, i, e.Gap[k], e.Restarts(k))
+		}
+	}
+
+	// A log that has no such row comes back as it is, as does one without
+	// any engine channel and one whose engine channels are empty.
+	plain := &Log{Time: []float64{0, 0.1}, Gap: make([]bool, 2)}
+	plain.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: []float64{800, 810}})
+	plain.Add(&Channel{Name: "Lambda", Key: Lambda, Data: []float64{math.NaN(), 1}})
+	if e, rows := plain.EngineRows(); e != plain || rows != nil {
+		t.Error("a log with an engine reading on every row was copied")
+	}
+	bare := &Log{Time: []float64{0, 0.1}, Gap: make([]bool, 2)}
+	bare.Add(&Channel{Name: "Lambda", Key: Lambda, Data: []float64{math.NaN(), 1}})
+	if e, rows := bare.EngineRows(); e != bare || rows != nil {
+		t.Error("a log without engine channels was copied")
+	}
+	empty := &Log{Time: []float64{0, 0.1}, Gap: make([]bool, 2)}
+	empty.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: []float64{math.NaN(), math.NaN()}})
+	if e, rows := empty.EngineRows(); e != empty || rows != nil {
+		t.Error("a log whose engine channels are empty was copied")
+	}
+	if v := []float64{1, 2, 3}; len(Pick(v, nil)) != 3 || Pick(nil, []int{0}) != nil || Pick(v, []int{2, 0})[0] != 3 {
+		t.Error("Pick")
+	}
+}
+
+func same(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
+
+// A row that holds a reading of a channel the caller names is left in: an
+// analysis names the channels whose readings it must not lose sight of. Only
+// the channels that are named keep a row, and a log without any engine
+// column is still returned whole.
+func TestEngineRowsKeepsARowThatHoldsANamedReading(t *testing.T) {
+	const n = 12
+	nan := math.NaN()
+	l := &Log{Name: "drive"}
+	l.Time = make([]float64, n)
+	l.Gap = make([]bool, n)
+	rpm, knock, fine, lam := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := 0; i < n; i++ {
+		l.Time[i] = float64(i) * 0.1
+		rpm[i], knock[i], fine[i], lam[i] = 3000, 0, nan, nan
+	}
+	// Rows 3 to 6 hold no engine speed. Row 3 holds a knock retard reading,
+	// row 4 a fine learning reading, row 5 a wideband reading, row 6 nothing.
+	for i := 3; i <= 6; i++ {
+		rpm[i], knock[i] = nan, nan
+	}
+	knock[3], fine[4], lam[5] = -2.1, -1.4, 0.8
+	l.Add(&Channel{Name: "Engine Speed", Key: RPM, Data: rpm})
+	l.Add(&Channel{Name: "Knock Correction", Key: Knock, Data: knock})
+	l.Add(&Channel{Name: "Fine Learning Knock Correction", Key: FineKnock, Data: fine})
+	l.Add(&Channel{Name: "Lambda", Key: Lambda, Data: lam})
+
+	list := func(rows []int) string { return fmt.Sprint(rows) }
+	for _, tc := range []struct {
+		what string
+		keep []string
+		want string // the rows that are left
+	}{
+		{"no channel named", nil, "[0 1 2 7 8 9 10 11]"},
+		{"the knock retard named", []string{Knock}, "[0 1 2 3 7 8 9 10 11]"},
+		{"the fine learning named", []string{FineKnock}, "[0 1 2 4 7 8 9 10 11]"},
+		{"both named", []string{Knock, FineKnock}, "[0 1 2 3 4 7 8 9 10 11]"},
+		{"a channel named that the log does not hold", []string{IAM}, "[0 1 2 7 8 9 10 11]"},
+	} {
+		e, rows := l.EngineRows(tc.keep...)
+		if list(rows) != tc.want || e.Len() != len(rows) {
+			t.Errorf("%s: rows %v are left (%d in the log that is returned), wanted %s", tc.what, rows, e.Len(), tc.want)
+			continue
+		}
+		for k, i := range rows {
+			if !same(e.Get(Knock)[k], knock[i]) || !same(e.Get(FineKnock)[k], fine[i]) || e.Time[k] != l.Time[i] {
+				t.Errorf("%s: row %d of the result is not row %d of the log", tc.what, k, i)
+			}
+		}
+	}
+	// With the wideband named as well, only the row that holds nothing at
+	// all is taken out.
+	if e, rows := l.EngineRows(Knock, FineKnock, Lambda); e.Len() != n-1 || len(rows) != n-1 {
+		t.Errorf("with the wideband named as well, %d rows are left; wanted all but the empty one", e.Len())
+	}
+	// No engine column at all: nothing says which rows are the ECU's, and
+	// the log is returned whole whatever is named.
+	bare := &Log{Name: "bare", Time: l.Time, Gap: l.Gap}
+	bare.Add(&Channel{Name: "Knock Correction", Key: Knock, Data: knock})
+	if e, rows := bare.EngineRows(Knock); e != bare || rows != nil {
+		t.Errorf("a log without an engine column was not returned as it is: %d rows left of %d", e.Len(), n)
+	}
+}

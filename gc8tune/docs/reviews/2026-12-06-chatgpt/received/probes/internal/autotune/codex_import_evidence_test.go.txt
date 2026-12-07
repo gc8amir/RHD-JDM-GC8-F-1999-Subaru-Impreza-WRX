@@ -1,0 +1,49 @@
+package autotune
+
+import (
+	"bytes"
+	"fmt"
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/model"
+	"testing"
+)
+
+func TestRestorationWithInvalidImportedEvidence(t *testing.T) {
+	f, _ := synth(t)
+	_, ref := synth(t)
+	lowerAll(t, f, 2, model.SparkBase)
+	cal := model.Bind(f)
+	base := cal.Table(model.SparkBase)
+	for _, tc := range []struct {
+		name, clock, iam, iv string
+		step                 float64
+		n                    int
+	}{
+		{"short observed time", "TimeMS", "IAM", "1", 1, 30}, {"out of range IAM", "Time (s)", "IAM", "255", 0.1, 200}, {"voltage IAM", "Time (s)", "IAM (V)", "1", 0.1, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bytes.Buffer
+			fmt.Fprintf(&b, "%s,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),%s\n", tc.clock, tc.iam)
+			for i := 0; i < tc.n; i++ {
+				fmt.Fprintf(&b, "%g,%.0f,%.3f,40,90,0,0,%s\n", float64(i)*tc.step, base.Y[5], base.X[4], tc.iv)
+			}
+			l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, mc := range p.Maps {
+				if mc.MapID == model.SparkBase {
+					for _, c := range mc.Cells {
+						if c.New > c.Old {
+							t.Fatalf("ineligible evidence generated +%g degrees at [%d,%d]; log duration %g s", c.New-c.Old, c.Row, c.Col, l.Duration())
+						}
+					}
+				}
+			}
+		})
+	}
+}

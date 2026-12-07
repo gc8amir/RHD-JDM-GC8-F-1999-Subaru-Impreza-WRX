@@ -1,0 +1,43 @@
+package autotune
+
+import (
+	"gc8tune/internal/logdata"
+	"math"
+	"testing"
+)
+
+func TestIndependentBoostUsesObservationsItCallsWrongTune(t *testing.T) {
+	_, cal := synth(t)
+	rs := steady(cal, 60, 4000, 0, 5)
+	for i := range rs {
+		rs[i].duty = cal.WGBaseDuty(4000, 100) - 15
+	}
+	p, err := Boost(cal, []*logdata.Log{boostDrive("wrong tune", rs, true)}, DefaultBoostOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFinding(p.Findings, "Logged duty does not match this tune") {
+		t.Fatal("fixture did not trigger mismatch")
+	}
+	for _, c := range p.Maps[0].Cells {
+		if c.New > c.Old {
+			t.Fatalf("in 60/60 rows command was 15 points below the base; mismatch reported yet proposed increasing duty %.1f -> %.1f", c.Old, c.New)
+		}
+	}
+}
+
+func TestIndependentMissingBoostTargetFieldsAreLabelled(t *testing.T) {
+	_, cal := synth(t)
+	rs := steady(cal, 60, 4000, 0, 5)
+	for i := range rs {
+		rs[i].mapv = cal.BoostTargetComp(4000, 100, 100, math.NaN())
+		rs[i].target = math.NaN()
+	}
+	p, err := Boost(cal, []*logdata.Log{boostDrive("empty target", rs, true)}, DefaultBoostOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFinding(p.Findings, "Boost target not logged") {
+		t.Fatalf("%d samples used on a modeled target and no report that all targets were estimated", p.Samples.Used)
+	}
+}

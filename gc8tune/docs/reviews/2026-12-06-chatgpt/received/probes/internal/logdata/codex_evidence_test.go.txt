@@ -1,0 +1,32 @@
+package logdata
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+func TestExplicitTimeSuffix(t *testing.T) {
+	for _, tc := range []struct {
+		csv      string
+		duration float64
+	}{{"TimeMS,RPM\n0,3200\n1,3200\n2,3200\n", .002}, {"TimeSec,RPM\n0,3200\n5,3200\n10,3200\n", 10}} {
+		l, err := ParseCSV("probe.csv", []byte(tc.csv), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(l.Duration()-tc.duration) > 1e-9 {
+			t.Errorf("%s parsed duration %g seconds, want %g; estimated=%t", strings.Split(tc.csv, ",")[0], l.Duration(), tc.duration, l.TimeEstimated)
+		}
+	}
+}
+func TestPerRowBaro(t *testing.T) {
+	l, err := ParseCSV("probe.csv", []byte("Time (s),Boost (kPa),Baro (kPa)\n0,100,80\n0.1,100,\n0.2,100,80\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := l.Channel(MAP)
+	if !math.IsNaN(ch.Data[1]) && !strings.Contains(ch.Note, "101.3") {
+		t.Fatalf("derived MAP %v; note %q omitted atmospheric substitution on the middle row", ch.Data, ch.Note)
+	}
+}

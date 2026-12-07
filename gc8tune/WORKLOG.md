@@ -1,0 +1,1846 @@
+# Work log
+
+What is done, what is still open, and what has not been verified. It is
+updated with every push, so that work can be picked up after a break without
+anything being dropped. The commit history (`git log`) has the detail of each
+step.
+
+Last updated: 2026-12-06, 23:26 UTC.
+
+## Progress
+
+**About 75 % (estimate).** The figure is points done out of points in the
+plan. The points are an estimate of effort, not a measurement. When a review
+turns up more work than its line allows for, the total grows and the figure
+is worked out again; the change is noted under the table.
+
+| Part | Points | State |
+|---|---|---|
+| Vendor downloads and scan, file format, 183 map definitions, editor with the three-way overlay, log import, four analyses, draft checks and writer, Bluetooth live link, documents, fixes from the first two review rounds | 79 | done |
+| 1. Third review run: coarse time column, knock event placement, retard already in place | 3 | done |
+| 2. Third review run: airflow analysis, wideband logged without the commanded mixture | 2 | done |
+| 3. Third review run: watch folder follows links and can hang on a pipe; no limit on the columns of a log | 2 | done |
+| 4. Third review run: a recording that cannot be written, the parts not yet covered | 1 | done |
+| 5. Third review run: the random-log test does not reach two of the promises it names | 2 | done |
+| 6a. Run the reviewers that never ran (fifth run, first and second part) | 3 | done: the first part finished in full on 2026-12-05 at 05:49 UTC (14 findings); the second part was stopped by the usage limit at about 20:34 UTC after both reviewers had written their findings (10 in all); the second agent that was to refute them never ran |
+| 6b. Third part: a reviewer of the wideband rules (7c-1, 7c-6) and of the fixes of 7c-2 to 7c-5 and 7e, with a second agent for every finding | 1 | open: of the four checkers of run `wf_7c6b262e-572` one reported (knock and clock) before the usage limit ended the run; the other three and every second agent still have to run |
+| 7a. Fourth run, draft checks: a reference that lacks a map, a lowered load limit made worse by the draft, the wrong side named, exactly 15 % | 3 | done |
+| 7b. Fourth run, write gate and written file: confirmation tied to the draft, a page that is out of date, a failed read-back, the overwrite tick, the suggested file name, pasted rows | 5 | done |
+| 7c-1. Fifth run, analyses: a wideband that read lean in power mode was left out before it could hold a cell or bring a warning (findings 1, 2, 3, 6, 7, 8) | 6 | done |
+| 7c-6. Found while fixing 7c-1: a log merged from two sources by time (rows that hold only the wideband between the rows of the ECU) lost every wideband protection and changed what the ignition and boost analyses suggest | 2 | done |
+| 7c-2. Fifth run, analyses: a knock step in a slow log is placed half way between two rows (finding 5) | 2 | done (merged in `a862b60`) |
+| 7c-3. Fifth run, log import: a whole-second clock that is too coarse for part of a file only (finding 4) | 1 | done (merged in `a862b60`) |
+| 7c-4. Fifth run, live link: the ROM check is made once at Connect (B); the Live screen keeps saying "Recording" (C) | 4 | done (merged in `7bb5d0d`) |
+| 7c-5. Fifth run, live link and log folder: a folder that stopped answering (A), what the folder watcher does is not shown (D), another folder chosen while watching (E), a reader stuck inside a request (F) | 4 | done (A and F merged in `7bb5d0d`; E in commit `04c7ea5`, D in commit `a54ceb0`, two page fixes that go with D in commit `f486464`; checked in a browser, see "Open", item 1) |
+| 7d. Fourth run, draft checks, second batch: a MAF limit of 0, changes in a direction no check looks at | 2 | done |
+| 7e-1. Fifth run, second part: a window drawn before the demonstration was loaded is not refused as out of date (both reviewers) | 1 | done (merged in `7bb5d0d`) |
+| 7e-2. Fifth run, second part, draft checks: a reference that lacks the maps read at a lowered load limit; a copy changed in step with its main map; a MAF limit of 0 already in the tune; a change the other way beside a difference the current tune carries | 4 | done (commit `a728966`) |
+| 7e-3. Fifth run, second part, ignition analysis: a ticked log without knock data does not stop timing from being restored | 1 | done (merged in `a862b60`) |
+| 7e-4. Fifth run, second part, documents: a file that cannot be read back; the fuelling check without the commanded mixture; the knock event list | 1 | done (commit `f606812`; the event list merged in `a862b60`) |
+| 7e-5. Fifth run, second part: the boundaries of the power-mode delay bands are not treated as an axis | 1 | done |
+| 7f-1. The check of the knock and clock fixes: six defects that show on the current code (two medium, four low), four gaps in the tests, statements in the documents that say more than the code does | 9 | done (the two defects of the log import in commit `ca5ee29`; the four of the ignition analysis, the gaps in the tests and the documents in commit `d1aed37`) |
+| 7f-2. What the checks that have not run will report (server fixes, draft-check fixes, wideband rules, and the fixes of 7f-1 and 7g to 7j) | 3 | a guess until they have run |
+| 7g. Seen by the agent that fixed the knock analysis and left as it was: the summary when a ticked log was skipped and restoring is off; the length of time the last row of a log stands for; the wording in the event list for a step placed where the retard was read | 1 | done (commit `3059f17`) |
+| 7h. Found in the browser check of step 8: the reading quoted as "the leanest" in the lean-under-load findings was the one taken as power mode ended | 1 | done (commit `159a1cd`) |
+| 7i. Found in the browser check of step 8: a serial port that fails was treated like an ECU that does not answer ("still trying" for good, a running recording left unsaved until Disconnect) | 2 | done (commit `b3c9588`) |
+| 7j. Found while fixing 7i: a request to the serial port that never comes back (a write that blocks) left the link standing still, with a running recording unsaved | 1 | done (commit `e648200`) |
+| 7k. Found while fixing 7f-1: knock retard that was already in place when it was first read did not stop timing from being restored elsewhere; a result without a knock event read "No knock activity" beside retard on rows that cannot be placed | 2 | done (commit `d1aed37`) |
+| 7l. Found while fixing 7c-5 (D): the suggestions of a result were still accepted after a log it was worked out from had been read again (its file in the log folder had grown) | 1 | done (commit `7e97743`; a follow-up on the page in commit `f16d24b`) |
+| 7m. Found while fixing 7l: a result did not say which logs it was worked out from (the ticks beside the logs can change after a run) | 1 | done (commit `bbb220d`) |
+| 7n. Found by the independent check of the ignition fixes (the run of 2026-12-06 that was cut off; its notes and one failing test survived): knock retard on a row that holds no engine channel at all was seen by nothing and timing was restored; the advance multiplier was not read on rows that cannot be placed | 1 | done (commit `85bbed9`) |
+| 8. Browser check of the final page | 1 | most of it done (see "Open", item 1); a last pass on the final commit is left |
+| 9. Windows build, hash, hand-over | 1 | open |
+| 10. Final report | 2 | open |
+| 11. Hand-over for an outside audit, asked for on 2026-12-06: a brief in the repository that an outside reviewer (Codex) can work from | 1 | done (commit `1b85f39`: `AUDIT.md` and `AGENTS.md` in this folder) |
+| 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | the seven surveys are in; the run (`wf_094d0aca-29b`) was ended by the usage limit at about 18:20 UTC before the list of what gc8tune lacks and its counter-check were written; those two agents still have to run |
+| 13a. A channel of the logs laid over a map: the mean, lowest or highest reading on each cell (the "histogram" of other tuning software). Found on the way: a request that named a log twice counted it twice | 2 | done (commit `1cbeedb`) |
+| 13b. Say by hand what a column of a log is, which the importer's own warning asks for: a setting goes by the name of the column, is believed within limits and is kept in the data folder | 4 | the importer part (commit `07c31d0`, 1 point) and the server part with its tests (commit `29db64c`, 1 point) are done; the card on the Logs screen, the documents and a pass in a browser are open |
+| 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 6 | a guess until the comparison is in |
+| 14-0. Outside review by ChatGPT, passed on by the owner on 2026-12-06: 27 findings against commit `26e6b0b`, with 25 Go tests and 3 browser checks. Received, kept in `docs/reviews/2026-12-06-chatgpt/`, and its Go tests run on the reviewed commit | 1 | done: all 25 fail there as the review says |
+| 14-1. Review, work item 1: an edit that lands on a map other than the one shown; an old download link that returns a later draft; a suggestion to restore timing that outlives its reference; a file with a ROM id the program does not expect that can be edited and written | 7 | done (commit `30dd6da`): all four findings fixed, each with tests; browser check 37 of 37; 35 deliberate changes each noticed |
+| 14-2. Review, work item 2: evidence against a change does not hold it (duty raised beside knock retard and a lean mixture; timing restored beside a lean mixture, boost over target, or with knock learning switched off; fuel removed while the oxygen sensors disagree, or on the word of a factory sensor column; the MAF curve changed from airflow at its limit) | 10 | open |
+| 14-3. Review, work item 3: what counts as measured (a clock unit in a column name; an advance multiplier in a unit or range it cannot have; the same recording opened twice; time across a gap; throttle that moves back and forth; pressure worked out with a stand-in barometer reading; an empty boost-target column; a saved recording opened again without its warning; drives not tied to a tune) | 14 | open |
+| 14-4. Review, work item 4: the fuel-cut warning looks at the highest pressure only; the boost analysis learns from rows it calls inconsistent with the tune | 3 | open |
+| 14-5. Review, work item 5: a knock event that opens another log of the same name; a Start page that is out of date loads the demonstration over unsaved edits; a change report that cannot be written; Connect stays disabled with two ports listed; exactly 4 % lean reported as more than 4 % | 5 | open |
+| 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
+| **Total** | **216** | **161 done** |
+
+Changes to the plan:
+
+- 2026-12-04, 20:00 UTC. Step 7 was a guess of 3 points. Two of the five
+  reviewers of the fourth run have written ten findings so far (four medium,
+  six low), which is more work than that. Step 7 is now 12 points in three
+  parts (7a to 7c). The total went from 100 to 109 points, and the figure
+  from 89 % to 84 % with 7a done. 7c is still a guess.
+- 2026-12-05, about 05:07 UTC. The first reviewer of the fourth run wrote two
+  more findings in the draft checks after the last update (a MAF limit of
+  0; changes in a direction no check looks at). They are a new part 7d of
+  2 points, so the total went from 109 to 111. With 7b done, 97 of 111
+  points are done: 87 %. Without the new part it would have been 89 %.
+  (With 7d done that same morning it was 99 of 111, 89 %.)
+- 2026-12-05, 19:56 UTC. The first part of the fifth run finished with
+  both reviewers reporting: eight findings in the analyses and the log
+  import (two high, four medium, two low) and six in the live link, the
+  recordings and the log folder (two medium, four low). Part 7c was a
+  guess of 4 points; it is now 17 points in five lines (7c-1 to 7c-5).
+  A new part 7e of 3 points stands for what the second part of the fifth
+  run will report, which is a guess. The total went from 111 to 127
+  points. With the wideband fixes of 7c-1 done, 104 of 127 points are
+  done: 82 %. Without the new work it would have been 93 %.
+- 2026-12-05, 20:12 UTC. Testing the new wideband rules on a log merged
+  from two sources showed that such a log lost all of them, and that the
+  ignition and boost analyses came out differently on it as well. That
+  is a new line 7c-6 of 2 points, done in the same step: 106 of 129
+  points, still 82 %.
+- 2026-12-05, 20:33 UTC. The random test of the wideband rules is written,
+  which was the last point of 7c-1: 107 of 129 points, 83 %. No work was
+  added by it.
+- 2026-12-05, 21:10 UTC. The second part of the fifth run ended at about
+  20:34 UTC, when the account's usage limit for the model stopped both
+  reviewers; the second agent that was to try to refute their findings
+  never ran. Both had written their findings and a failing test for
+  each: five from the reviewer that tried to break the fixes of 7a, 7b
+  and 7d, six from the reviewer of the documents, one of them the same
+  (ten in all: the shared one graded high by one reviewer and medium by
+  the other, three medium, six low). The guess of 3 points for line 7e
+  is replaced by 8 points in five lines (7e-1 to 7e-5), and a new line
+  7f of 3 points stands for what the third part will report, which is a
+  guess. Step 6 is split: every reviewer that had never run has now run
+  (6a, 3 points, done); the third part, with a second agent for every
+  finding, is 6b (1 point). The total went from 129 to 137 points, and
+  110 are done: 80 %. Without the new work it would have been 85 %.
+- 2026-12-05, 21:20 UTC. 7e-5 done: 111 of 137 points, 81 %.
+- 2026-12-05, 21:44 UTC. 7e-2 done (the four draft-check findings): 115 of 137
+  points, 84 %. No work was added by it. While fixing the MAF limit of 0
+  it showed that the projection, too, shows a tune with a limit of 0 as
+  working with no air at all; it now says so in a note. That was small
+  enough to go with 7e-2.
+- 2026-12-06, 03:37 UTC. The fixes made by two agents in clones of the
+  repository are merged: the knock step in a slow log, the clock that is
+  coarse for part of a file, the ticked log without knock data and the
+  event list (commit `a862b60`); the window drawn before the
+  demonstration, the ROM check, the recording shown in every window, the
+  reader stuck inside a request and the folder that stopped answering
+  (commit `7bb5d0d`). That is 12 points: 127 done. The agent that fixed
+  the knock analysis named three things it saw and left as they were; they
+  are a new line 7g of 1 point, so the total went from 137 to 138 and the
+  figure is 92 %. Without the new line it would have been 93 %. Still
+  open: findings D and E of the log folder (being fixed), the second
+  agents' checks of all these fixes (6b, 7f), 7g, and steps 8 to 10.
+- 2026-12-06, 03:45 UTC. 7g done (the three things the fixer of the knock analysis
+  left as they were): 128 of 138 points, 93 %. No work was added by it.
+- 2026-12-06, 04:06 UTC. The browser check of step 8, run with a simulated
+  lean drive, showed that the serious finding of the fuelling check
+  quoted as "the leanest" the reading taken as power mode ended: for a
+  pull at lambda 0.90 against 0.80 commanded it said lambda 1.00, 25 %
+  lean. The time counted and the severity were right. That is a new
+  line 7h of 1 point, done in the same step (commit `159a1cd`). The
+  total went from 138 to 139 and 129 points are done: 93 %. Without
+  the new line it would have been 128 of 138, which is 93 % as well.
+- 2026-12-06, 04:26 UTC. The Live screen was checked in a browser through a
+  real terminal device (a stand-in ECU on a pseudo-terminal, opened by
+  the program like a COM port). When the other end went away, every
+  read and write failed, and the program showed "Connected, but the
+  ECU is not answering ... Still trying" for good, with the recording
+  still shown as running. That is a new line 7i of 2 points, done in
+  the same step (commit `b3c9588`). The total went from 139 to 141
+  and 131 points are done: 93 %. Without the new line it would have
+  been 129 of 139, 93 % as well.
+- 2026-12-06, 12:34 UTC. Two things. First, a new line 7j of 1 point, done
+  (commit `e648200`): reading the source of the serial library for 7i
+  showed that a write to a port has no time limit there, so a request
+  that never comes back would have left the link standing still. The
+  link now ends by itself. Second, the one checker of run
+  `wf_7c6b262e-572` that reported before the usage limit ended the run
+  (the knock and clock fixes) found seven defects and four gaps in the
+  tests. One of the seven was already fixed by 7g; the other six were
+  run here on the current code and all six show (two medium, four
+  low). Line 7f was a guess of 3 points for all four checks. It is now
+  7f-1 (9 points: the six defects, the gaps in the tests and the
+  documents) and 7f-2 (3 points, a guess for the checks that have not
+  run). The total went from 141 to 151, and 132 points are done: 87 %.
+  Without the new work it would have been 132 of 142, 93 %.
+- 2026-12-06, 12:57 UTC. Defects 1 and 5 of that check are fixed (the two in
+  the log import): 135 of 151 points, 89 %. No work was added by them.
+- 2026-12-06, 13:57 UTC. The four defects of that check in the ignition
+  analysis are fixed (2, 3, 4 and 7), with the gaps in the tests and
+  the documents, so line 7f-1 is done. Two things showed while fixing
+  them and are a new line 7k of 2 points, done in the same step: knock
+  retard that was already in place when it was first read did not stop
+  timing from being restored elsewhere, and a result without a knock
+  event read "No knock activity" although retard was read on rows that
+  cannot be placed on the maps. The total went from 151 to 153, and
+  143 points are done: 93 %. Without the new line it would have been
+  141 of 151, 93 % as well.
+- 2026-12-06, 14:11 UTC. Findings D and E of the log folder are done, so
+  line 7c-5 is done: 145 of 153 points, 95 %. No points were added.
+  The two things the fixer of D saw and left (a log file that grew was
+  not drawn again; the Review screen lost the keyboard when it was
+  drawn again) were fixed within the line, in commit `f486464`.
+- 2026-12-06, 14:29 UTC. One more thing showed while D was finished and is
+  a new line 7l of 1 point, done: a result of an analysis could still
+  be accepted after a log it was worked out from had been read again.
+  The total went from 153 to 154, and 146 points are done: 95 %.
+  Without the new line it would have been 145 of 153, 95 % as well.
+- 2026-12-06, 14:47 UTC. While the independent checks ran, one more thing
+  was added as a new line 7m of 1 point, done: a result names the
+  logs it was worked out from. The total went from 154 to 155, and
+  147 points are done: 95 %. Without the new line: 146 of 154, 95 %.
+- 2026-12-06, 17:35 UTC. Three things changed the plan.
+  (a) The run of the four independent checkers was ended by the usage
+  limit without a report. The ignition checker had saved one defect
+  with its test; it showed on the current code and is fixed as a new
+  line 7n of 1 point, done. (b) The owner asked for something to hand
+  to an outside reviewer (Codex): a new step 11 of 1 point. (c) The
+  owner asked for a comparison with RomRaider, FastECU and similar
+  tuning software, so that the program has what the best of them
+  have: a new step 12 of 3 points for the comparison, and a new step
+  13 for building what it shows to be worth having. Step 13 is 12
+  points as a guess; it is sized when the comparison is in. The total
+  went from 155 to 172, and 148 points are done: 86 %. Without the
+  new steps 11 to 13 it would have been 148 of 156, 95 %.
+- 2026-12-06, 17:39 UTC. Step 11 is done (the audit brief):
+  149 of 172 points, 87 %. No points were added.
+- 2026-12-06, 18:04 UTC. The first part of step 13 is built while
+  the comparison still runs: the survey notes that were in by then
+  showed that a per-cell view of a logged channel is what the other
+  tools have and this program lacked. It is line 13a, 2 of the 12
+  points of step 13; the rest stays a guess of 10. 151 of 172 points,
+  88 %. No points were added.
+- 2026-12-06, 22:44 UTC. Two things. (a) The comparison run of step 12
+  was ended by the usage limit at about 18:20 UTC: the seven surveys
+  are in, the list of what gc8tune lacks and its counter-check are
+  not. Those two agents are run again from the same script. Line 13 is
+  split without adding points: 13b (columns of a log set by hand, 4
+  points, the importer part done in commit `07c31d0`) and the rest (6,
+  still a guess). (b) The owner had the program reviewed by ChatGPT
+  and passed the result on: 27 findings against commit `26e6b0b`, each
+  but one with a test or a browser check. All 25 Go tests of the
+  review fail on that commit here as well. The review holds use on
+  the car until its work items 1 to 4 pass, so they go before the
+  rest of step 13. That is a new step 14 of 44 points in seven lines
+  (14-0 to 14-6); the last line is a guess. The total went from 172 to
+  216, and 153 points are done: 71 %. Without step 14 it would have
+  been 152 of 172, 88 %.
+- 2026-12-06, 23:26 UTC. The server part of 13b (commit `29db64c`,
+  1 point) and work item 1 of the review (line 14-1, commit `30dd6da`,
+  7 points) are done: 161 of 216 points, 75 %. No points were added.
+
+## Done
+
+**Vendor software.** Both Windows builds of projectLAMBDA were downloaded and
+scanned before any work started: stable 1.6.19.0 and beta 1.7.2.1. Both are
+32-bit programs; the vendor publishes no 64-bit build. The findings are in
+[docs/vendor-software-scan.md](docs/vendor-software-scan.md). Nothing from the
+vendor (installers, programs, base maps, anything taken out of them) is in
+this repository.
+
+**The program.** `gc8tune` for the AE481 calibration only (1999 JDM Impreza
+WRX, EJ207): reads and writes the vendor's `.tune` files, map editor with the
+current tune, the draft and a reference (base or stock map) side by side or
+overlaid, log import, automatic tuning suggestions (airflow, knock, boost,
+fuelling), checks on the draft before it is written, a draft writer that
+verifies what it wrote, and a read-only live-data link through the vendor's
+Bluetooth adapter. It never writes to the ECU.
+
+**Documents.** [README.md](README.md), [docs/user-guide.md](docs/user-guide.md),
+[docs/safety-and-limits.md](docs/safety-and-limits.md),
+[docs/capabilities.md](docs/capabilities.md) (what the vendor program does and
+where this program stands on each point),
+[docs/tune-file-format.md](docs/tune-file-format.md).
+
+**Own review, several rounds.** Defects found and fixed, each with a test:
+
+- a draft could be given a file name Windows reserves
+- suggestions could be accepted past the range check for typed values
+- an undo that failed half way left part of its changes in place
+- moving a value to the ECU's nearest step could leave the accepted range
+- one malformed log file could stop the program
+- a fault in one request could take the whole program down
+- a slow path in the analysis grew with the square of the log length
+- analysis settings were accepted without limits
+- a live recording was lost when the adapter disconnected
+- summaries were untrue when a limit was set to zero
+- the order of breakpoints was not checked for axes without a description
+- the draft checks did not see moved axis breakpoints
+- suggestions could be applied to a draft whose axes had been moved
+- knock "restore towards the reference" compared cells of maps with different axes
+- the second set of spark maps was not graded
+- maps without a check of their own could differ from the reference unnoticed
+- notices above a map were printed as `[object HTMLDivElement]`
+- the write box printed the word `null`
+- shading by logged driving used the wrong axes after an axis move
+- an edit moved cells it was asked to leave as they were (the two ends of an
+  interpolation, a pasted block repeating what was there) to the ECU's nearest
+  value step when they sat between two steps, and counted values as moved that
+  the file holds exactly as typed
+
+**Leads from the independent review that was cut off** (see "Open", item 1).
+Two of its five reviewers had begun and left tests behind. All eight leads
+were reproduced, fixed and given a test:
+
+- after the demonstration, opening a real tune kept the demonstration's
+  made-up reference and drives open; they are now closed
+- a value typed into a copy of a map was repeated in the main maps without
+  their range check; the copies now have the range of their main map and a
+  repeated value is checked against the range of the map it lands in
+- with no reference open, 12° more timing, a much leaner power-mode target
+  and 40 kPa more boost passed without a warning; the draft is now compared
+  with the current tune by the same rules
+- maps without a range accepted any number; every map now has a closed range
+- a cell sent without a value was set to 0; it is now refused
+- the fuelling analysis stopped with an internal error on a log that has a
+  wideband reading but not the commanded mixture; it now says what is missing
+- the fuelling analysis could suggest less fuel where the wideband measured
+  lean, when the log held a negative long-term trim; the wideband now decides
+  the direction, and the size is taken from whichever figure (as measured, or
+  with the trim taken out) leaves more fuel in. The airflow analysis had the
+  same fault in its power-mode samples and was fixed the same way
+- airflow smoothing could overrule a cell's own data (a cell showing +4 % was
+  given -8 % because of its neighbour); smoothing now moves a cell by no more
+  than 1 %, the printed reason says when it did, and neighbouring cells 5 %
+  or more apart are reported
+
+**Editor arithmetic checked in a browser.** Set, add, multiply, divide,
+percent, interpolate (across, down, both), smooth and paste (all five modes,
+block at the edge of a map, column into a list) were run in a real browser on
+demonstration data, and the numbers the page sends were compared with numbers
+worked out separately. They agreed to within 3e-14 in every cell. Run again
+on 2026-12-04 against the code of commit `32bc195`, now also comparing what
+the draft holds afterwards (unchanged cells keep their text, the others hold
+the nearest value step): 9,437 comparisons, none failed, no error in the
+browser console. A second script opened every screen and all 183 maps with
+demonstration data and with a tune in the real layout and found no misprinted
+value ("null", "undefined", "NaN") and no console error. Both scripts are
+outside the repository; they need Playwright.
+
+Both were run once more on 2026-12-04 at 15:05 UTC against the code of commit
+`850b313`, after the fixes of the second review: again 9,437 comparisons with
+none failed, all 183 maps and every screen without a misprinted value, no
+error in the browser console. The four page defects of the second review were
+checked in the browser with the reviewer's own script: a pasted block with an
+empty cell is refused with a message, "Revert" on one axis breakpoint is
+refused when it would put the breakpoints out of order, the confirmation tick
+is cleared (and the write button off) when a second serious warning appears,
+and the comment text of one tune no longer goes into the draft of another.
+
+**"Take reference" stays on the common path.** It sends the reference's
+values through the same checks as typed values (range, value steps), so no
+value from another file reaches the draft unchecked. The user guide says what
+that means for a reference value between two steps. "Revert" copies the
+current tune's text exactly.
+
+## Open
+
+1. **Independent review.** Five reviewers, each attacking one guarantee (what
+   ends up in the written file; direction and size of suggestions; who can
+   talk to the program and what it can say to the car; what the program
+   believes about a log and what its checks warn about; whether the documents
+   say what the code and the evidence show), each followed by a second agent
+   that tries to refute every finding. It was started on 2026-12-03 and cut
+   off by the account's usage limit before any reviewer reported. The leads
+   of the two reviewers that had begun are fixed (see "Done"). Three reviewers
+   never started. **It still has to be run to the end**; every confirmed
+   finding then needs to be reproduced, fixed with a test, and the documents
+   brought in line.
+
+   A second run was started on 2026-12-04 at 12:38 UTC on the code of commit
+   `32bc195`. This time every reviewer wrote each finding to a file the
+   moment it had one. The usage limit cut this run off as well, at about
+   13:45 UTC, but less was lost:
+
+   - "direction and size of suggestions": **finished**, 8 findings.
+   - "what the program believes about a log, what its checks warn about":
+     **finished**, 8 findings and 3 more it confirmed.
+   - "what ends up in the written file": **cut off part-way**, 6 findings
+     written down before that.
+   - "who can talk to the program and what it can say to the car": cut off
+     before it wrote anything. **Still to run.**
+   - "whether the documents say what the code shows": never started.
+     **Still to run.**
+   - The second agents that were to try to refute each finding did not run.
+     Instead every finding below is reproduced with the reviewer's own test
+     before it is fixed.
+
+   Every finding came with a test that shows it. They are listed here so
+   that none is dropped; a tick means reproduced, fixed, given a test in the
+   repository, and the documents brought in line.
+
+   What ends up in the written file:
+   - [x] **Revert of single cells can put axis breakpoints out of order**
+     (typing the same value is refused). The draft is then written without
+     the confirmation, and an axis out of order switches the graded checks
+     for its maps off, so 12° more timing passes unwarned. (high) Fixed:
+     the order rule holds for every change to the draft; an axis out of
+     order is a serious finding and such a draft is not written.
+   - [x] Pasting a block with an empty cell writes 0 into that cell and its
+     copy; "7,300" is read as 7.3. (medium) Fixed: one strict reader for
+     typed and pasted numbers.
+   - [x] The tick "I have read the serious warnings" stays set when more
+     serious warnings appear afterwards, and across tunes. (medium) Fixed:
+     the confirmation carries a key of the warnings it was given for, and
+     the program refuses it for any others.
+   - [x] "Replace the comment text" and its text carry over to another tune
+     opened in the same page. (low) Fixed: forgotten when another tune is
+     opened and after each write. Checked by reading the code only; no
+     browser test yet.
+   - [x] A revert request naming a cell twice leaves a step that blocks
+     undo. (low; the page never sends that) Fixed.
+   - [x] The change report beside a draft replaces an existing file of that
+     name. (low) Fixed.
+
+   Checks on the draft:
+   - [x] Lowering the load limit or the MAF limit, or taking fuel out below
+     1.0 g/rev, gets no finding or only a note, although the maps are then
+     read at a lower load (more timing, leaner target). (high) Fixed: a
+     lowered load limit is judged by what the maps give at the limit; the
+     airflow compared is the MAF curve with the MAF limit applied; the whole
+     fuel map is judged. Each of the three can turn serious.
+   - [x] "MAF curve goes backwards" is missed when two equal cells come
+     before the fall; a cell set to 0 airflow gets no finding. (high) Fixed:
+     every pair of points is looked at; no airflow counts as -100 %.
+   - [x] Switching the boost doubler on doubles every boost target and is
+     only a warning. (medium) Fixed: targets and limit count double where
+     the switch is on.
+   - [x] Timing added in the column just below 1.0 g/rev is graded as low
+     load although it applies up to the next breakpoint. (medium) Fixed.
+   - [x] Timing or less fuel added to a copy of a map gets no finding when
+     the copy then equals the main map of the current tune. (medium) Fixed:
+     a copy is judged with its main map only when it is a copy in the
+     draft, the current tune and the reference; the traction-control spark
+     and fuel maps have a comparison of their own.
+   - [x] Advance moved from the learned map into the base map is only a
+     note, although the engine then gets more timing whenever the ECU lowers
+     the multiplier after knock. (medium) Fixed: advance is compared with
+     the multiplier at 1 and at 0; negative learned advance is a warning.
+   - [x] A power-mode cell leaned by one ECU step per draft is never counted
+     as the draft's doing. (medium) Fixed: any step beyond the current tune
+     counts.
+   - [x] A reference that holds a graded map in another size switches that
+     comparison off instead of falling back to the current tune. (low)
+     Fixed.
+
+   Added while fixing these, not from the review: less fuel compensation
+   under load and less airflow read can now turn serious as well (5 % and
+   15 %), because both lean the mixture the way a leaner power-mode target
+   does.
+
+   Log import:
+   - [x] A time column in a form the importer cannot read (date with zone,
+     AM/PM, h:m:s:ms) is accepted without a note; every row then counts as
+     the start of a recording, and knock and lean detection see nothing.
+     (high) Fixed: those forms are read; a clock that passes midnight runs
+     on; a few rows without a time are given one in step with their
+     neighbours and counted; a column that cannot be read at all falls back
+     to "0.1 s apart" with a warning.
+   - [x] Units: "psig" on an absolute-pressure column is converted as
+     absolute; an unknown unit in a units row is dropped; "(degrees)" loses
+     the column; a narrow-band voltage in mV without a unit reads as always
+     rich. (medium) Fixed: a unit that says gauge or absolute decides which
+     pressure the column is, or the column is not used; an unknown unit in a
+     units row keeps the column out of the analyses with a warning;
+     "degrees", "multiplier" and "percent" are read; volts and millivolts
+     are told apart by magnitude with a note.
+   - [x] A knock column whose value goes above zero in under 1 % of the
+     samples is still used as knock retard; the documents say "never above
+     zero". (medium) Fixed: two readings above zero in a row, or more than
+     one in a thousand, rule the column out; a single one is a glitch that
+     the analysis leaves out and reports. Both documents state that rule.
+
+   Ignition analysis:
+   - [x] A reading that is missing or not understood (knock, fine learning,
+     advance multiplier, coolant) is taken as the favourable value: timing
+     is restored from a log with empty knock columns, from cold running
+     without a coolant column, and knock on rows next to empty rows goes
+     unseen. (high) Fixed: a missing reading counts as nothing; a knock
+     reading above zero is left out and reported; a knock event is a step
+     back from the last reading that was understood; nothing is restored
+     unless every log holds knock retard, fine learning, multiplier and
+     coolant, with a knock reading on nine rows in ten and none above zero;
+     logs with empty knock columns are refused.
+   - [x] A cell gains timing from driving that never reached it: knock-free
+     time is added up from small interpolation shares. (medium) Fixed: the
+     time counts for the nearest cell only.
+   - [x] Restored timing copied into map set B or the traction map can go
+     past the reference there. (low) Fixed: a copy follows no further than
+     its own reference.
+   - [x] With "take the timing from the learned map", the summary and the
+     reasons announce reductions the cells do not make. (low) Fixed: both
+     state what the cells give up.
+
+   Added while fixing these, not from the review: a knock step is found
+   also when the row it falls on has no engine speed; a log with the fine
+   learning but without the knock retard is used for what it shows and says
+   what it cannot show; a base map already at its lowest value is reported
+   instead of counted as reduced; two neighbouring cells with their own
+   knock-free running are both restored (before, the one that came first in
+   the map shut the other out).
+
+   Boost analysis:
+   - [x] Only the peak sample of a pull marks "overshoot", so duty is raised
+     at engine speeds where the same pull was still far over target; and the
+     reporting threshold switches that protection off. (high) Fixed: every
+     sample above target by more than the on-target window holds the two
+     engine speed rows it lies between; the reporting threshold only
+     decides what is reported.
+   - [x] No plausibility bound on logged values: one impossible sample of
+     the duty correction turns a reduction into an increase; a garbage
+     engine-speed column makes the analysis run for hours. (medium) Fixed:
+     such samples are left out of everything, counted and reported; the
+     report by engine speed is sorted with the library sort.
+
+   Added while fixing these, not from the review: the limit per pass holds
+   for the stored duty value (rounding onto the ECU's steps carried a cell
+   0.1 past it), rounding no longer moves a cell against the correction or
+   with a share of zero applied, and a knock cell whose value does not
+   change is no longer listed. The reviewer's random-log test (four
+   analyses, random settings, hostile logs) is now in the repository as
+   `internal/autotune/random_logs_test.go`; it ran 36,000 further rounds
+   with three other seeds without a violation.
+
+   Airflow analysis:
+   - [x] Closed-loop and power-mode data are pooled per cell, so a cell
+     where the wideband read lean in power mode can still lose airflow.
+     (high; the earlier fix holds per sample only) Fixed: a cell is not
+     moved below what its own power-mode samples support; the disagreement
+     is reported.
+   - [x] "The curve stays rising" fails when the current curve has two equal
+     points anywhere; the suggestion can then fall with voltage. (medium)
+     Fixed: the repair works pair by pair and only ever raises a cell.
+
+   The findings and the tests are in the session's scratch folder under
+   `review2/<reviewer>/FINDINGS.md` and `review2/<reviewer>/repro/`. That
+   folder does not survive the session; this list does.
+
+   A third run was started on 2026-12-04 at 15:00 UTC on the code of commit
+   `850b313`, with the same write-as-you-go design (scratch folder
+   `review3/<reviewer>/`). Its five reviewers:
+
+   - "who can talk to the program and what it can say to the car" (no
+     earlier reviewer got to report on this);
+   - "whether the documents say what the code and the evidence show" (never
+     run before);
+   - "what ends up in the written file" (the part the earlier reviewer did
+     not reach);
+   - one that tries to break the fixes listed above in the four analyses and
+     the log import;
+   - one that tries to break the fixes listed above in the draft checks and
+     in what guards a written file.
+
+   Each is followed by a second agent that tries to refute its findings,
+   except the documents reviewer. **Outcome: cut off by the usage limit at
+   about 15:40 UTC.**
+
+   - "who can talk to the program and what it can say to the car": six
+     findings written down before the cut-off, and a list of what it looked
+     at without finding anything (the request guard, the page, the frames
+     sent to the car, the JSON reader).
+   - "break the fixes in the four analyses and the log import": six
+     findings written down, and the same kind of list.
+   - "whether the documents say what the code shows", "what ends up in the
+     written file" and "break the fixes in the draft checks": never
+     started in this run. They are part of the fourth run (below).
+   - No second agent ran. Each finding below was reproduced with the
+     reviewer's own test, or with one of mine that fails on the code as it
+     was, before it was fixed.
+
+   Findings of the third run (a tick means reproduced, fixed, given a test
+   in the repository, and the documents brought in line):
+
+   - [x] A recording of the built-in simulated car (Live screen) was saved
+     as `live_<date>.csv` and kept as a real log: it stayed open when a tune
+     of the owner's was opened, and the analyses of that tune read it.
+     (medium; the earlier fix closed only the demonstration's two drives)
+     Fixed: such a recording is demonstration data. Its name and first note
+     say so, no file is written, it is closed when a tune of the owner's is
+     opened, and with a tune of the owner's open the simulated car is not
+     recorded at all (a recording still running at that moment is dropped
+     when it ends). Checked in a browser as well.
+
+   - [x] Two "Connect" requests arriving together (two tabs, or another
+     program holding the token) left a background reader that no request
+     could stop: its port stayed open, read requests kept going to the car
+     after "Disconnect", the status flipped back to "on", and its rows
+     could land in a later recording. (medium/low; about one try in three
+     in the test) Fixed: connecting and disconnecting are one step at a
+     time, and a reader that is no longer the current link closes its port
+     and stops without touching status, readings or a recording.
+   - [x] A port that failed to open after "Disconnect" had stopped waiting
+     for it (a Bluetooth port can block for many seconds) overwrote the
+     status of the link connected in the meantime: the page said "Not
+     connected" while the car was being polled, and trouble codes could not
+     be read. (medium/low) Fixed by the same rule; a late port that does
+     open is closed again unused.
+
+   - [x] Airflow analysis: power-mode samples in which the wideband read
+     leaner than "Ignore trims beyond" were thrown away as implausible
+     before they could hold their cell, so the closed-loop trims took
+     airflow out exactly where the wideband read leanest. (high; the fix of
+     the second run covered only samples inside the limit) Fixed: such a
+     sample sizes nothing but holds the points of the curve it falls on,
+     and a warning gives the reading; from 15 % lean it is a serious one.
+
+   - [x] A time column coarser than the logging rate (a clock in whole
+     seconds, written ten times a second) was accepted without a note.
+     Every row then counted for a whole second, and timing was restored on
+     0.4 s of running. (high) Fixed: the rows that share a time are spread
+     evenly up to the next one, the log says so and is marked as having
+     estimated times, and nothing is restored from a log with estimated or
+     assumed times.
+   - [x] A knock step found across many rows without a reading was placed
+     half way between two far-apart operating points: timing came out of
+     cells the engine never ran on, and the cells it knocked on kept
+     theirs. (medium) Fixed: midway only between two readings no more than
+     1.5 s apart with no pause between; otherwise where the retard was
+     read, marked "already in place" in the list and counted in the result.
+   - [x] Retard in plain view without a visible step (after a logger stall
+     of just over a second, after one reading above zero, at the start of a
+     recording) gave "No knock activity". (medium) Fixed: a pause or a
+     reading that is not understood no longer forgets the last reading;
+     with nothing read in the last five seconds, retard that is in place
+     counts as an event. The same holds at the start of a second recording
+     in one file, which the importer now marks.
+
+   Third run, the rest:
+
+   - [x] Airflow analysis: a wideband logged without the column for the
+     commanded mixture was dropped without a word, and the cell lost
+     airflow where that wideband read lean in power mode. (medium) Fixed:
+     a power-mode wideband reading that cannot be judged (no commanded
+     mixture, or no long-term trim, on that row) sizes nothing but keeps
+     the airflow of the points it falls on, and a warning counts those
+     samples and names the column to add. A commanded mixture of zero is
+     no longer read as an infinitely lean reading. "Use wideband data in
+     power mode" switched off leaves the wideband out altogether, as
+     before; that now gives a warning when the log holds a wideband, and
+     the option and both documents say what is lost with it.
+   - [x] The folder watcher followed symbolic links and could wait on a
+     pipe while it held the session lock: the program stopped answering
+     with the draft still in memory, and a link opened a file outside the
+     folder. (low/medium) Fixed: only plain `.csv` files are listed and
+     opened, by the watcher and on request; what was opened is checked to
+     be the file that was looked at; the folder is listed, and its files
+     are read and parsed, without the session lock; a read that does not
+     come back is given up after 30 s and reported, and after three such
+     reads the folder is not asked again until one returns. An uploaded
+     log is parsed without the lock as well.
+   - [x] No limit on the number of columns of a log: 8 MB with a million
+     columns took 1.6 GB, 32 MB ended a process limited to 4 GB. (low)
+     Fixed: more than 512 columns are refused, more than 20 million
+     values are cut at a whole row with a note, and a header in a legacy
+     code page no longer takes five times the file size to convert.
+   - [x] A recording that could not be written was reported as "Recording
+     saved"; ended by Disconnect, by connecting again, by a fault or by
+     closing the program, nothing was said at all; a file written part-way
+     was left behind. (low) Fixed: the answer to "Stop" and a note on the
+     log say that no file holds it; the status of the link carries the
+     outcome of the last recording however it ended, the Live screen shows
+     it, and the console window gets the same line; a file that could only
+     be written in part is removed.
+   - [x] The random-log test never restored timing and almost never raised
+     duty, so it did not test what it names for those two paths; the hold
+     on raising duty and the power-mode floor of the MAF curve were not
+     tested by it at all. (low) Fixed: a second random test,
+     `internal/autotune/quiet_drives_test.go`, drives the four analyses
+     with quiet, warm, complete logs whose generator keeps a record of
+     what the engine did, and checks the suggestions against that record:
+     timing restored only where the engine ran long enough without knock,
+     away from retard and from logs that show all of it; timing removed
+     only where retard was read; duty changed only where boost was on
+     target and not raised where boost overshot; no point of the MAF curve
+     below its own power-mode data. In 600 rounds it restores timing on
+     about 1,300 cells, raises duty on about 500, holds duty back for an
+     overshoot in 135 rounds and checks about 1,400 points of the curve
+     that hold power-mode data, and it fails when those counts drop.
+     Tried against 24 deliberate breakages of the analyses: 23 are caught;
+     the one that is not (smoothing without its own hold) cannot break the
+     promise, because the same floor is applied again at the end. The test
+     also fails on the code as it was before the fixes of the second run
+     (boost, ignition, airflow).
+
+   Added while fixing these:
+
+   - The fuelling analysis had the same gap: with "allow less fuel" on, a
+     cell that averaged rich lost fuel although some of its readings were
+     more than 30 % lean and had been dropped. Such readings now hold the
+     cell and are reported as a serious warning.
+   - A recording from a real port that could not be written to a file was
+     reported as "Recording saved". The message and a note on the log now
+     say that no file holds it.
+   - A fault inside the link's own reader left a running recording in
+     memory with no button on the page to stop it. It is saved now.
+   - The reader updates the status inside one function that releases its
+     lock on the way out whatever happens, so a fault there cannot leave
+     the lock held.
+   **Fourth run**, started 2026-12-04 at about 19:15 UTC on commit
+   `c71f2d4`: the three reviewers that never ran ("break the fixes in the
+   draft checks and the write gate", "what ends up in the written file",
+   "whether the documents say what the code shows") and two more for the
+   fixes made since the third run (analyses and log import; live link,
+   recordings, log folder, upload). Each reviewer writes its findings to a
+   file as it goes; each except the one for the documents is followed by
+   a second agent that tries to refute them. The account's usage limit
+   ended the run that evening. "What ends up in the written file" had
+   finished (four findings). "Break the fixes in the draft checks and the
+   write gate" had written eight findings when its agent failed at the
+   end. The other three reviewers never started, and no second agent ran.
+
+   **Fifth run, first part**, started 2026-12-05 at 04:47 UTC on commit
+   `c976231`: the two reviewers of the code that never started (the fixes
+   in the analyses and the log import; live link, recordings, log folder,
+   upload). Each writes its findings, what it covered, and a failing test
+   for every finding to a folder of its own as it goes. There are no
+   second agents in this run. It finished on 2026-12-05 at 05:49 UTC
+   with both reviewers reporting: eight findings in the analyses and the
+   log import, six in the live link, the recordings and the log folder.
+   **Second part**, started 2026-12-05 at about 20:00 UTC on a copy of
+   commit `bc39b5a`: a reviewer for the documents, and one that tries to
+   break the fixes of 7a, 7b and 7d, followed by a second agent that
+   runs each of its tests again in a fresh copy and tries to refute the
+   finding. The account's usage limit stopped both reviewers at about
+   20:34 UTC, after they had written their findings (listed below); the
+   second agent never ran. **Third part**, not started: a reviewer for
+   the wideband rules of 7c-1 and 7c-6 and for the fixes of 7c-2 to 7c-5
+   and 7e, on the commit that holds them, with a second agent for every
+   finding.
+
+   **Fixing, from 2026-12-05, 21:10 UTC**: a workflow (run `wf_bd7bc05f-c8d`)
+   had two agents fix findings in clones of commit `b0c081e`: the live
+   link, recordings and log folder (A to F of the first part, and the
+   window drawn before the demonstration) in
+   `scratchpad/fix7/server/repo`, branch `fix7-server`; the knock event
+   placement, the coarse clock, the restore with a log without knock
+   data and the event list (4 and 5 of the first part, 8 and 9 of the
+   second) in `scratchpad/fix7/knock-clock/repo`, branch
+   `fix7-knock-clock`. The draft checks and the other documents (7e-2,
+   7e-4 except the event list, 7e-5) were fixed here at the same time.
+   The account's five-hour usage limit cut that run off: the knock and
+   clock fixes were complete (four commits), the server fixes were
+   complete for five of seven findings (five commits; D and E not
+   begun), and neither of the second agents that were to check the
+   fixes had run.
+
+   **Merged on 2026-12-06 at 03:37 UTC**, after the changes were read
+   here and the whole suite was run on the result (also with the race
+   detector for the server): the four knock and clock commits as merge
+   `a862b60`, the five server commits as merge `7bb5d0d`.
+
+   **Checking, from 2026-12-06, about 03:25 UTC**: a second workflow (run
+   `wf_7c6b262e-572`) has one agent finish D and E in
+   `scratchpad/fix7/server/repo`, and four agents that had no part in
+   the fixes check them, each followed by an agent that tries to refute
+   what the checker reports: the server fixes (after D and E are in),
+   the knock and clock fixes, the draft-check fixes of commit `a728966`
+   and the wideband rules of commits `bc39b5a`, `608578e` and `b0c081e`.
+   This stands in for the third part of the fifth run (6b); what it
+   confirms is line 7f. Until it reports, the merged fixes rest on the
+   fixers' own tests (each fails on commit `b0c081e`) and on being read
+   here.
+
+   **Outcome of that run**: the account's five-hour usage limit ended it
+   at about 04:30 UTC. One agent had reported: the checker of the knock
+   and clock fixes (its findings are listed further down, under "Check
+   of the knock and clock fixes"). The agent finishing D and E had
+   committed both fixes in its clone (`b4a1dc0` for E, `698326c` for D,
+   nothing left uncommitted) and was cut off before it reported. The
+   server side of those two commits has been read here, the page side
+   has not, and nothing of them is merged yet. Its notes name two
+   things it saw and did not fix: the Review screen loses the keyboard
+   position when it is drawn again; a log file that grows after it was
+   opened is read again under the same id and counted again, while
+   screens keep what they had under that id. The checkers of the server
+   fixes, of the draft-check fixes and of the wideband rules never ran,
+   and neither did the agent that was to try to refute the checker of
+   the knock and clock fixes. **Still to do**: fix what that checker
+   found (7f-1), merge D and E, then run the three checks that did not
+   run and a check of the newer fixes (7f-1, 7g to 7j) on the commit
+   that holds them, each with a second agent (6b, 7f-2).
+
+   **Since then**: what that checker found is fixed (7f-1, commits
+   `ca5ee29` and `d1aed37`). D and E are merged: the two commits of
+   the clone were read here in full, page side included, and taken
+   over as commits `04c7ea5` (E) and `a54ceb0` (D); the two things
+   the notes name are fixed in commit `f486464`. The checks that did
+   not run are still to be run (6b, 7f-2).
+
+   **Running since 2026-12-06, 14:31 UTC** (run `wf_0cb3dfaf-3ab`, on
+   commit `64ecbb8`): four checkers that had no part in the fixes,
+   two at a time, each in a fresh clone of that commit, each followed
+   by an agent that tries to refute what the checker reports. The
+   groups: `knock` (the ignition analysis and the time layout of the
+   import, with `d1aed37`), `server` (live link, recordings, log
+   folder, write gate, with `04c7ea5`, `a54ceb0`, `f486464` and
+   `7e97743`), `lint` (the checks on a draft), `wideband` (a lean
+   wideband reading in power mode). The script is
+   `scratchpad/check9/workflow_run.js`; each agent keeps notes and
+   its failing tests in `scratchpad/check9/<group>` (and
+   `<group>-refute`), so that a run that is cut off leaves them
+   behind. If it is cut off: read those notes folders, then start
+   the same script again for the groups that did not report. What
+   the checks confirm is fixed under line 7f-2 (3 points, a guess),
+   and the total is recalculated if it comes to more.
+
+   **Outcome**: the run was ended by the account's usage limit after
+   about 17 minutes. No checker reported and no second agent ran.
+   What was left in the notes folders:
+
+   - `knock`: the suite on the untouched clone (clean), and one
+     defect with its failing test
+     (`scratchpad/check9/knock/repro/zz_c9_setaside_test.go.txt`).
+     It showed on the current code as well and is fixed (line 7n,
+     below).
+   - `server`: the suite and the race detector on the untouched
+     clone (both clean), and a reading of the live link for anything
+     that writes to the ECU (nothing found). No defect noted.
+   - `lint` and `wideband`: nothing.
+
+   The four checks **still have to be run to the end** (6b, 7f-2),
+   on the commit that then holds everything; since the clones of
+   this run were made, `f16d24b`, `bbb220d` and `85bbed9` came on
+   top. The script and its arguments are in `scratchpad/check9`
+   (`workflow.js`, `args.py`).
+
+   Found by that check (line 7n), fixed in commit `85bbed9`:
+
+   - [x] Knock retard on a row that holds no engine channel at all
+     was seen by nothing. The analyses set aside rows without engine
+     speed, load, airflow, MAF voltage and throttle, as a merged
+     wideband log leaves them. In a log with no throttle and no
+     airflow column, a row on which engine speed and load were not
+     read is such a row too, and the ignition analysis set it aside
+     before it counted the rows that cannot be placed. A minute of
+     quiet running with -4.2 deg of retard on three such rows gave
+     the cell 1.0 deg back and read "No knock to act on". With a
+     throttle column in the same log nothing was restored and the
+     result warned, as the documents promise. (the checker did not
+     get to rate it; here: medium, it needs a log without throttle
+     and airflow columns) Fixed: a row with a reading of knock
+     retard, fine knock learning or the advance multiplier is never
+     set aside by the ignition analysis. It counts as a row without
+     engine speed or load. The note on rows that were set aside says
+     which readings would have kept a row.
+   - [x] Seen while fixing it: the advance multiplier was read on
+     rows that can be placed only. A multiplier of 0.6 on rows
+     without engine speed or load brought no finding, with or
+     without a throttle column, and timing was restored. Fixed: it
+     is read on every row on which the engine may have been running.
+   - Tests: `knock_side_rows_test.go` (five kinds of rows, each with
+     and without a throttle column, and the two results have to be
+     the same; the case with two logs; a merged wideband log is still
+     analysed like the log it was made from) and a direct test of the
+     row helper in `logdata`. They fail on the commit before, except
+     the comparison of the merged log. Ten deliberate changes to the
+     new rules were tried one at a time: nine are noticed. The tenth
+     makes the airflow analysis keep rows with a knock reading, which
+     no statement covers. The whole suite passes on that commit.
+   - Not done for this line: a pass in a browser. The change is in
+     the analysis and its wording; the page shows findings as text.
+
+   How findings are checked, since no second agent has run in any of the
+   five runs: every finding is reproduced here with the reviewer's own
+   failing test before anything is changed, and every fix gets a test in
+   the repository that fails on the commit before the fix. For 7b the new
+   tests were run against commit `c976231` and fail there. Two of them
+   exercise parts that did not exist before (the step that gives a
+   verified draft its name, and a stand-in for a read-back that fails);
+   for the failed read-back the reviewer's own reproduction (a file that
+   cannot be read, run without the rights that would let it be read
+   anyway) was run on the old and on the new code instead.
+
+   Fourth run, findings. Each was reproduced with the reviewer's own test
+   before anything was changed:
+
+   - [x] A reference that lacks a map silenced the checks that read a
+     single value from it (rev limit, knock retard step and limit,
+     starting multiplier) and the list of maps without a check of their
+     own, while the warning promised a comparison with the current tune.
+     A reference without the MAF bias map was read as "no bias", which
+     made a 0.2 g/s change a serious finding. (medium) Fixed: every
+     comparison, also of single values, axis breakpoints and map copies,
+     falls back to the current tune and says so; the MAF curve, its bias
+     and its limit come from the same tune; maps without a check of their
+     own that had to be compared with the current tune are listed apart.
+   - [x] "Load limit lowered" stayed a warning marked "already so in the
+     current tune" while the draft raised what the maps give at that
+     limit past 3 degrees or 0.04 lambda. (medium) Fixed: what the draft
+     adds at a limit the current tune already has is counted for each set
+     of spark maps, each power-mode target and the fuel map; the finding
+     is then the draft's, and serious past the same two figures.
+   - [x] Findings said "the current tune" (and "the reference does not
+     hold this map") where the comparison had been made with the
+     reference. (low) Fixed: each finding carries the side its own
+     comparison was made with.
+   - [x] Exactly 15 % less airflow was serious at some points of the MAF
+     curve and a note at others. (low) Fixed with the same tolerance the
+     other limits have.
+   - [x] A confirmed serious warning stays confirmed while the draft is
+     made worse, as long as the sentence of the warning does not change.
+     (medium) Fixed: the confirmation is for the draft itself. Its key
+     covers the draft, the current tune and the reference, so a change
+     to one cell of the draft, or another reference, clears it.
+   - [x] A write or an edit from a page that is out of date (a second
+     window) is accepted: the file can hold cells the Review screen never
+     listed. (medium) Fixed: every step that changes or writes the draft
+     names the state of the draft its screen was drawn from, and
+     accepting also names the result of the analysis it showed. A step
+     from a screen that is out of date is refused, changes nothing, and
+     the screen is drawn again with the draft as it is.
+   - [x] When the read-back of a written draft itself fails, the
+     unverified file stays in the drafts folder as a `.tune` file. (low)
+     Fixed: a draft is written and checked as `<name>.tune.part` and gets
+     its name only when every check has passed, without ever replacing a
+     file. One that fails is set aside as `.REJECTED` (numbered when that
+     name is taken) or removed.
+   - [x] The "overwrite conflicting cells" tick stays set for the life of
+     the page, so a later "Accept everything" can overwrite a hand edit;
+     the safety document says accepting is refused in that case, which is
+     not what happens. (low) Fixed: the tick counts for one accept, the
+     answer says how many values were replaced, and the documents now say
+     what happens (a conflict is skipped and counted).
+   - [x] For some names of the opened tune (a leading bracket or dash,
+     two dots in a row, a device name before the first dot) the program
+     refuses the draft name it suggests itself, without saying what is
+     wrong with it. (low) Fixed: the suggested name is built to pass the
+     program's own check (tested with 5,000 made-up names), and a name
+     that is refused is refused with the reason.
+   - [x] Pasting a block whose rows end in a bare carriage return glues
+     the last number of one row to the first of the next. (low) Fixed:
+     one function reads a pasted block, and a row ends with a line feed,
+     a carriage return or both.
+   - [x] A MAF limit of 0 is read as "no limit", so lowering the limit
+     to 0 gets a note while lowering it to 0.01 g/s is serious. (low)
+     Fixed: a limit of 0 is applied like any other, in the checks and in
+     the model behind the projections, and the finding says that the
+     program does not know whether the ECU reads 0 as "no limit".
+   - [x] A change in the direction a check does not look at gets no
+     finding: the boost limit set to 0 in every cell, wastegate control
+     switched on, the MAF sensor switched back on, the wideband input
+     switched off. (medium) Fixed: a boost limit of 0 is a serious
+     finding of its own and a lowered one a note; a switch that stands
+     the other way than in the reference is named whichever way it was
+     turned; and every map whose own check found nothing to warn about
+     but that differs all the same is listed in a note ("Changes the
+     checks do not warn about").
+
+     Found while fixing this, with a new test that changes a cell of
+     every one of the 183 maps of the made-up tune, up and down, and
+     asks for a finding that names the map: on the commit before, 142 of
+     1,514 such changes on 23 maps got none. Among them, a change to the
+     learned spark map or to the MAF bias was reported under the name of
+     the base spark map or the MAF curve alone. Findings worked out from
+     several maps now say which of them differ.
+
+   Fifth run, first part, findings. Each one that is ticked was
+   reproduced with the reviewer's own test before anything was changed,
+   and its new tests fail on commit `5483c0d`:
+
+   Analyses and log import:
+
+   - [x] 1. A wideband column with empty fields between its readings
+     (a wideband polled more slowly than the ECU, or two logs merged by
+     time) was lost whole: airflow came out where it read 30 % lean, and
+     the fuelling check reported nothing. (high) Fixed: empty fields are
+     read across up to half a second; further apart, each reading stands
+     for the samples within half a second of it. Whether the wideband
+     read lean is judged by the leaner of the two readings around a
+     sample's moment, and every reading is seen by at least one sample.
+     Power-mode samples with no reading that near are counted in a
+     warning.
+   - [x] 2. A pull log without the fuel-trim columns was skipped whole,
+     and with it the wideband that read 30 % lean. (medium) Fixed: such
+     a log is looked at for its wideband, and a warning names it. A
+     missing long-term trim column is treated like an empty field: the
+     reading cannot be worked out both ways, so it holds its points.
+   - [x] 3. A pull through first or second gear is a transient from its
+     first row to its last, and a wideband 30 % lean throughout neither
+     held a cell nor was reported, by either analysis. (high) Fixed:
+     what sizes a correction and what counts as a lean reading are two
+     rules now. A lean wideband counts on any power-mode sample: beyond
+     the outlier limit it holds its points and is reported (a serious
+     warning when it lasts half a second or the engine ran steadily; a
+     plain one for a moment while the airflow changes); more than 4 %
+     lean for half a second or more at a stretch holds its points
+     whatever their other samples average. A lean moment under half a
+     second in the first or last 0.3 s of power mode is left out: there
+     the wideband shows the mixture of the state next to it. The same
+     order of tests dropped a pull on an engine a few degrees short of
+     warm; such samples still size nothing, but a lean wideband on them
+     counts by the same rules, with a note.
+   - [x] 4. A whole-second clock that is too coarse only for the last
+     seconds of a file: the log is not marked, ten rows written in one
+     second count as ten seconds, and timing is restored on them. (low)
+     Fixed (merge `a862b60`): the clock is judged for each stretch of
+     the log, not for the file as a whole. The rows on the first and on
+     the last time of a stretch are laid out at the pace of the nearest
+     complete steps (up to three) and kept inside one step of the clock,
+     and three or more rows on such a time mark the log as having
+     estimated times, so nothing is restored from it. Two rows that
+     share a time now and then (a fine clock with some jitter) do not
+     mark a log.
+   - [x] 5. In a log of four rows a second or fewer, a knock step on
+     tip-in is placed half way between the last cruise row and the boost
+     row: timing comes out of a cell the log holds no row of, the cells
+     the retard was read on keep theirs, and "Ignore below load"
+     dismisses the event as light load. (medium) Fixed (merge
+     `a862b60`): a step is placed midway only when the two readings lie
+     on the same or on neighbouring cells of the map; when they lie
+     further apart it is placed where the retard was read, and whether
+     it is light load is judged there too. The result counts such
+     events.
+   - [x] 6. A wideband logged without the commanded mixture was dropped
+     without a word on boost at part throttle, where the program cannot
+     tell closed loop from power mode, and the point lost airflow.
+     (medium) Fixed: such a sample holds its points, and a warning of
+     its own names the column to add.
+   - [x] 7. A narrow band that read lean for six seconds at full
+     throttle was a serious finding until the log also held a wideband
+     without the commanded mixture; then the result was "No serious
+     fuelling problems". (medium) Fixed: the narrow band is checked
+     whenever its voltage is logged and the tune does not read that
+     input as a wideband. A wideband without the commanded mixture is
+     compared with the leanest mixture the ECU can have commanded
+     (stoichiometric, or the leanest power-mode target of the tune), so
+     a reading lean of that is a serious finding too. Where the two
+     sensors disagree, a warning says so.
+   - [x] 8. One wideband reading 30 % lean in power mode was halved by
+     the default wideband delay, pooled with the rich readings and not
+     reported. (low) Fixed with the rule under 1.
+
+   Live link, recordings, log folder (A, B, C and F fixed in merge
+   `7bb5d0d`; E in commit `04c7ea5`, D in commits `a54ceb0` and
+   `f486464`):
+
+   - [x] A. A folder that stopped answering blocks reads of the next
+     folder that is chosen. (low) Fixed: the reads that have not come
+     back are counted for each folder, the message names the folder,
+     and another folder is read as usual.
+   - [x] B. The ROM id of the ECU is compared with the open tune once,
+     at Connect; a tune opened afterwards is not compared. (medium)
+     Fixed: the comparison is made with the tune that is open whenever
+     the status of the link is read, and every window is told when
+     another tune is opened or the demonstration is loaded while the
+     link is up.
+   - [x] C. The Live screen keeps saying "Recording" after the recording
+     has ended in another way than by its own Stop button. (medium)
+     Fixed: every window is told when a recording starts and when it
+     ends; a Stop that comes before two readings have arrived ends the
+     recording and says that there was nothing to keep; and when a
+     request to start or stop fails, the page asks what the link is
+     doing instead of assuming it.
+   - [x] D. What the folder watcher does is not shown: a log it opens
+     does not appear on the page, and its word about a new file it did
+     not open lasts one look at the folder. (low) Fixed: the watcher
+     keeps the new files it did not open, each with the reason (not a
+     log, empty, over the size limit), for as long as the file stays
+     as it is; the status names ten of them and counts the rest.
+     Every window is told when the status changes, and once when it
+     connects, and then draws the logs that are open and the status
+     of the folder again. What is being typed at that moment is left
+     alone: the folder field on the Start screen, a setting on the
+     Auto-tune screen, a cell on the Maps screen, and the file name,
+     note and comments on the Review screen, which also keep the
+     keyboard and the caret. A log file that grew is read again under
+     the same entry, and the Logs, Maps and Review screens fetch and
+     draw it again. Both tests fail on commit `b0c081e`.
+   - [x] E. Choosing another folder while "Open new logs as they appear"
+     is on opens the logs already lying in it. (low) Fixed: "new"
+     is counted from the moment a folder is chosen or the switch is
+     turned on, whichever came last, and the count of logs opened and
+     the message start again with a new folder. Logs that lie in the
+     folder are listed and can be opened by hand. Judged by the time
+     stamp of the file against the clock of this computer. The test
+     fails on commit `b0c081e`.
+
+   Found while finishing D (line 7l), fixed in commit `7e97743`:
+
+   - [x] A log file in the watched folder that changes is read again
+     under the same entry, and since `f486464` every screen draws the
+     longer log. A result of an analysis that was worked out before
+     stayed on the Auto-tune screen with its accept buttons, and the
+     program accepted its suggestions, although nothing of what was
+     added to the log is in them. On the commit before: the airflow
+     analysis run on the first half of a drive, the file grown to the
+     whole drive, and "Accept everything" wrote 29 cells. Fixed: the
+     program remembers the entries of the logs each result was worked
+     out from, and marks the result when one of them is read again
+     (by the watcher, or opened again from the list of the folder).
+     A marked result says which log was read again and nothing of it
+     is accepted, from any window; it stays marked when the log is
+     closed; running the analysis again gives a new result. A result
+     is not marked when a log is closed without having been read
+     again, and a result made from other logs is left alone. On the
+     page the Result card shows the notice and "Run again" in place
+     of the accept buttons, and only the result is drawn again, so a
+     setting that is being typed is left alone. Two tests
+     (`result_logs_test.go`), both fail on commit `cb0c29f`. Sixteen
+     changes to the new rules were tried one at a time: fifteen are
+     noticed, and the one that is not only changes which of two
+     refusals a screen with an earlier result is given. Known and
+     left as it is: a file that is read again and holds the same as
+     before marks the result as well (it costs one "Run again"); a
+     window is not told when another window runs an analysis (its
+     accept is refused and it is then drawn again, as before).
+     Follow-up on the page, commit `f16d24b`: the screen fetches a
+     result in two steps, and news that came between the two could
+     leave the first card as it was drawn before (its button reading
+     "Run the analysis" beside a result). News now waits while a
+     result is on its way. Nothing wrong could be accepted before
+     that either. The 31 checks were run again on that tree.
+
+   Found while fixing 7l (line 7m), fixed in commit `bbb220d`:
+
+   - [x] The Result card did not say which logs an analysis had
+     read. The ticks beside "Logs to analyse" say what the next run
+     would use and can be changed after a run; a log can be closed,
+     or closed and opened again longer (a new entry, which marks
+     nothing), without the result changing. Fixed: the view of a
+     result lists the logs it was worked out from, in the order they
+     were analysed, each with the samples it held when the analysis
+     read it and what became of it since (open, closed, read again),
+     and the Result card shows that under the summary. The two tests
+     of 7l pin it (four logs of four lengths, read again in another
+     order than they were analysed in). Thirteen changes to these
+     rules were tried one at a time: twelve are noticed, and the one
+     that is not (an entry that is read again marks every result)
+     changes nothing that is said or refused. In a browser: the 31
+     checks of 7l and 4 for this line, all passed, at about 14:45
+     UTC on a build of the tree of that commit. The whole server
+     suite passes on it.
+   - [x] F. A reader that Disconnect gave up on while it was stuck
+     inside a request keeps its port and the lock of the wire: the next
+     link says "Connected" and reads nothing. (low) Fixed: every link
+     has a lock of its own, Disconnect closes the port of a reader it
+     stops waiting for, and reading the trouble codes waits no longer
+     than Disconnect does (5 s) and then says that the request before
+     it has not come back. What a real port does with a request that is
+     stuck when the port is closed was not checked on hardware.
+
+   The reviewers also noted, without making findings of them: a clock
+   that steps back (a 12-hour clock without AM/PM passing one o'clock,
+   or a clock set back while logging) is read as a second recording and
+   makes a second knock event; a 38 MB file of 200 lines with 100,001
+   fields each takes 13.5 s to be refused. And the two random tests
+   could not see findings 1 to 3 and 5 to 7: their drives are steady,
+   complete and logged at one rate, and the fuelling check was not
+   given the record of what the engine did.
+
+   Found while fixing 7c-1, beyond the findings: the two analyses judged
+   a lean reading by a value read between two readings, so a lean
+   reading next to a rich one could come out as on target; the fuelling
+   check counted lean time only on samples taken in steady running; and
+   a lean wideband kept fuel in a cell only beyond 30 %. All three are
+   changed as described above, and the fuelling check now keeps fuel in
+   a cell where a reading could not be judged, where the wideband read
+   lean under load for half a second or more, and where the long-term
+   trim of a sample is not in the log.
+
+   Found after that, by trying the new rules on a log merged from two
+   sources by time (the ECU's rows alternate with rows that hold the
+   wideband reading and nothing else; the user guide names such logs as
+   a reason for empty wideband fields): every wideband protection was
+   lost on it, since power mode seemed to start and end on every row and
+   no lean run lasted longer than one row; no transient was seen,
+   because no rate of change can be worked out next to an empty field;
+   and the ignition and boost analyses, which count time from row to
+   row, restored timing on other cells and reported other durations than
+   on the same drive logged in one piece. Fixed in commit `608578e`: all
+   four analyses set aside the rows that hold no reading of engine
+   speed, load, airflow, MAF voltage or throttle and go through the
+   rest; the wideband is read from the whole file by time; each result
+   counts the rows in a note. A test runs all four analyses on 60 random
+   drives and on hand-made pulls, as logged and merged, and asks for the
+   same result; it fails on commit `bc39b5a` in all four. Two rules were
+   made to hold for single rows that say nothing as well: a run of lean
+   samples ends at a sample that shows otherwise, at a break in the
+   recording or after half a second without a lean sample, not at an
+   empty field; and the first and last 0.3 s of power mode are counted
+   from samples whose mode is known. Not handled, and said so in the
+   documents: a file in which the engine channels themselves are written
+   at different rates.
+
+   The random test of the wideband rules
+   (`internal/autotune/wideband_random_test.go`) draws 500 drives: a
+   cruise in closed loop with trims of -6 % and a pull with a lean spell
+   of 1.2 s or more in it. What varies: how often the log was written,
+   a pull at one point or a sweep, a wideband reading on every row or on
+   every second to tenth, the commanded mixture and the trims logged or
+   not, full or part throttle, a warm engine or 66 °C, the delay setting
+   off by up to 0.05 s, and the file as logged, merged from two sources,
+   or with rows that lost their airflow and engine speed. The test works
+   out from the file which samples the wideband read lean on and asks
+   that no point of the curve and no fuel cell such a sample falls on
+   loses airflow or fuel, and that the finding of the rule in question
+   is there. Every drive is run again without the lean spell; the test
+   fails when the lean spell stops being what keeps the cells (459
+   points of the curve and 96 fuel cells in the 500 drives). It fails on
+   commit `5483c0d` in every promise it makes and on commit `bc39b5a`
+   for merged files and files with empty fields. Checked by changing the
+   rules one at a time, 27 changes: the test notices 22 on its own; the
+   other five are noticed by the tests written for single rules (one of
+   the five had no effect as first made, since the next line of the code
+   restores the judgement; made on both lines, the random test notices
+   it as well).
+
+   Fifth run, second part, findings (on a copy of commit `bc39b5a`;
+   saved in `scratchpad/review5b/<reviewer>/FINDINGS.md` with a failing
+   test for each under `repro/`):
+
+   - [x] 1. A window drawn before "Try it with demonstration data" is not
+     refused as out of date: the demonstration starts the revision
+     numbers again, so a write or an edit from that window goes through
+     against another tune's draft, and the file written holds changes
+     its screen never listed. (both reviewers; high and medium) Fixed
+     (merge `7bb5d0d`): the numbers of the draft and of the analysis
+     results go on for as long as the program runs, so no number is used
+     twice.
+   - [x] 2. A lowered load limit, judged with a reference that lacks one
+     of the maps read at the limit, is a warning where no reference and
+     a complete one both make it serious, and the text gives a
+     comparison that was never made ("up to 0.000 lambda leaner"). (low)
+     Fixed (commit `a728966`): each map read at the limit (each set of
+     spark maps, each power-mode target, the fuel map) is compared with
+     the reference where it holds it, otherwise with the current tune,
+     and the finding names the maps compared with the current tune; a
+     map no side holds is named as not compared and gets no figure.
+   - [x] 3. A copy changed in step with its main map ("Keep in step" is
+     ticked by default) is named by no finding, although every map that
+     differs is said to be named by one. (low) Fixed (`a728966`): the
+     findings about the main map name its copies when they differ in the
+     same cells. A test changes each of the three groups kept in step.
+   - [x] 4. A tune that already holds a MAF limit of 0: nothing a draft
+     does to the MAF curve is judged, and no finding says so. (low)
+     Fixed (`a728966`): a warning by value for a MAF limit of 0, and the
+     curve comparison reads 0 both ways (as 0 g/s and as "no limit", with
+     every tune read the same way) and reports the reading in which the
+     tunes differ more, saying which. The projection notes it as well.
+   - [x] 5. A change the other way is not named in "Changes the checks do
+     not warn about" when the current tune already carries a difference
+     elsewhere in the same map. (low) Fixed (`a728966`): a map whose only
+     findings are carried over and that the draft changed is listed with
+     the cells the draft changed. The every-map test now also runs from a
+     current tune that carries a difference in another cell of each map,
+     one way and the other (1472 changes; 49 cases are not named on the
+     code before the fix).
+
+   The four new tests fail on the code of commit `b0c081e` and pass now;
+   the reviewers' own tests for 2 to 5 pass as well. The draft checks
+   were also run on every pair of the four published AE481 files kept in
+   quarantine (no values read out): no error, and no MAF limit of 0 in
+   any of them.
+   - [x] 6. The documents say a written file that cannot be read back is
+     removed; it is kept as `<name>.tune.REJECTED`. (low) Fixed in the
+     three documents (commit `f606812`).
+   - [x] 7. Without the commanded mixture, the documents and a warning
+     say the fuelling check catches a reading leaner than
+     stoichiometric; it catches one more than 4 % leaner (lambda above
+     1.04). (medium) The margin is right as it is: in closed loop under
+     load the mixture swings either side of stoichiometric, and every
+     lean reading clears the same 4 %. The documents and both warnings
+     now give the margin; a test asks that the warnings say it.
+   - [x] 8. A ticked log with no knock data at all is skipped, and timing
+     is restored from the other log, although the documents say nothing
+     is restored unless every log holds the knock channels. (medium)
+     Fixed (merge `a862b60`): a ticked log that cannot be used at all
+     (no knock channels, or engine speed or load missing or empty on
+     every row) rules out restoring, and the result says which log.
+   - [x] 9. The guide says the event list shows every knock event; it
+     shows the 40 deepest. (low) Fixed in the documents (merge
+     `a862b60`).
+
+   Seen by the agent that fixed the knock analysis and left as it was
+   (line 7g), fixed in commit `3059f17`, each with a test that fails on
+   the commit before:
+
+   - [x] With restoring switched off, a quiet log ticked together with a
+     log that holds no knock channels gives "No knock activity" and "The
+     feedback retard never stepped back in these logs"; that one of the
+     logs was skipped is said in a separate warning only. Fixed: the
+     summary says how many ticked logs could not be used at all, and the
+     finding names them and speaks of "the logs that could be used".
+   - [x] The last row of a log stands for the typical row interval of
+     the whole file (1.0 s instead of 0.1 s in the file of finding 4).
+     Fixed: a row with no row after it (the last of a log or of a
+     recording in it, or the last before a pause) stands for the time of
+     the row before it, and for no more than the typical row of the
+     file. The shorter of the two is taken because time on a cell is
+     evidence. This is in the step all four analyses share.
+   - [x] The event list words a step that was placed where the retard
+     was read, because the two readings lay far apart on the map, in the
+     same way as a step placed midway. Fixed: the result marks such an
+     event, and the list says "a step back, listed where it was read"
+     with a note under the heading. Looked at in a browser with three
+     hand-made logs (one event of each kind), together with the quiet
+     result that leaves a log out: the texts are there, nothing is
+     printed by mistake, no errors in the console.
+   - [x] 10. The boundaries of the power-mode delay bands
+     (`pe_delay_index`) are an axis in the vendor's definitions but not
+     in this program's: they can be edited without expert mode, put out
+     of order, and written. (medium) Fixed (commit `f606812`): described
+     as an axis map, so locked without expert mode and kept in order. A
+     probe that read only whether the row is in order (no values) found
+     it strictly ascending in all four base maps for this ECU. The format
+     notes now count 21 axis maps: the nineteen `_index` maps and the two
+     boundary rows of the fine knock learning. Two tests fail on commit
+     `b0c081e`: every `_index` map is an axis, and every boundary row
+     refuses an edit without expert mode and one that breaks the order.
+
+   Found in the browser check of step 8 (line 7h), fixed in commit
+   `159a1cd` with two tests that fail on the commit before:
+
+   - [x] The findings that report a lean run under load ("Leaner than
+     commanded under load" and "Lean under load, commanded mixture not
+     logged" in the fuelling check, "Wideband read very lean in power
+     mode" in both, "Wideband read lean in power mode for a while" in
+     the airflow analysis) quoted as "the leanest" a reading taken as
+     power mode ended. For a pull at lambda 0.90 against 0.80
+     commanded the finding said "lambda 1.00 against 0.80 commanded
+     (25 % lean)": what the wideband showed as the throttle closed.
+     The time counted and the severity were right. Fixed: the leanest
+     reading is kept twice, among the samples inside power mode and
+     among those of its first and last 0.3 s. The one quoted comes
+     from inside power mode while the lean run holds any; where it
+     holds none, the edge reading is quoted and the finding says where
+     it was taken. How serious the warning of the airflow analysis is
+     still goes by the leanest reading of either kind, so no warning
+     got weaker.
+
+   Found in the browser check of step 8 (line 7i), fixed in commit
+   `b3c9588`:
+
+   - [x] The reading loop of the live link treated every failed
+     reading alike. After three it showed "Connected, but the ECU is
+     not answering ... Still trying" and went on asking. That is right
+     for an ECU that does not answer (ignition off) and wrong for a
+     serial port that fails on every read and write (the tuner
+     unplugged, its connection gone): nothing sent to such a port
+     comes back, and a recording that was running stayed in memory,
+     shown as running, until Disconnect. Fixed: a failure of the port
+     itself is told apart from an answer that does not come. After
+     three readings in a row that failed on the port, the link ends:
+     a running recording is saved, the status says what the port
+     reported, the port is closed, and a window on another screen gets
+     the reason as a message. An ECU that does not answer is waited
+     for as before; its message now says what to do if the readings
+     do not come back. Tests: the first fails on the commit before;
+     the other two guard the rule (two lost readings in a row leave
+     the link up; an ECU that stops answering is waited for, and a
+     recording runs through the silence). Which of the two a
+     Bluetooth port reports when its connection drops is not known
+     (see "Not verified").
+
+   Found while fixing 7i, by reading the source of the serial library
+   (line 7j), fixed in commit `e648200`:
+
+   - [x] On Windows the library gives a read a time limit and a write
+     none. A write that blocks (a Bluetooth port whose connection was
+     lost may do that; not checked on hardware) would have kept the
+     reading loop inside one request for good: the status stayed
+     "on", the values stood still, and a running recording stayed
+     unsaved. Fixed: a watch beside the loop counts the readings
+     begun. When none begins for longer than the slowest reading can
+     take (every request tried as often as the link retries, each for
+     its full time limit) plus 15 s, the link ends: the recording is
+     saved, the status says that the port is not responding, and the
+     port is closed from outside, which is what ends a blocked write.
+     Time the computer spent asleep is not counted. Tests: one with a
+     port whose write never returns (fails on the commit before), one
+     for the longest a reading can take.
+
+   **Check of the knock and clock fixes** (the one checker of run
+   `wf_7c6b262e-572` that reported; it worked on a clone of commit
+   `d369ad7`). Its verdict on the four fixes: the knock step placed
+   where the retard was read (`e038624`) holds in part; nothing
+   restored while a ticked log cannot be used (`0d81299`) holds; the
+   clock too coarse for part of a file (`4960bf2`) holds in part; the
+   event list in the documents (`883abfd`) holds. It saved a failing
+   test for each defect. Those tests are in the scratch folder
+   (`scratchpad/fix7/knock-clock-verify2/repro/`), which does not
+   survive the session, so each defect is described here in full. All
+   were run here on commit `e648200`. No second agent tried to refute
+   them. A tick means fixed, with a test in the repository that fails
+   on the commit before, and the documents brought in line.
+
+   - [x] 1. Rows that share the last time of a recording are squeezed
+     into one usual row interval of the file. In a log written ten
+     times a second whose time column stands still at the end (or
+     turns to whole seconds there), a lean pull of twenty rows on
+     that last time then lasts 0.1 s. That is too short to count, so
+     the points lose airflow (6.0 % on 15 points in the checker's
+     test) and neither the airflow analysis nor the fuelling check
+     reports it. A side effect of the fix for finding 4
+     (`internal/logdata/csv.go`: the rows of a first or last time are
+     kept "inside one step of the clock", and that step is taken to
+     be the usual row interval). (medium) Fixed: the rows that share
+     the first or the last time of a recording are laid out at the
+     pace of the rows near them, the longest they can have taken;
+     those of a first time end where the next time begins and reach
+     back into the pause before them. Three or more of them mark the
+     log, as before, so nothing is restored from it. This also covers
+     the case the checker named as related (nothing written during
+     the pull, then its rows with one time). The file of the fix for
+     finding 4 (six seconds at ten rows a second on a clock in whole
+     seconds) is laid out as before. Its other case, ten rows on the
+     last time of a file written once a second, is now laid out a
+     second apart: whether those rows took one second or ten is not
+     in the file, and the log is marked. Not handled, and said so in
+     both documents: a clock that stands still in the middle of a
+     recording and goes on from where it stopped looks like rows
+     written in a burst; such rows stay inside the one step.
+   - [x] 2. With restoring on, a knock step whose two readings lie far
+     apart on the map is placed where the retard was read, and the
+     cell between the two readings, and the cell the engine came
+     from, are then given 1.0 degree back as running without knock.
+     Before `e038624` the event sat half way and kept those cells
+     from being restored. (medium) Fixed: every cell from the one the
+     engine was nearest to at the reading before the step to the one
+     at the reading with the retard is marked. When timing is
+     restored, a marked cell counts like one that knocked: it and the
+     cells next to it get nothing back. That also holds for an event
+     that is ignored for its light load. The timing that is taken out
+     stays where the retard was read.
+   - [x] 3. A reading beyond the last row or column of the map counts
+     as lying next to a reading near that edge, so the event is
+     placed half way between them and not where the retard was read.
+     (low) Fixed: where a reading lies is counted in cells along each
+     axis, and past the last row or column the count goes on in cells
+     as wide as the last one. On a map that ends at 6800 rpm in rows
+     of 400 rpm, a reading at 7600 rpm lies two rows past the last
+     row, and a step between it and a reading on the last row is
+     placed where the retard was read.
+   - [x] 4. Two readings on cells that touch at a corner count as
+     next to each other; half way between them is the middle of four
+     cells, and two cells that hold no row of the log lose 3.0
+     degrees. (low) Fixed in two parts. An event is placed half way
+     only between two readings that lie no more than one row and no
+     more than one column apart. That is measured as a distance and
+     not by the cells the readings are nearest to: two readings
+     20 rpm apart can be nearest to different cells, and two readings
+     nearest to cells that touch can lie almost two cells apart. And
+     an event placed half way takes no timing out of a cell that
+     neither of the two readings lay on. Such a cell has at most a
+     quarter of the lookup half way, and the cell with the largest
+     share is always one that a reading lay on.
+   - [x] 5. Ten rows on one time just before a hole in the clock of
+     under ten seconds are spread over the whole hole; the log is
+     not marked as having estimated times, and timing is restored on
+     them. (low) Fixed: three rows or more that share a time in the
+     middle of a recording and had to be laid out over more than one
+     and a half usual steps of the column mark the log, and its note
+     says why. Rows before a hole more than twice as long as they
+     need at the pace of the rows near them are laid out at that pace
+     and not over the hole (two rows before a hole of nine seconds
+     used to pass for nine seconds). A few coarse steps in the middle
+     of a recording that keep their length still do not mark a log.
+
+     Tests for 1 and 5 (they fail on commit `e648200`): in the import,
+     the layout of rows on a last, a first and a middle time, and
+     "three rows mark, two do not" for each; in the analyses, the
+     checker's lean pull in its three forms and a fourth, and its
+     drive with ten rows before a hole. Checked by breaking the new
+     rules one at a time, 15 changes: the tests notice all of them
+     (two only after a test case was added for each).
+   - [x] 6. The last row of a log counts for the usual row interval
+     of the whole file. Already fixed by 7g (commit `3059f17`); the
+     checker's test passes on the current code.
+   - [x] 7. A ticked log in which engine speed or load was read on
+     the first row only counts as a log that could be used, and
+     timing is restored from the other log. (low) Fixed: the rows
+     without engine speed or load are counted for each log. If the
+     knock retard or the fine knock learning reads below zero on one
+     of them, or if more than one row in ten is such a row, the
+     result warns, names the log, and nothing is restored. No timing
+     is taken out for retard on such a row, since the log does not
+     say on which cells. Rows on which the engine was not running do
+     not count, also in a log whose load is worked out from the
+     airflow and has no value at 0 rpm (that case went wrong in the
+     first form of the fix and has a test of its own).
+
+     Tests for 2, 3, 4 and 7 (`knock_apart_test.go`,
+     `knock_spot_test.go`): nine of them fail on commit `ca5ee29`.
+     They hold the checker's cases and more: a step logged every
+     0.25, 0.5 and 1 s with a control drive without knock; the cell
+     the engine came from, in four forms; readings past the last row
+     and past the last column; nine pairs of readings from a quarter
+     of a cell to more than a cell apart; a step across a corner, on
+     the breakpoints and a tenth of a column off them; a log placed
+     on almost no row, in both orders of ticking; 60 against 61 rows
+     of 600 without engine speed; 6000 rows with the engine off.
+     Checked by breaking the new rules one at a time: 54 changes, of which the tests notice 53. The one they do not notice changes nothing: it lets a cell without a share of a reading count as a cell the reading lay on, and a lookup never returns such a cell.
+
+   Found while fixing 2, 3, 4 and 7 (line 7k), fixed in the same
+   commit (`d1aed37`):
+
+   - [x] Knock retard that was already in place when it was first
+     read (at the start of a recording, after a pause, after a
+     reading too old to compare with, and so every event of a log
+     written less often than every second and a half) was placed
+     where it was read, and timing was restored elsewhere in the same
+     pass. Where that knock began is not in the log; it may have been
+     on a cell the log shows as quiet later on. Fixed: nothing is
+     restored while such an event is in the ticked logs. The result
+     says so and names the log, and the event list and both documents
+     say it too. Timing is still taken out where the retard was read.
+     The test (three drives) fails on commit `ca5ee29`: the cell at
+     4400 rpm and 2.26 g/rev got 1.0 degree back.
+   - [x] A result without a knock event read "No knock activity", and
+     its finding "the feedback retard never stepped back in these
+     logs", although the knock retard or the fine knock learning read
+     below zero on rows without engine speed or load, or more than
+     one row in ten was such a row. No event is found on such rows,
+     whatever they hold. Fixed: the summary then reads "No knock found
+     in the readings that could be used" and names what is left out,
+     and the finding says what was read on those rows. The test fails
+     on commit `ca5ee29`.
+
+   Changes to the code that no test noticed when the checker changed
+   one rule at a time, all three pinned by tests now: rows two cells
+   apart counted as touching (tests now hold steps far apart by
+   engine speed alone and by load alone); "three rows or more on a
+   first or last time mark the log" changed to four and to ten; the
+   wording of the refusal when both kinds of unusable log are ticked.
+   Statements in the documents that said more than the code did, all
+   brought in line: both documents now give the rule for readings
+   that lie a row and a column apart (the corner); a reading past the
+   edge of the map is placed as the documents say; rows that share a
+   first or last time and rows before a hole in the clock are
+   described as they are laid out. The checker also noted that
+   lift-off in a slow log with "Ignore below load" at 1.0 is now
+   dismissed as light load (this is documented, and the setting is 0
+   unless changed); such an event still keeps timing from being
+   restored between its two readings.
+
+   **Browser check (step 8), so far.** Run on 2026-12-06 between about
+   03:47 and 03:57 UTC in a real browser, on a build of commit
+   `3059f17`, with scripts kept outside the repository (they need
+   Playwright):
+
+   - Every screen in three states (nothing open, demonstration data, a
+     made-up tune in the real layout) and all 183 maps: no "null",
+     "undefined", "NaN" or "[object" printed, no error in the browser
+     console.
+   - The editor tools: 9,437 comparisons of what the page sends, and
+     of what the draft holds afterwards, with numbers worked out
+     separately. None failed.
+   - The page side of the fixes above, 51 checks, all passed. A step
+     from a second window is refused and the window is drawn again.
+     Writing from Review is refused while the page is out of date, and
+     then written and verified (the file is in the drafts folder, no
+     `.part` file is left, the write box prints no "null"). A block
+     with bare carriage returns is pasted row by row. The overwrite
+     tick is cleared after one accept, and "Accept everything" then
+     leaves the other conflict alone. A recording started in one
+     window shows in the other and can be stopped there. A Stop before
+     two readings ends the recording with a note. Disconnect in one
+     window is seen by the other.
+   - The knock event list with its three wordings and notes, and the
+     quiet result that leaves a log out.
+   - Review with a difference the current tune already carries: the
+     line under "Changes the checks do not warn about" says how much
+     of it the draft changed.
+   - The four analyses on a simulated lean drive, once as logged and
+     once merged from two sources by time: every finding the result
+     holds is on the page, and the merged log brings the note about
+     rows without an engine channel and the same results. This is
+     where the defect of line 7h showed.
+
+   One expectation in a script was wrong and was corrected; it was not
+   a defect of the program. After two hand edits the page showed four
+   suggestions in conflict where the script expected two, because a
+   hand edit is repeated in the copy that is kept in step and the
+   suggestions cover that copy as well.
+
+   On 2026-12-06 at about 04:07 UTC, on a build of commit `159a1cd`:
+   the corrected figure of line 7h is on the page (for the simulated
+   drive that runs 12 % lean: "The leanest was lambda 0.88 against 0.78
+   commanded (13 % lean)").
+
+   On 2026-12-06 at about 04:25 UTC, on a build of commit `b3c9588`:
+   the Live screen through a real terminal device, 27 checks, all
+   passed. A stand-in ECU (the program's own simulated ECU, in a
+   helper that is not in the repository) sat on a pseudo-terminal, and
+   the program opened that like a COM port, so the serial library, the
+   port settings and the reading loop were all in the path. A port
+   that does not exist is refused with a message. The link comes up
+   and 14 values are read at about five readings a second with none
+   missed. With no tune open the firmware id is shown with "No tune is
+   open to compare with"; opening a tune elsewhere brings the mismatch
+   warning onto the page without a reload, and an ECU with the tune's
+   own id reads as a match. A recording is saved as a whole file in
+   the data folder and opened as a log. The trouble codes are read
+   with the page's own button. A port that opens without an answer
+   says what to check. When the other end of the port goes away, the
+   link ends within a second, the recording is saved without a Stop,
+   the Live screen says why and offers Connect, and a second window
+   on the Maps screen gets the message (line 7i). Nothing printed by
+   mistake, no error in the browser console. This is a Linux
+   pseudo-terminal, not Windows and not Bluetooth: it says nothing
+   about the real tuner.
+
+   On 2026-12-06 at about 12:24 and 12:34 UTC, on a build of commit
+   `e648200`, through the same kind of terminal device. Line 7j: when
+   the terminal device stops taking what the program sends, so that
+   the program's write blocks, the link ends by itself 25 s later,
+   the recording (29 readings) is saved and the Live screen says that
+   the port is not responding; 9 checks, all passed. And a
+   termination signal sent to the program while a recording runs:
+   the recording (16 readings) is saved as a file and the program
+   ends with exit code 0 within 0.2 s. That is Linux; what closing
+   the console window does on Windows was not tried.
+
+   On 2026-12-06 at about 14:02 UTC, on a build of the tree of commit
+   `f486464`, with two browser windows on one program: the log folder
+   (findings D and E) and the two page fixes that go with them; 47
+   checks, all passed, no error in the browser console. Start screen,
+   in both windows: a log that appears in the watched folder is listed
+   and counted without a click; a new file that is not a log is named
+   under "Not opened" with the reason, is still named seven seconds
+   later, and is opened and dropped from that list once it is a log;
+   another folder chosen with the switch on shows in both windows,
+   the two logs lying in it are listed with an Open button and are
+   not opened, the count starts again at 0, and a log that appears in
+   it afterwards is opened and counted. After a log file grew: the
+   Logs screen fetches the log again without a click and its chart is
+   headed with the new number of samples, the Maps screen asks for
+   the placement of the logs again and keeps a value being typed into
+   a cell, the Review screen asks for the effect along the drive
+   again. On the Review screen the note field keeps its text, the
+   keyboard and the caret across that redraw, and typing goes on
+   where it was (the made-up tune of the earlier checks was open as
+   the current tune for this, since a note is only asked for a tune
+   that can be written, and the demonstration tune is never
+   written). The server and serial tests pass with the race detector
+   on the same tree (239 s and 5 s).
+
+   On 2026-12-06 at about 14:26 UTC, on a build of the tree of commit
+   `7e97743`, with three browser windows on one program (line
+   7l); 31 checks, all passed, no error in the browser console. The
+   airflow analysis is run in window 1 on a log the watcher opened
+   (the first half of a simulated drive), and windows 2 and 3 are
+   opened on its result; window 3 is cut off from the program's
+   news. The file grows to the whole drive and is read again. In
+   windows 1 and 2, without a click: the Result card says that the
+   log was read again, no accept button is left, the card offers
+   "Run again", the card of the analysis on the left says so, and
+   the Auto-tune tab stops counting the suggestions. In window 1 a
+   setting that was being typed keeps the keyboard and its text. In
+   window 3, which still shows the accept buttons, "Accept
+   everything" is refused with the reason, the draft stays as it was
+   and the window then shows the notice. Run again from the Result
+   card, the new result has no notice and its 27 suggestions are
+   written to the draft. Window 2 is not told about that run and goes
+   on showing the earlier result, marked, until it is loaded again.
+
+   On 2026-12-06 between 14:34 and 14:39 UTC, on a build of the tree
+   of commit `f16d24b`, the scripts of the earlier checks were run
+   again, because the Auto-tune screen is drawn in two parts since
+   line 7l: the walk through every screen in several states (183
+   maps, no text printed by mistake, no error in the console), the
+   arithmetic of the editor's tools (9,437 comparisons, none failed),
+   the write gate, the one-time tick for conflicting cells and the
+   recording in two windows (51 checks, none failed), the knock event
+   list, the findings of the four analyses on the lean drive, and the
+   carried difference on the Review screen. All passed. The
+   independent checks were running on the same machine at the time.
+
+   Still to be done in a browser: the same pass once more if the
+   independent checks lead to changes, on the commit that is then the
+   last one.
+
+2. **Windows build.** `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
+   -trimpath -ldflags "-s -w" -o gc8tune.exe ./cmd/gc8tune` from the final
+   commit, with its SHA-256. The file is handed over directly and is not
+   committed.
+3. **Final report** with everything listed under "Not verified" below.
+4. **Hand-over for an outside audit** (step 11): done in commit
+   `1b85f39`. The owner asked on 2026-12-06 for something to give to
+   Codex so that it can audit the program. `AUDIT.md` in this folder
+   says what the program promises, where the code and the tests of
+   each promise are, what to go after, how to build and test, what
+   earlier reviews did and where they stopped, what is not verified,
+   and how a finding should be reported (a failing test); it ends
+   with a prompt for a coding agent. `AGENTS.md` is a short note
+   that such agents read by themselves: where the brief is, and
+   which kinds of defect count as the most serious in a review.
+   Pull request #1 is open on this branch since 2026-12-04. It was
+   opened from the owner's account, not by this work; it holds
+   everything that is pushed, and nothing about it is changed from
+   here unless the owner asks. **What an outside audit reports
+   still has to be acted on** when it comes in: reproduce each
+   finding, fix it with a test, bring the documents in line, and add
+   the work to the table.
+5. **Comparison with other tuning software** (steps 12 and 13). The
+   owner asked on 2026-12-06 to look at RomRaider, FastECU and similar
+   tuning software "to ensure this new program has the latest and
+   greatest".
+
+   - Step 12, partly done: run `wf_094d0aca-29b`, started at 17:26 UTC,
+     ended by the usage limit at about 18:20 UTC. The seven surveys
+     are in (their notes are in `scratchpad/research/`, their results
+     in the journal of the run); the two agents after them never ran.
+     To finish: start the same script again with the run id
+     (`resumeFromRunId`), which reuses the surveys.
+     Seven agents: one lists what gc8tune has; RomRaider's editor,
+     RomRaider's logger and FastECU are read from their source (clones
+     outside this repository, at `/home/user/romraider/romraider`,
+     commit `8c74f43`, and `/home/user/miikasyvanen/fastecu`, commit
+     `2b78301`; both are GPL, nothing is copied from them); three
+     read the documentation of other tools on the web (other Subaru
+     and period-ECU tools; log analysis and auto-tune tools; the
+     editors professionals use). Then one agent works out what
+     gc8tune lacks and what is worth building, and one tries to
+     refute that list. Each keeps notes in `scratchpad/research/`
+     (`<name>.md`, `gaps.md`, `challenge.md`), so that a run that is
+     cut off leaves them behind. If it is cut off: start the same
+     script again with the run id (the surveys that finished are
+     reused), or read the notes.
+   - Step 13a, done (commit `1cbeedb`): the choice **Logged** on the
+     Maps screen. `/api/trace` takes `channel=k:<key>` or
+     `n:<column name>` and answers with the mean (weighted by time),
+     the lowest and the highest reading of the rows nearest to each
+     cell, their number and time, the logs that lack the channel and
+     the logs left out for another unit. Tests in
+     `internal/server/logged_view_test.go`; 23 deliberate changes were
+     each noticed; browser check 19 of 19 (script in the scratchpad,
+     `feat/pw-logged.js`, not committed). The logs of a request are
+     now taken once each, in the order in which they were opened
+     (`logsByID` in `session.go`): a log named twice used to count
+     twice in an analysis and in the shading.
+   - Step 13, the rest, not started: build what the comparison shows
+     to be worth having for this one car. The limits stay: the program
+     never writes to the ECU, nothing is copied from other tools or
+     from the vendor's files, every suggestion shows its evidence
+     and is accepted by hand. Each part gets tests, its place in the
+     documents and a pass in a browser. The line is 6 points as a
+     guess; the table is updated when the list is in.
+   - Step 13b, started: say by hand what a column of a log is. The
+     importer's own warning asks for it ("map them by hand before
+     analysing this log") and nothing offered it. Done and pushed
+     (commit `07c31d0`): the importer believes a hand setting within
+     limits (the unit must convert, the checks of the channel apply,
+     more than one reading in a hundred outside the range of the
+     channel and the column is kept as written and not used); tests in
+     `internal/logdata/by_hand_test.go`. Done and pushed as well
+     (commit `29db64c`): `internal/server/columns.go` and changes in
+     `logs.go`, `server.go`, `session.go`: settings by
+     `logdata.Normalize(column name)` (the name as the file writes it,
+     without its unit), kept in `<data folder>/columns.json`, `GET` and
+     `POST /api/columns`; logs opened from a file keep their bytes so
+     that they can be read again; on a change the open logs with a
+     column of that name are read again and the results made from them
+     are marked, with the reason. Tests in
+     `internal/server/columns_test.go`; 32 deliberate changes were each
+     noticed. Still to do: a "Columns" card on the Logs screen
+     (`logs.js`), the documents (user guide, safety and limits,
+     capability map, README, AUDIT.md; they must also say that the
+     bytes of opened log files are kept in memory), a browser check.
+   - After step 13: the independent checks (item 1) are run on the
+     commit that holds the new parts as well, and the pass in a
+     browser is repeated on it.
+
+6. **Outside review of 2026-12-06** (step 14). The owner had ChatGPT
+   review commit `26e6b0b` and passed on a zip with the review, the
+   output of its tests and the tests themselves. It is kept as it came
+   in `docs/reviews/2026-12-06-chatgpt/received/`; the file
+   `docs/reviews/2026-12-06-chatgpt/README.md` lists the 27 findings
+   with a number each (1.1 to 5.5), the test of the review that shows
+   it, and its state. **That table is the list to work from**; it is
+   updated in the commit of each fix and is what goes back to the
+   reviewer.
+
+   - Checked here on 2026-12-06: the 25 Go tests of the review, put
+     into a copy of commit `26e6b0b`, all fail as the review says.
+   - **Work item 1 is done** (commit `30dd6da`, findings 1.1 to 1.4).
+     What was done and the tests are in the table of the review
+     folder. In short: the maps screen sends and asks by the map that
+     is drawn and takes nothing while another map is being fetched;
+     a written draft is named by its SHA-256 in links and in the
+     round-trip check; a result of the ignition analysis is tied to
+     the reference it read; a file of this calibration with another
+     ROM or car id opens for looking only. The review's three Go tests
+     for these findings are in the suite
+     (`internal/server/review_2026_12_06_test.go`, two adapted, each
+     change marked "Changed here:"). Browser checks are in
+     `docs/reviews/2026-12-06-chatgpt/checks/`: `work_item_1.cjs`
+     (37 checks; it needs the program built and a plain tune written
+     by `GC8_WRITE_PLAIN_TUNE=<file> go test ./internal/server -run
+     TestWritePlainTune`) and `map_navigation_port.cjs` (the review's
+     probe in Node; fails on `26e6b0b`, passes now). The review's
+     other two browser checks (5.1, 5.4) have not been repeated yet.
+   - One thing for the owner out of 1.4: the program now works only
+     on a tune that names ROM `1604680405` and car `subaru_gc8g_wrx`
+     or `subaru_gc8f_wrx`, which is what the vendor's published base
+     maps for this car name. Whether the tune read from the owner's
+     car names the same cannot be seen from here. If it does not, the
+     Start screen says so and names the ids, and the definitions have
+     to be checked against that ROM before it is added.
+   - Next: work item 2 (findings 2.1 to 2.7).
+   - Order: work item 1 first, in a commit of its own (the review asks
+     for that), then items 2 to 4 one family of failures per commit,
+     then item 5. After each family an agent that did not write the
+     fix tries to break it (line 14-6).
+   - For each finding the expectation of the review is looked at
+     before anything is changed. Two are in doubt and not decided:
+     2.6 (rows with moving throttle and no long-term trim, which read
+     rich like the steady rows beside them, are expected to hold the
+     cell) and 2.5 (what makes a mixture column a wideband the
+     program may remove fuel on).
+   - Each fix: a test in its own package that fails without it, the
+     documents in the same commit, the table in the review folder.
+   - The uploaded `…-main.zip` holds the README of the `main` branch
+     and nothing else; the program is on this branch only.
+
+## Not verified
+
+- The layout of a real projectLAMBDA log file: no sample log was available,
+  so the import was built from the vendor's channel names and tested with
+  made-up logs.
+- The live-data link on real hardware. It was tested against a simulated ECU
+  only, in the program and through a Linux pseudo-terminal. What a
+  Bluetooth serial port on Windows reports when its connection drops is
+  not known. The program handles three cases: an error on every read
+  and write ends the link after three readings and saves a running
+  recording; a request that does not come back at all ends the link
+  after the longest a reading can take plus 15 s and saves the
+  recording; if the port just goes quiet, the link stays up and says
+  that it is still trying until it is disconnected.
+- The knock value read at address 0x22. It comes from an open-source
+  definition and is unconfirmed for this ECU.
+- The meaning of trouble codes.
+- A tune file saved by the beta: none was observed. The beta's definitions
+  add five maps for this ECU; the program handles them and was tested with
+  made-up maps.
+- How the ECU reads between two breakpoints. Comparisons at matching operating
+  points assume straight lines.
+- Whether closing the console window on Windows saves a running recording.
+  A termination signal does on Linux.
+- How long this ECU waits before it goes into power mode, and whether
+  tables other than the three power-mode targets change the mixture it
+  commands. A wideband logged without the commanded mixture is therefore
+  compared with stoichiometric or the leanest of those targets, which
+  finds a reading more than 4 % lean of all of them and nothing short of
+  that.
+- Whether this ECU keeps applying its long-term fuel trim in power mode.
+  Wideband samples are worked out both ways.
+- What a wideband controller puts out while its sensor heats up. The
+  program reads it as a reading.
+- The scan found no sign of malware in the vendor programs. That is not proof
+  that they are safe: the publisher's certificate is self-signed, the programs
+  are packed, they were not run, and one antivirus engine was used.
+
+## What this program leaves to the vendor's
+
+Flashing, reading and verifying the ECU, live tuning, test write, write OEM,
+recover, read RAM, reset ECU and clearing codes, licence and adapter
+configuration and firmware, a new calibration from the vendor's built-in
+collection, encrypted `.tunex` files, ROM images, the auxiliary (wideband)
+logger input and program updates. See [docs/capabilities.md](docs/capabilities.md).
+
+## Picking the work up again
+
+- Branch `claude/blissful-faraday-mdz5n1`. Pull request #1 is open on it
+  (opened from the owner's account on 2026-12-04, not by this work). Nothing
+  about the pull request is changed from here unless the owner asks.
+- Before every commit: `gofmt -l .`, `go vet ./...`, `go test ./... -count=1`
+  in this folder; all three were clean at the last push.
+- Try the program without a car or a file: `go run ./cmd/gc8tune`, then
+  "Try it with demonstration data" on the start page.
