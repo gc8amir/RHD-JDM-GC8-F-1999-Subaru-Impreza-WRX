@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 12:38 UTC.
+Last updated: 2026-12-07, 12:59 UTC.
 
 ## Progress
 
-**About 60 % (estimate; 219 of 364 points).** The figure is points done out of points in the
+**About 61 % (estimate; 222 of 364 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -106,8 +106,8 @@ is worked out again; the change is noted under the table.
 | 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
 | 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `1ff049a` (this line named `f62aee5` before, which was wrong) | 2 | 1 of 2 done: the fourth point (`9e26dfd`) and the first (the line is checked before the first request of every connection, line 23u); the third is to be built; the second needs the owner |
 | 23t-1. Codex's review of `037da41` (companion repository, `review/2026-12-07-037da41.md` at `59d661f`; issue 1, 05:49 UTC), the reader: an answer as long as the one that is waited for was taken for it. Live values were read from a late answer to the trouble-code request and the other way round, a reading of the same values was an older one, and an answer of a stopped continuous read was read as "no codes" or as the first value of the next continuous read | 4 | done: every read request asks for a size that no answer still on its way has, and when no size is left the ECU identifies itself first ("Open", item 14). Codex's three reader fixtures pass and return the current values in every case. Not tried on the car |
-| 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | open: being written by a background run |
-| 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | open: the merged tree has a guard; a test of it is being written |
+| 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | done with the commit of 2026-12-07, 12:59 UTC ("Commit by commit"), with two more defects the attack on it found |
+| 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | done: the guard was in the merged tree; its test came with the commit of 2026-12-07, 12:59 UTC (`TestAnOlderRecordingFinishedLateLeavesTheNewerOneInTheStatus`) |
 | 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | open: being written by a background run |
 | 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, {now} UTC ("Commit by commit"); Codex's probes replayed there. Not tried on the car |
 | 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
@@ -115,7 +115,7 @@ is worked out again; the change is noted under the table.
 | 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | open |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
-| **Total** | **364** | **219 done** |
+| **Total** | **364** | **222 done** |
 
 Changes to the plan:
 
@@ -394,8 +394,93 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 12:38 UTC. "live: the line limit of the values read and of
-the values ticked"** (parent `d75be25`).
+**2026-12-07, 12:59 UTC. "live: a lost link is brought back within the time
+shown, and Disconnect stops an identification under way"** (parent
+`2559b6c`).
+- Why: Codex's review of `037da41` (companion repository,
+  `review/2026-12-07-037da41.md`; lines 23t-2 and 23t-3): closing the
+  port that failed could outlast the 5 minutes of a lost link, and a
+  port that opened in time could still be announced after them. A
+  background run wrote the change on `ba458cb`; a second run attacked
+  it on `b66b4e9` (17 claims checked, 3 findings) and a third repaired
+  what was confirmed.
+- Change, `internal/server/live_hold.go` and `live.go`:
+    - The time at which trying stops is fixed when the link is taken to
+      be lost, and the card shows it from then on.
+    - The 5 minutes cover closing the port that failed, every attempt
+      to open it again, the identification and taking the link back.
+      Whether they have passed is checked in the same step that makes
+      the link the one that is up: a link is taken back before they
+      have passed or given up, never both.
+    - The port of an attempt refuses every request once they have
+      passed or once the trying has ended (`heldPort`,
+      `heldStreamPort`, `holding.shut`): nothing more is sent, also in
+      the middle of an identification. Only refusals were added in
+      front of the port; nothing new is sent.
+    - A link that is given up saves only the recording that was running
+      when it was given up (`stopRecordingOf`), not one started on a
+      link connected after it.
+- Found by the attack, fixed, each with a test that fails without its
+  fix:
+    - F1 (P1, a sentence of the user guide the code did not keep):
+      **Disconnect (stop trying)** did not stop an identification under
+      way; two more identify requests went out and Disconnect returned
+      after 3.7 s. `TestDisconnectStopsAnIdentificationUnderWayAtOnce`.
+    - F2 (P3): a link given up could stop the recording of a link
+      connected after it.
+      `TestALinkGivenUpDoesNotStopTheRecordingOfTheLinkConnectedAfterIt`.
+- Not fixed (F3, unconfirmed): the limit runs on the monotonic clock
+  while the status shows a time of day, so across a suspend the two
+  could differ. The repair run found no way to show it on the systems
+  the program is built for; left open, noted here.
+- Tests: 19 new, in `live_hold_test.go`, `live_hold_end_test.go`,
+  `live_hold_limit_test.go`, `live_spool_test.go` and
+  `live_stream_hold_test.go`. On the tree they were written on, 14 fail
+  without the change (12 checked against the code before it, 2 against
+  the repair taken out); 5 are guards that pass before and after (one of
+  them the test of line 23t-3).
+- Integration: the patch of the run applied to `2559b6c` with three-way
+  merge; the one paragraph of `docs/safety-and-limits.md` that both
+  sides changed was merged word by word and read through. On this tree
+  four of the new tests no longer did their job, because `d75be25`
+  checks the line for 0.3 s of quiet before the first identification:
+    - `TestAnIdentificationCutOffByTheTimeShownIsNotAnAttemptThatFailed`
+      and `TestNothingIsWrittenToThePortOfAnAttemptAfterTheTimeShown`
+      expected the identification within 0.3 s and failed. Their time
+      shown is now 1 s.
+    - `TestALinkGivenUpDoesNotStopTheRecordingOfTheLinkConnectedAfterIt`
+      passed with its fix taken out: it widened the window with a
+      24 MB reason, and connecting again now takes longer than that
+      window. A hook set only by tests (`Server.givenUpSaving`) now
+      holds the step that gives the link up between publishing the
+      status and saving the recording, until the new link records.
+    - `TestNoAttemptBeginsAfterTheTimeShownWhenItsTurnComesLate` passed
+      with the attempt's own look at the time taken out: the clock
+      gives the link up between the attempt's two looks at the state.
+      A second case stops the clock, so that the attempt's own look is
+      what keeps it from beginning.
+- Mutation check on this tree, on a copy of the module: 18 parts of the
+  fix taken out one at a time. With the test changes above, each makes
+  at least one of the new tests fail. One more, ignoring "taken back" in
+  `holding.over`, changes nothing: `back` is set only after the last
+  use of `over()` on a link. Left as it is.
+- Documents: `docs/user-guide.md` ("Reconnect by itself": the time at
+  which trying stops is fixed and covers everything done to bring the
+  link back); `docs/safety-and-limits.md` (the same, and Disconnect
+  stops the trying at once, also in the middle of an identification).
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; the 19 new tests
+  under the race detector, twice, ok; `go test ./... -count=1` ok (the
+  commit's gate).
+- Seen, not changed: a plain Connect whose identification is under way
+  when Disconnect is asked still sends the rest of it while Disconnect
+  waits, up to 5 s (no promise covers it); after Disconnect (stop
+  trying) the status reads "reconnecting" until the attempt under way
+  has ended, at most 1.2 s, or 5 s while it is still opening its port.
+- Next for Codex: your reconnect probe of `037da41`
+  (`public_reconnect`) on this commit.
+
+**2026-12-07, 12:38 UTC. `2559b6c` "live: the line limit of the values
+read and of the values ticked"** (parent `d75be25`).
 - Why: the owner's request of 2026-12-07 (line 23y): look into the
   limit on how much the vendor's adapter logs at once, and improve the
   output where it can be. The limit is the line, not the adapter: 4800

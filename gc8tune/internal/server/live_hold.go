@@ -1,11 +1,15 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"gc8tune/internal/ssm"
 )
 
 // Holding the link.
@@ -19,14 +23,28 @@ import (
 // With Reconnect asked for at Connect, a link whose serial port fails, or
 // whose request does not come back, is not ended. Its port is closed, and
 // the link is started again on the same port after a wait, again and again
-// until it comes back or the hold runs out. When the hold runs out the link
-// is given up at that moment, whatever an attempt is doing then (opening a
-// port can take the operating system long), and no attempt begins after
-// it. It takes only an ECU that
+// until it comes back or the hold runs out. It takes only an ECU that
 // reports the same firmware id, and reads the same values in the same
 // order, so that a recording that was running goes on with the same
 // columns. The time without readings is a gap in the recording, and the
 // log made from it says when and for how long the link was lost.
+//
+// When the hold runs out is fixed at the moment the link is lost, and it is
+// the time the status shows from then on. It is not moved. It is the limit
+// for everything that is done to bring the link back: closing the port that
+// failed, every attempt to open it again, asking the ECU to identify itself,
+// and taking the link back as the link that is up. When it has passed, the
+// link is given up at that moment and a recording that was running is
+// saved, whatever is going on then: the port that failed may still be being
+// closed, and opening a port can take the operating system long. None of
+// that is waited for. No attempt begins after it, nothing is written to the
+// port of an attempt after it, and a link is taken back only before it;
+// whether it is still before it is looked at with the state of the link
+// locked, in the same step that makes the link the one that is up.
+//
+// Disconnect, or a new Connect, stops the trying at once, whenever it comes:
+// no attempt begins after it, and nothing more is written to the port of an
+// attempt, also in the middle of an identification.
 //
 // An ECU that stops answering on a port that works (the ignition switched
 // off) is a different matter and is waited for as before, on the same port.
@@ -46,18 +64,97 @@ type linkInfo struct {
 	params []string // ids of the values read, in the order of the plan
 }
 
-// holding is a lost link being brought back.
+// holding is a lost link being brought back. There is one for each time the
+// link is lost, made at that moment (see loseLocked) and kept in live.hold
+// until the link is back, given up or ended.
 type holding struct {
-	romID  string   // only an ECU reporting this firmware id is taken
-	params []string // the values to read, in this order
-	why    string   // what happened to the link
+	req    connectRequest // what the link that was lost was asked for
+	romID  string         // only an ECU reporting this firmware id is taken
+	params []string       // the values to read, in this order
+	why    string         // what happened to the link
 	lost   time.Time
-	until  time.Time // when trying stops
-	// What follows is written by the loop that brings the link back and
-	// read by whoever gives the link up, both with live.mu held.
+	until  time.Time // when trying stops: fixed when the link is lost
+	// timer gives the link up at until, whatever is going on then (see
+	// expireHold). It runs from the moment the link is lost.
+	timer *time.Timer
+	// back is set when the link is taken back. Until then nothing is
+	// written to the port of an attempt once until has passed, or once the
+	// bringing back has ended (see heldPort).
+	back atomic.Bool
+	// done is set when the bringing back has ended, however it ended: the
+	// link is back, given up, or ended (Disconnect, a new Connect, another
+	// ECU). See endHoldLocked.
+	done atomic.Bool
+	// answered is set when the ECU has identified itself to an attempt.
+	answered atomic.Bool
+	// What follows is written by the loops that end the lost link and bring
+	// it back, and read by whoever gives the link up, all with live.mu held.
+	cleared bool   // the link that was lost is out of the way: its reader has stopped and its port is closed, or the wait for that is over
 	tries   int    // attempts that have failed
 	last    string // what the last of them ran into
 	dialing bool   // an attempt is out: its port is being opened, or the ECU asked to identify itself
+}
+
+// over reports whether the time for bringing the link back has run out
+// without the link having been taken back.
+func (h *holding) over() bool {
+	return !h.back.Load() && !time.Now().Before(h.until)
+}
+
+// shut reports whether the port of an attempt sends nothing more: the time
+// for bringing the link back has run out, or the bringing back has ended
+// otherwise (Disconnect stops the trying at once), without the link having
+// been taken back.
+func (h *holding) shut() bool {
+	// done is looked at before back: a link that was taken back has back
+	// set before done.
+	ended := h.done.Load() || !time.Now().Before(h.until)
+	return ended && !h.back.Load()
+}
+
+// errHoldOver is what a request gets that would go out to the port of an
+// attempt once bringing the link back is over: its time has run out, or the
+// trying was stopped.
+var errHoldOver = errors.New("bringing the link back is over (its time ran out, or the trying was stopped); nothing more is sent")
+
+// heldPort is the port of an attempt to bring a lost link back. It sends
+// only while the time for that has not run out and the trying has not been
+// stopped, or once the link has been taken back: a request that would go
+// out after that on a link that was not taken back is refused, whatever
+// the loop that sends it knows.
+type heldPort struct {
+	ssm.Port
+	hold *holding
+}
+
+func (p heldPort) Write(b []byte) (int, error) {
+	if p.hold.shut() {
+		return 0, errHoldOver
+	}
+	return p.Port.Write(b)
+}
+
+// heldStreamPort is a heldPort whose line can be interrupted (see
+// ssm.StreamPort).
+type heldStreamPort struct {
+	heldPort
+	line ssm.StreamPort
+}
+
+func (p heldStreamPort) InterruptStream() error {
+	if p.hold.shut() {
+		return errHoldOver
+	}
+	return p.line.InterruptStream()
+}
+
+// limit returns p as the port of an attempt to bring the link back.
+func (h *holding) limit(p ssm.Port) ssm.Port {
+	held := heldPort{Port: p, hold: h}
+	if line, ok := p.(ssm.StreamPort); ok {
+		return heldStreamPort{heldPort: held, line: line}
+	}
+	return held
 }
 
 // retryStatus says how bringing a lost link back is going. Times are in
@@ -118,6 +215,10 @@ func (h *holding) givingUp(port string, opened bool) string {
 		b.WriteString(".")
 	}
 	switch {
+	case !h.cleared:
+		b.WriteString(" When the time ran out, the port the link was lost on had not been closed yet, so no attempt to open it again had begun. Closing it is not waited for.")
+	case h.dialing && h.answered.Load():
+		b.WriteString(" Another attempt had opened the port and the ECU answered it, but not in time: the link was not back before the time ran out, and it is not taken back after that. The port is closed, and nothing more is sent to it.")
 	case h.dialing && opened:
 		b.WriteString(" When the time ran out, another attempt had opened the port and was waiting for the ECU to identify itself. It is not waited for: the port is closed.")
 	case h.dialing:
@@ -127,35 +228,64 @@ func (h *holding) givingUp(port string, opened bool) string {
 	return b.String()
 }
 
-// expireHold gives a lost link up once its hold has run out, whatever the
-// attempt to bring it back is doing at that moment: waiting for its turn,
-// opening the port, or waiting for the ECU to identify itself. A recording
-// that was running is saved now, not when that attempt comes back. The
-// attempt finds itself replaced when it does: a port it has opened is
-// closed, and nothing is sent to it. stop names the link; if it has been
-// ended, replaced or brought back since, nothing is done.
-func (sv *Server) expireHold(stop chan struct{}, req connectRequest, h *holding) {
+// endHoldLocked ends the bringing back of a lost link, if one is being
+// brought back, for a caller that holds l.mu: the link is back, given up or
+// ended. The time that was shown for it then means nothing any more. Unless
+// the link was taken back, nothing more is sent to the port of an attempt
+// from then on (see heldPort): an identification that is under way when
+// the trying is stopped asks the ECU no more.
+func (l *live) endHoldLocked() {
+	if h := l.hold; h != nil {
+		h.timer.Stop()
+		h.done.Store(true)
+		l.hold = nil
+	}
+}
+
+// expireHold gives a lost link up once its hold has run out, whatever is
+// being done to bring it back at that moment: closing the port that failed,
+// waiting for the reader of the lost link, waiting for the turn of the next
+// attempt, opening the port, or waiting for the ECU to identify itself. A
+// recording that was running is saved now, not when any of that comes
+// back. A loop that was doing it finds itself replaced when it does: no
+// attempt begins, a port that has been opened is closed, and nothing is
+// sent to it. h names the lost link; if it has been ended, replaced or
+// brought back since, nothing is done.
+func (sv *Server) expireHold(h *holding) {
 	l := sv.live
 	l.mu.Lock()
-	if l.stop != stop || l.st.State != "reconnecting" {
+	if l.hold != h {
 		l.mu.Unlock()
 		return
 	}
-	closePort := l.closePort
+	// The link here is the one that was lost, while its port is still being
+	// closed, or the one that makes the attempts, or none in between.
+	stop, closePort := l.stop, l.closePort
 	l.stop, l.ended, l.closePort = nil, nil, nil
-	l.st = liveStatus{State: "off", Port: req.Port, Profile: req.Profile, Error: h.givingUp(req.Port, closePort != nil)}
-	l.client, l.cur = nil, nil
-	recording := l.rec != nil
-	close(stop)
+	l.endHoldLocked()
+	l.st = liveStatus{State: "off", Port: h.req.Port, Profile: h.req.Profile, Error: h.givingUp(h.req.Port, closePort != nil)}
+	l.client, l.wire, l.cur, l.acquisition = nil, nil, nil, nil
+	// The recording to save is the one running with the link given up. This
+	// goroutine does not hold linkMu: by the time it saves, the owner may
+	// have stopped that recording and connected again with a recording of
+	// the new link, which is not this one's to stop.
+	rec := l.rec
+	if stop != nil {
+		close(stop)
+	}
 	l.mu.Unlock()
-	// The port of an attempt that is asking the ECU is closed on the side,
-	// so that neither the status nor the recording waits for it.
+	// The port is closed on the side, so that neither the status nor the
+	// recording waits for it: the port of an attempt that is asking the
+	// ECU, or the port that failed, if closing it has not come back.
 	if closePort != nil {
 		go closePort()
 	}
 	l.publish("status", l.status())
-	if !recording {
+	if rec == nil {
 		return
+	}
+	if sv.givenUpSaving != nil {
+		sv.givenUpSaving()
 	}
 	func() {
 		defer func() {
@@ -163,14 +293,39 @@ func (sv *Server) expireHold(stop chan struct{}, req connectRequest, h *holding)
 				log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
 			}
 		}()
-		sv.stopRecording()
+		sv.stopRecordingOf(rec)
 	}()
 	l.publish("status", l.status())
 }
 
+// loseLocked notes that the link that is up was lost and is to be brought
+// back, for a caller that holds l.mu and has found l.cur set. It fixes the
+// time at which trying stops, starts the clock that gives the link up at
+// that time, shows both in the status and marks the moment in a recording
+// that is running. A link that is already noted as lost keeps what was
+// noted then: the reason, the moment and the time at which trying stops.
+func (sv *Server) loseLocked(why string) *holding {
+	l := sv.live
+	now := time.Now()
+	// The mark is set anew where a reading came in after the link was noted
+	// as lost: one that was on its way out of a port found stuck.
+	if l.rec != nil && l.rec.lostAt.IsZero() {
+		l.rec.lostAt = now
+	}
+	if l.hold != nil {
+		return l.hold
+	}
+	h := &holding{req: l.cur.req, romID: l.cur.romID, params: l.cur.params, why: why, lost: now, until: now.Add(sv.holdFor())}
+	h.timer = time.AfterFunc(h.until.Sub(now), func() { sv.expireHold(h) })
+	l.hold = h
+	l.st = h.status(h.req, l.restored)
+	return h
+}
+
 // markLost tells the windows at once that the link is lost and being
 // brought back, before the port has been closed, and marks the moment in a
-// recording that is running.
+// recording that is running. The time until which the link is tried runs
+// from here (see loseLocked).
 func (sv *Server) markLost(stop chan struct{}, why string) {
 	l := sv.live
 	l.mu.Lock()
@@ -178,12 +333,7 @@ func (sv *Server) markLost(stop chan struct{}, why string) {
 		l.mu.Unlock()
 		return
 	}
-	now := time.Now()
-	if l.rec != nil && l.rec.lostAt.IsZero() {
-		l.rec.lostAt = now
-	}
-	h := holding{romID: l.cur.romID, why: why, lost: now, until: now.Add(sv.holdFor())}
-	l.st = h.status(l.cur.req, l.restored)
+	sv.loseLocked(why)
 	l.mu.Unlock()
 	l.publish("status", l.status())
 }
@@ -198,7 +348,10 @@ func (sv *Server) holdLink(stop chan struct{}, why string) {
 
 // holdLinkLocked is holdLink for a caller that holds linkMu. The loop of
 // the lost link is ended as Disconnect ends it, but the recording is kept
-// running, and a new link is started that brings it back.
+// running, and a new link is started that brings it back. The time for
+// that has been running since the link was noted as lost. If it runs out
+// while the loop of the lost link is waited for here, the link is given up
+// then (see expireHold), and no new link is started.
 func (sv *Server) holdLinkLocked(stop chan struct{}, why string) {
 	l := sv.live
 	l.mu.Lock()
@@ -206,14 +359,10 @@ func (sv *Server) holdLinkLocked(stop chan struct{}, why string) {
 		l.mu.Unlock()
 		return
 	}
-	cur := *l.cur
+	hold := sv.loseLocked(why)
 	oldStop, ended, closePort := l.stop, l.ended, l.closePort
 	l.stop, l.ended, l.closePort = nil, nil, nil
 	l.client, l.wire, l.acquisition = nil, nil, nil
-	now := time.Now()
-	if l.rec != nil && l.rec.lostAt.IsZero() {
-		l.rec.lostAt = now
-	}
 	l.mu.Unlock()
 	close(oldStop)
 	// A loop stuck inside a request is not waited for beyond this; its port
@@ -225,8 +374,10 @@ func (sv *Server) holdLinkLocked(stop chan struct{}, why string) {
 			go closePort()
 		}
 	}
-	hold := &holding{romID: cur.romID, params: cur.params, why: why, lost: now, until: now.Add(sv.holdFor())}
-	sv.startLinkLocked(cur.req, hold)
+	l.mu.Lock()
+	hold.cleared = true
+	l.mu.Unlock()
+	sv.startLinkLocked(hold.req, hold)
 }
 
 // waitToRetry waits before the next attempt to bring a lost link back, and
@@ -263,7 +414,7 @@ func (sv *Server) waitToRetry(stop chan struct{}, req connectRequest, h *holding
 	case <-t.C:
 	}
 	if noMore {
-		sv.expireHold(stop, req, h)
+		sv.expireHold(h)
 		return false
 	}
 	l.mu.Lock()

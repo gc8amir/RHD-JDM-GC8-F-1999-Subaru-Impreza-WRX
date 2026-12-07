@@ -240,3 +240,113 @@ func TestOnlyIdentifyAndReadAreWrittenWithContinuousReads(t *testing.T) {
 		t.Errorf("the line was interrupted %d times, want twice: after the qualification and before the trouble codes", n)
 	}
 }
+
+// slowCloseStreamPort is a streamPort whose Close the test holds back.
+type slowCloseStreamPort struct {
+	*streamPort
+	*closeGate
+}
+
+func (p *slowCloseStreamPort) Close() error {
+	p.hold()
+	return p.streamPort.Close()
+}
+
+// The time shown when the link is lost is the limit also when the link was
+// reading continuously. Here the port dies in the middle of a stream and
+// the driver does not come back from closing it. When the time shown has
+// passed, the link is given up and the recording is saved; when the driver
+// lets go at last, nothing is brought back.
+func TestAStreamWhosePortDiesIsGivenUpAtTheTimeShownWhileItsPortIsStillBeingClosed(t *testing.T) {
+	ecu := &failingPort{SimECU: ssm.NewSimECU()}
+	ecu.Echo = true
+	first := &slowCloseStreamPort{streamPort: &streamPort{Port: ecu, ecu: ecu, deaf: new(atomic.Bool)}, closeGate: newCloseGate()}
+	defer first.letGo()
+	var opens atomic.Int32
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.ContinuousPort = testCarPort
+		cfg.HoldFor = 400 * time.Millisecond
+		cfg.LinkWait = 4 * time.Second
+		cfg.StuckAfter = 15 * time.Second
+		cfg.RetryDelays = []time.Duration{10 * time.Millisecond}
+		cfg.OpenPort = func(string) (ssm.Port, error) {
+			if opens.Add(1) == 1 {
+				return first, nil
+			}
+			return ssm.NewSimECU(), nil
+		}
+	})
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": testCarPort, "params": []string{"rpm"}, "continuous": true, "reconnect": true, "recordOnConnect": true}, nil)
+	waitAcquisition(t, a, func(s liveStatus) bool { return s.AcquisitionMode == "continuous" && s.Polls >= 4 && s.Recording })
+	ecu.gone.Store(true)
+	first.awaitClosing(t)
+	lost, limit := shownLimit(t, a)
+	if !strings.Contains(lost.Error, "during continuous reading") {
+		t.Fatalf("set-up: the link was not lost in the middle of a stream: %q", lost.Error)
+	}
+	time.Sleep(time.Until(limit.Add(350 * time.Millisecond)))
+	var late holdStatus
+	a.must("GET", "/api/live/status", nil, &late)
+	if late.State != "off" || late.Recording || late.LastRecording == nil || late.LastRecording.Saved == "" {
+		t.Errorf("%s after the time shown, with the port that failed still being closed: state %q, recording %v, last recording %+v; want the link given up and the recording saved",
+			time.Since(limit).Round(time.Millisecond), late.State, late.Recording, late.LastRecording)
+	}
+	for _, part := range []string{"during continuous reading", "did not come back on " + testCarPort + " within", "had not been closed yet", "Connect again"} {
+		if !strings.Contains(late.Error, part) {
+			t.Errorf("the status does not say %q: %q", part, late.Error)
+		}
+	}
+
+	first.letGo()
+	if !within(2*time.Second, func() bool { return ecu.closed.Load() == 1 }) {
+		t.Fatal("the port that failed never came back from being closed")
+	}
+	time.Sleep(300 * time.Millisecond) // longer than an attempt takes to begin and to bring the link back
+	var after holdStatus
+	a.must("GET", "/api/live/status", nil, &after)
+	if after.State != "off" || after.Restored != 0 || after.Recording {
+		t.Errorf("after the driver let go of the port: state %q, restored %d, recording %v; want the link to stay given up", after.State, after.Restored, after.Recording)
+	}
+	if n := opens.Load(); n != 1 {
+		t.Errorf("the port was opened %d more time(s) after the link was given up", n-1)
+	}
+}
+
+// A stream that was lost and stays away is given up at the time the status
+// showed when it was lost, like a link that was polled.
+func TestAStreamThatStaysAwayIsGivenUpAtTheTimeShown(t *testing.T) {
+	ports := &streamPorts{}
+	a := newStreamApp(t, ports, 900*time.Millisecond)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": testCarPort, "params": []string{"rpm"}, "continuous": true, "reconnect": true, "recordOnConnect": true}, nil)
+	waitAcquisition(t, a, func(s liveStatus) bool { return s.AcquisitionMode == "continuous" && s.Polls >= 4 && s.Recording })
+	ports.loseLink()
+	lost, limit := shownLimit(t, a)
+	tried := waitHold(t, a, 5*time.Second, "an attempt to open the port again", func(s holdStatus) bool {
+		return s.State == "reconnecting" && s.Retry != nil && s.Retry.Tries >= 1
+	})
+	if tried.Retry.Until != lost.Retry.Until || tried.Retry.Since != lost.Retry.Since {
+		t.Errorf("when the stream was lost the status showed it lost at %d and trying to stop at %d; with attempts under way it shows %d and %d",
+			lost.Retry.Since, lost.Retry.Until, tried.Retry.Since, tried.Retry.Until)
+	}
+	if time.Now().Before(limit) {
+		var before holdStatus
+		a.must("GET", "/api/live/status", nil, &before)
+		if time.Now().Before(limit) && before.State != "reconnecting" {
+			t.Errorf("before the time shown the link was no longer being brought back: state %q, %q", before.State, before.Error)
+		}
+	}
+	time.Sleep(time.Until(limit.Add(350 * time.Millisecond)))
+	var late holdStatus
+	a.must("GET", "/api/live/status", nil, &late)
+	if late.State != "off" || late.Recording || late.LastRecording == nil || late.LastRecording.Saved == "" || !strings.Contains(late.Error, "did not come back on "+testCarPort) {
+		t.Errorf("%s after the time shown: state %q, recording %v, last recording %+v, %q; want the link given up and the recording saved",
+			time.Since(limit).Round(time.Millisecond), late.State, late.Recording, late.LastRecording, late.Error)
+	}
+	opens := ports.opens.Load()
+	time.Sleep(300 * time.Millisecond) // longer than both retry delays
+	if n := ports.opens.Load(); n != opens {
+		t.Errorf("the port was opened %d more time(s) after the link was given up", n-opens)
+	}
+}

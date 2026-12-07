@@ -269,6 +269,11 @@ type live struct {
 	// cur is what the link that is up, or being reconnected, was asked for
 	// and found: what reconnecting needs to bring the same link back.
 	cur *linkInfo
+	// hold is the lost link being brought back, from the moment the link is
+	// lost until it is back, given up or ended (see live_hold.go). It holds
+	// the time at which trying stops, and the clock that gives the link up
+	// then.
+	hold *holding
 	// restored counts the times the link came back by itself since Connect.
 	restored int
 	ownTune  bool // the open tune belongs to the owner, so simulator recordings are blocked
@@ -435,7 +440,14 @@ type dialed struct {
 // for the owner when that did not work (the port is closed then), and
 // given up when the link was given up meanwhile (the port is closed then
 // too, and nothing is to be said).
-func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, d *dialed) (msg string, givenUp bool) {
+//
+// With hold, the link is a lost one being brought back, and the time for
+// that is the limit here too (see live_hold.go): a port that opens after it
+// is closed again without anything being sent to it, no request goes out
+// to the ECU after it, and the link is given up, if it has not been
+// already. No request goes out either once the trying has been stopped
+// (Disconnect, a new Connect).
+func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, hold *holding, d *dialed) (msg string, givenUp bool) {
 	l := sv.live
 	var err error
 	if req.Port == SimPort {
@@ -460,15 +472,29 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, d
 	d.closeNow = sync.OnceFunc(func() { port.Close() })
 	l.mu.Lock()
 	mine := l.stop == stop
-	if mine {
+	// The port of a lost link that opened only after the time for bringing
+	// the link back is not used, also when the link has not been given up
+	// yet at this moment.
+	late := mine && hold != nil && hold.over()
+	if mine && !late {
 		l.closePort = d.closeNow
 	}
 	l.mu.Unlock()
-	if !mine {
+	if !mine || late {
 		d.closeNow()
+		if late {
+			sv.expireHold(hold)
+		}
 		return "", true
 	}
-	d.client = ssm.NewClient(candidatePort(port, req.Port, sv.cfg.ContinuousPort))
+	line := candidatePort(port, req.Port, sv.cfg.ContinuousPort)
+	if hold != nil {
+		// Nothing is written to this port after that time, or after the
+		// trying was stopped, whatever the request and whoever sends it,
+		// unless the link was taken back before that.
+		line = hold.limit(line)
+	}
+	d.client = ssm.NewClient(line)
 	for try := 0; try < 3 && d.info == nil; try++ {
 		select {
 		case <-stop:
@@ -477,6 +503,16 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, d
 		default:
 		}
 		d.info, err = d.client.Init()
+		if errors.Is(err, errHoldOver) {
+			// Bringing the link back was over before a request of this
+			// identification went out, and it was not sent: its time had
+			// run out, or the trying was stopped. That is not an attempt
+			// that failed: the link is given up, if it has not been ended
+			// already.
+			d.closeNow()
+			sv.expireHold(hold)
+			return "", true
+		}
 	}
 	if err != nil {
 		d.closeNow()
@@ -495,7 +531,9 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, d
 // ended the link before. With hold, the link is one that was lost and is
 // being brought back (see live_hold.go): it waits before each attempt,
 // keeps trying until the hold runs out, takes only the same ECU and reads
-// the same values, into the recording that was running.
+// the same values, into the recording that was running. The hold has been
+// running since the link was lost; if the link was given up meanwhile,
+// nothing is started.
 func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	l := sv.live
 	sv.mu.Lock()
@@ -510,6 +548,10 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	if hold == nil {
 		l.st = liveStatus{State: "connecting", Port: req.Port, Profile: req.Profile, Sim: req.Port == SimPort, Reconnect: req.Reconnect}
 	} else {
+		if l.hold != hold {
+			l.mu.Unlock()
+			return
+		}
 		l.st = hold.status(req, l.restored)
 	}
 	l.stop, l.ended = stop, ended
@@ -519,16 +561,8 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	startupTimer := time.AfterFunc(sv.cfg.ConnectTimeout, func() {
 		l.expireStartup(stop, req.Port)
 	})
-	// A lost link is given up when its hold runs out, also while an attempt
-	// to bring it back is still out (see expireHold).
-	holdTimer := time.NewTimer(0)
-	holdTimer.Stop()
-	if hold != nil {
-		holdTimer = time.AfterFunc(time.Until(hold.until), func() { sv.expireHold(stop, req, hold) })
-	}
 	go func() {
 		defer startupTimer.Stop()
-		defer holdTimer.Stop()
 		defer close(ended)
 		// current reports whether this loop is still the link. Hold l.mu.
 		current := func() bool { return l.stop == stop }
@@ -539,6 +573,10 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				l.mu.Unlock()
 				return
 			}
+			// A link that ends here while it was being brought back is no
+			// longer being brought back: its reason stands when the time
+			// shown for it passes.
+			l.endHoldLocked()
 			l.st = liveStatus{State: "off", Port: req.Port, Profile: req.Profile, Error: msg, Omitted: omitted}
 			l.client, l.cur, l.acquisition = nil, nil, nil
 			l.mu.Unlock()
@@ -578,12 +616,21 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				return
 			}
 			if hold != nil {
+				// No attempt begins once the time for bringing the link
+				// back has run out.
 				l.mu.Lock()
-				hold.dialing = true
+				begin := current() && !hold.over()
+				if begin {
+					hold.dialing = true
+				}
 				l.mu.Unlock()
+				if !begin {
+					sv.expireHold(hold)
+					return
+				}
 			}
 			d = dialed{}
-			msg, givenUp := sv.dial(req, cal, stop, &d)
+			msg, givenUp := sv.dial(req, cal, stop, hold, &d)
 			if givenUp {
 				return
 			}
@@ -598,13 +645,21 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			hold.dialing = false
 			hold.tries++
 			hold.last = msg
+			// The port of the attempt that failed has been closed: the next
+			// attempt has none until it has opened its own.
+			if current() {
+				l.closePort = nil
+			}
 			l.mu.Unlock()
-			if !time.Now().Before(hold.until) {
-				sv.expireHold(stop, req, hold)
+			if hold.over() {
+				sv.expireHold(hold)
 				return
 			}
 		}
 		client, info, closeNow := d.client, d.info, d.closeNow
+		if hold != nil {
+			hold.answered.Store(true)
+		}
 		var chosen []ssm.Param
 		profileNote := ""
 		if hold != nil {
@@ -680,6 +735,19 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			closeNow()
 			return
 		}
+		// A lost link is taken back only before the time for bringing it
+		// back has run out. That is looked at here, with the state of the
+		// link locked, in the step that makes it the link that is up: the
+		// loop that gives the link up at that time waits for the same lock,
+		// and whichever of the two goes first, a link that would be back
+		// only after that time is given up. The ECU has answered, but the
+		// port is closed and nothing more is sent to it.
+		if hold != nil && hold.over() {
+			l.mu.Unlock()
+			closeNow()
+			sv.expireHold(hold)
+			return
+		}
 		// A different tune may have been opened during identification.
 		if hold == nil && req.RecordOnConnect && st.Sim && l.ownTune {
 			l.mu.Unlock()
@@ -688,7 +756,12 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			return
 		}
 		if hold != nil {
+			// The link is back: the time shown for bringing it back means
+			// nothing any more, and its port may be written to from now on.
+			// back is set before the hold is ended (see holding.shut).
 			l.restored++
+			hold.back.Store(true)
+			l.endHoldLocked()
 		}
 		st.Restored = l.restored
 		st.RequestsPerPoll = plan.Requests()
@@ -709,7 +782,6 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		}
 		l.mu.Unlock()
 		startupTimer.Stop()
-		holdTimer.Stop()
 		l.publish("status", l.status())
 		if req.Port != SimPort {
 			sv.rememberPort(req.Port)
@@ -1022,6 +1094,10 @@ func (sv *Server) endLinkLocked(port, why string) {
 	l.mu.Lock()
 	stop, ended, closePort := l.stop, l.ended, l.closePort
 	l.stop, l.ended, l.closePort = nil, nil, nil
+	// A lost link that was being brought back is no longer: nothing is
+	// tried after this, and nothing happens when the time shown for it
+	// passes.
+	l.endHoldLocked()
 	l.mu.Unlock()
 	if stop != nil {
 		close(stop)
@@ -1192,14 +1268,29 @@ var errNotRecording = errors.New("not recording")
 // Real disk recordings retain even a single complete scan. Opening a log in
 // the analysis session requires two scans and enough room for the whole CSV.
 func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
-	return sv.stopLinkRecording(nil)
+	return sv.stopRecordingIf(nil)
 }
 
 // With a link token, a retiring worker may stop only its own recorder.
 func (sv *Server) stopLinkRecording(stop chan struct{}) (e *logEntry, saved, note string, err error) {
+	return sv.stopRecordingIf(func(l *live) bool { return stop == nil || l.stop == stop })
+}
+
+// stopRecordingOf stops r only if it is still the recording that is
+// running: a recording started after it, on a link connected since, is not
+// stopped.
+func (sv *Server) stopRecordingOf(r *recording) (e *logEntry, saved, note string, err error) {
+	return sv.stopRecordingIf(func(l *live) bool { return l.rec == r })
+}
+
+// stopRecordingIf is stopRecording for a caller that may stop only a
+// recording of its own: mine looks at the state of the live link, with that
+// state locked, and reports whether the recording running is the caller's
+// to stop. Without mine, the recording running is stopped, whichever it is.
+func (sv *Server) stopRecordingIf(mine func(l *live) bool) (e *logEntry, saved, note string, err error) {
 	l := sv.live
 	l.mu.Lock()
-	if stop != nil && l.stop != stop {
+	if mine != nil && !mine(l) {
 		l.mu.Unlock()
 		return nil, "", "", errNotRecording
 	}

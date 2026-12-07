@@ -11,8 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,5 +301,111 @@ func TestRecoverRetriesFailedPublish(t *testing.T) {
 	}
 	if _, err := os.Stat(r.spool.path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("consumed journal still present", err)
+	}
+}
+
+// The file of a recording that ended with its link is still being finished
+// when the next drive is recorded and stopped. When the older file is
+// finished at last, the status goes on naming the newer recording as the
+// one that ended last, and both files are listed among the saved
+// recordings. (The case comes from the review of commit 037da41.)
+func TestAnOlderRecordingFinishedLateLeavesTheNewerOneInTheStatus(t *testing.T) {
+	// finishCapture writes a receipt into the lease of the recording (its
+	// .lock file) before it moves the file to the logs. The first receipt
+	// is held back; settings and later recordings are written as usual.
+	// The hook is in place before the program starts, and taken away after
+	// it has ended.
+	holding, gate := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(gate) })
+	var receipts atomic.Int32
+	ordinary := writeTo
+	writeTo = func(f *os.File, data []byte) (int, error) {
+		if filepath.Ext(f.Name()) == ".lock" && receipts.Add(1) == 1 {
+			close(holding)
+			<-gate
+		}
+		return ordinary(f, data)
+	}
+	t.Cleanup(func() {
+		letGo()
+		writeTo = ordinary
+	})
+	ports := &bluetoothPorts{}
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.OpenPort = ports.open
+		cfg.HoldFor = 180 * time.Millisecond
+		cfg.LinkWait = 50 * time.Millisecond
+		cfg.RetryDelays = []time.Duration{30 * time.Millisecond}
+	})
+
+	// The older recording ends with its link, which is lost and given up.
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "params": []string{"rpm"}, "reconnect": true}, nil)
+	waitForPolls(t, a, 2)
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	waitForPolls(t, a, 3)
+	ports.loseLink()
+	select {
+	case <-holding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("set-up: the recording of the link that was given up was never finished")
+	}
+	if files := recordingFiles(a); len(files) != 0 {
+		t.Fatalf("set-up: the older recording is in the logs before its receipt was written: %v", files)
+	}
+
+	// The newer recording is made and stopped meanwhile.
+	ports.down.Store(false)
+	connectAndWait(t, a, "COM7")
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	waitForPolls(t, a, 7)
+	var stopped recordResult
+	a.must("POST", "/api/live/record", map[string]any{"on": false}, &stopped)
+	var newer holdStatus
+	a.must("GET", "/api/live/status", nil, &newer)
+	if stopped.Saved == "" || newer.LastRecording == nil || newer.LastRecording.Saved != stopped.Saved || newer.LastRecording.Samples < 7 {
+		t.Fatalf("the newer recording was not saved by itself: saved %q, status %+v", stopped.Saved, newer.LastRecording)
+	}
+
+	// The older file is finished. What became of it is worked out right
+	// after the file is in the logs.
+	letGo()
+	var files []string
+	if !within(5*time.Second, func() bool {
+		files = recordingFiles(a)
+		return len(files) == 2
+	}) {
+		t.Fatalf("the older recording was not saved next to the newer one: %v", files)
+	}
+	if within(300*time.Millisecond, func() bool {
+		var now holdStatus
+		a.must("GET", "/api/live/status", nil, &now)
+		return now.LastRecording == nil || *now.LastRecording != *newer.LastRecording
+	}) {
+		var now holdStatus
+		a.must("GET", "/api/live/status", nil, &now)
+		t.Errorf("the older recording, finished late, took the place of the newer one in the status: %+v, want %+v", now.LastRecording, newer.LastRecording)
+	}
+	older := ""
+	for _, f := range files {
+		if f != stopped.Saved {
+			older = f
+		}
+	}
+	if older == "" || !slices.Contains(files, stopped.Saved) {
+		t.Fatalf("the logs hold %v, want the newer recording %s and the older one", files, stopped.Saved)
+	}
+	var history historyResponse
+	a.must("GET", "/api/live/history", nil, &history)
+	var listed []string
+	for _, r := range history.Recordings {
+		listed = append(listed, r.Name)
+	}
+	if len(listed) != 2 || !slices.Contains(listed, filepath.Base(stopped.Saved)) || !slices.Contains(listed, filepath.Base(older)) {
+		t.Errorf("the saved recordings list %v, want both %s and %s", listed, filepath.Base(stopped.Saved), filepath.Base(older))
+	}
+	for _, f := range files {
+		if info, err := os.Stat(f); err != nil || info.Size() == 0 {
+			t.Errorf("the recording %s is not there whole: %v", f, err)
+		}
 	}
 }

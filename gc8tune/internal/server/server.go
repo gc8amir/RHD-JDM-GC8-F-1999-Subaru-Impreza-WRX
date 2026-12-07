@@ -93,6 +93,11 @@ type Server struct {
 	liveSetNote string
 	done        chan struct{}
 	mux         *http.ServeMux
+	// givenUpSaving, when set, is called by the goroutine that gives a lost
+	// link up, after it has published the status and before it saves the
+	// recording that ran with the link (expireHold). Only tests set it,
+	// before they connect.
+	givenUpSaving func()
 }
 
 // New prepares a server. Call Close when done.
