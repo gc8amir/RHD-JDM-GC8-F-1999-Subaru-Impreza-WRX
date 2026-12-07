@@ -888,6 +888,57 @@ func TestARequestForOtherValuesNamingAnotherDeviceIsHeldToTheLinkThatIsUp(t *tes
 	}
 }
 
+// Codex's review of 22:05 UTC on issue 26: a link comes up on COM7 while
+// Windows cannot be asked which device each port belongs to, so nothing is
+// known of the port. A window that had COM7 listed as A's then asks for
+// other values on that link and sends A, after A has moved to COM9 and B
+// has COM7. The link that is up says nothing of the port, so the device the
+// request names counts: nothing is opened and B gets nothing. With A still
+// on COM7 the same request reads the other values on A, and with the link
+// off a request for B reads B.
+func TestARequestNamingADeviceIsHeldToItOnALinkWindowsSaidNothingAbout(t *testing.T) {
+	A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+	b := newBench()
+	b.at["COM7"] = A
+	a := newBenchApp(t, b, 20*time.Second)
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	unidentified := func() {
+		t.Helper()
+		a.must("POST", "/api/live/disconnect", nil, nil)
+		b.set(func(b *bench) { b.known = false })
+		connectFor(t, a, map[string]any{"port": "COM7", "params": []string{"rpm"}})
+		a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+		waitForPolls(t, a, 3)
+		b.set(func(b *bench) { b.known = true })
+	}
+	unidentified()
+	_, before := A.requests()
+	connectFor(t, a, map[string]any{"port": "COM7", "device": deviceA, "profile": "all-supported"})
+	if _, reads := A.requests(); reads <= before {
+		t.Fatalf("with COM7 still A's: %d read request(s) to A before, %d after", before, reads)
+	}
+
+	unidentified()
+	b.set(func(b *bench) { b.at["COM7"], b.at["COM9"] = B, A })
+	opens := b.opened()
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "device": deviceA, "profile": "all-supported"}, nil)
+	st := waitHold(t, a, 6*time.Second, "the request refused", func(s holdStatus) bool { return s.State == "off" && s.Error != "" })
+	want := "COM7 was listed as the outgoing port of Bluetooth device " + deviceA + ", and Windows now lists it as the outgoing port of Bluetooth device " + deviceB + ". Nothing was opened."
+	if !strings.Contains(st.Error, want) {
+		t.Errorf("status: %q, want %q", st.Error, want)
+	}
+	if n := b.opened() - opens; n != 0 {
+		t.Errorf("%d port(s) opened", n)
+	}
+	if inits, reads := B.requests(); inits != 0 || reads != 0 || len(B.opened) != 0 {
+		t.Errorf("B: %d opening(s), %d identify and %d read request(s)", len(B.opened), inits, reads)
+	}
+	connectFor(t, a, map[string]any{"port": "COM7", "device": deviceB, "params": []string{"rpm"}})
+	if _, reads := B.requests(); reads == 0 {
+		t.Error("B was not read once the link was off")
+	}
+}
+
 // Codex's review of 20:37 UTC on issue 26: on a page opened afresh while
 // Windows cannot be asked which device each port belongs to, the list
 // chooses no port for A, remembered on COM7, and says for which port and

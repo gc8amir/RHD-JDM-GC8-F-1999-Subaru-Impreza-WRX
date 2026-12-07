@@ -533,10 +533,17 @@ func (sv *Server) connect(req connectRequest) error {
 		// another device is connected to once the link is off (Codex's
 		// review of 20:37 UTC on issue 26: a window that remembered B at
 		// A's number had B opened, and recorded, once B had that number
-		// back).
+		// back). Where those records said nothing of the port, the device
+		// the request names still counts (Codex's review of 22:05 UTC on
+		// issue 26: a window that had the port listed as A's asked for
+		// other values on such a link, and B, which had the number by
+		// then, was opened and recorded).
 		l.mu.Lock()
 		if c := l.cur; c != nil && l.st.State != "off" && strings.EqualFold(l.st.Port, req.Port) {
-			req.active, req.Device = c.ident, ""
+			req.active = c.ident
+			if c.ident.known {
+				req.Device = ""
+			}
 		}
 		l.mu.Unlock()
 	}

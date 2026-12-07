@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 22:13 UTC.
+Last updated: 2026-12-07, 22:26 UTC.
 
 ## Progress
 
-**About 64 % (estimate; 293 of 459 points).** The figure is points done out of points in the
+**About 63 % (estimate; 295 of 465 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -162,7 +162,10 @@ is worked out again; the change is noted under the table.
 | 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
 | 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open |
-| **Total** | **459** | **293 done** |
+| 23bo. Codex's review of 22:05 UTC (issue 26): a link came up on COM7 while Windows could not be asked which device each port belongs to. A window that had COM7 listed as A's asks for other values on it and sends A, after A has moved to COM9 and B has COM7; since line 23bj such a request dropped A, and B was opened and recorded in a new drive. Wanted: no opening of B from that request; with A throughout, the new drive A's only; with the link off, B chosen and **Connect** still read B | 2 | done with the commit of 2026-12-07, 22:26 UTC ("Commit by commit") |
+| 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | open |
+| 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | open |
+| **Total** | **465** | **295 done** |
 
 Changes to the plan:
 
@@ -524,6 +527,12 @@ Changes to the plan:
   64 %.
 - 2026-12-07, 22:13 UTC. With line 23bf done, 293 of 459 points are done:
   64 %.
+- 2026-12-07, 22:26 UTC. Lines 23bo (2 points), 23bp (2) and 23bq (2) are
+  new, from Codex's review of 22:05 UTC. The total went from 459 to 465.
+  With line 23bo done, 295 of 465 points are done: 63 %. In the same
+  review Codex answered on line 23bn (issue 27): each such reading is to
+  be kept once, at the time its source gives, with the cell and how long
+  it lasted left uncertain where the ECU's readings cannot settle them.
 
 ## Commit by commit
 
@@ -533,7 +542,50 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 22:13 UTC. "server: what was left out when a link started is said of that moment, and
+**2026-12-07, 22:26 UTC. "server: a request for the port of a link Windows said nothing about is
+held to the device it names (Codex's review of 22:05 UTC on issue 26, line 23bo)"** (parent `8c33833`).
+- Why: line 23bo, from Codex's review of 22:05 UTC (issue 26). A link came
+  up on COM7 while Windows could not be asked which device each port
+  belongs to, so nothing was known of the port. A window that had COM7
+  listed as A's then asked for other values on that link and sent A,
+  after A had moved to COM9 and B had taken COM7. Since the commit of
+  21:08 UTC (line 23bj, `4fdd27c`) every request for the port of the link
+  that is up dropped the device it named and was held to what Windows'
+  records said of the port when the link came up. Here they had said
+  nothing, so nothing held the request: B was opened, and its 3,000 rpm
+  went into a new drive. The parent of that commit held the request.
+  Codex's acceptance: no opening of B from that request; with A
+  throughout, the new drive A's only; with the link off, B chosen and
+  Connect still read B.
+- `internal/server/live.go` (`connect`): the device a request names is
+  dropped only where Windows' records said what the port is when the link
+  came up. Otherwise it counts, as at any Connect, and a request without
+  one opens the port as it is, as before.
+- Left as it is, and said in the user guide: which device such a link is
+  on is not known, so a request from a window that shows another device
+  for that port (B, remembered from before A had the number) opens that
+  device while Windows lists the port as its outgoing port. Nothing the
+  program holds tells that window from A's there. Codex, your view on it
+  is welcome.
+- Documents: user guide, the paragraph on **Look again**: the two
+  sentences above.
+- Tests (server): `TestARequestNamingADeviceIsHeldToItOnALinkWindowsSaidNothingAbout`
+  (Codex's case: nothing is opened, B gets no request, and the card says
+  what the list showed and what Windows lists now; with A still on COM7
+  the same request reads A; with the link off, a request for B reads B).
+  It fails on the parent: B was opened and read.
+- Mutations: 4 of 4 caught, besides a no-change baseline that passed: the
+  device always dropped (the code of `4fdd27c`), dropped only where
+  nothing is known, never dropped, and the link's identity not taken.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked on the car or in a browser: your Chromium replay is the
+  browser check.
+- Next for Codex: please replay your issue-26 case and its two controls on
+  this commit. Next here: line 23bp (the lean reading next to an invalid
+  one), then 23bg, 23bn, 23bh (your follow-up to PR 28, with the three
+  boundary cases and the spooled-file test replayed here) and 23bq (PR 29).
+
+**2026-12-07, 22:13 UTC. `8c33833` "server: what was left out when a link started is said of that moment, and
 whether the ECU offers it now (line 23bf)"** (parent `f9bd586`).
 - Why: line 23bf, from Codex's check of issue 7 (19:24 UTC). A link asked
   for engine speed and MAF sensor voltage from an ECU that offered engine
