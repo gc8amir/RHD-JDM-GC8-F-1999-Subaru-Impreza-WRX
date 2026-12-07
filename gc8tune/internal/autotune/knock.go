@@ -152,7 +152,14 @@ func onCell(cells []grid.Cell, c grid.Cell) bool {
 // had to pull timing repeatedly, the same amount is taken out of the map so
 // that it no longer has to. Timing is only ever added back when the option is
 // switched on, only where the logs show knock-free running, and never beyond
-// the reference tune.
+// the reference tune. Nor is it added back on a cell on which the logs show
+// a lean mixture under load, boost above its target or boost close to the
+// fuel-cut limit, on a cell on which the logs cannot rule these out (a row
+// on it without a knock retard reading, without a wideband reading, or with
+// boost and no logged boost target), or on a tune that has knock protection
+// switched off: see against.go, which holds these rules for all the
+// analyses. A cell that is held is listed with the map, with what asked for
+// the change and what speaks against it.
 func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposal, error) {
 	lim := opt.limit()
 	p := &Proposal{Module: "knock", Title: "Ignition timing from knock activity", Options: opt}
@@ -568,10 +575,30 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 
 	// Optional: restore timing towards the reference where nothing knocked.
 	restored := 0
+	// Cells that would get timing back and are held: how much they would
+	// get, what asked for it and what speaks against it. heldLimit counts
+	// those held by a reading that shows the engine at a limit on the cell,
+	// or by one that is missing there, heldKnock those held by knock on the
+	// cell or next to it.
+	heldAdv := mk()
+	heldWhy := make([][][]Against, rows)
+	for r := range heldWhy {
+		heldWhy[r] = make([][]Against, cols)
+	}
+	var heldLimit heldBy
+	heldKnock := 0
 	if opt.Advance {
+		// What the logs and the tune hold against more timing, cell by
+		// cell: the same rows, read the same way, as for the other
+		// analyses.
+		ag := gather(cal, logs, DefaultBoostOptions().watch())
+		ag.mixture(cal, logs)
+		speaks := ag.onCells(base.Y, base.X)
 		switch {
 		case ref == nil || !ref.Has(model.SparkBase, model.SparkLearned):
 			p.find(Warn, "Nothing restored", "Restoring timing needs a reference tune to restore towards; none is loaded.")
+		case ag.learningOff:
+			p.find(Warn, "Nothing restored", "Timing is not restored on a tune that has fuel and spark learning switched off. By the vendor's description of that switch it disables knock protection as well, so the ECU would not answer knock on the timing that was given back; see \"Knock learning is switched off\".")
 		case noIAM > 0 || minIAM < 0.999:
 			p.find(Warn, "Nothing restored", "Timing is only restored when every log shows the ignition advance multiplier at its maximum throughout; that is not the case here.")
 		case len(skipped) > 0:
@@ -606,6 +633,12 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 					if delta[r][c] != 0 || clean[r][c] < opt.AdvanceTime {
 						continue
 					}
+					room := (rb.Z[r][c] + rl.Z[r][c]) - (base.Z[r][c] + learned.Z[r][c])
+					if room < 0.05 {
+						continue
+					}
+					give := math.Min(opt.AdvanceStep, math.Floor(room*10+1e-9)/10)
+					reason := fmt.Sprintf("%.0f s of knock-free running nearest to this cell and the current tune is %.1f° below the reference", clean[r][c], room)
 					quiet := true
 					for dr := -1; dr <= 1 && quiet; dr++ {
 						for dc := -1; dc <= 1; dc++ {
@@ -626,14 +659,23 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 						}
 					}
 					if !quiet {
+						heldAdv[r][c], why[r][c] = give, reason
+						heldWhy[r][c] = []Against{{What: "knock, knock retard or timing that is taken out, on this cell or on one next to it (see the knock events and the evidence of the cells around it)"}}
+						heldKnock++
 						continue
 					}
-					room := (rb.Z[r][c] + rl.Z[r][c]) - (base.Z[r][c] + learned.Z[r][c])
-					if room < 0.05 {
+					// More timing is more cylinder pressure. A lean mixture
+					// under load, boost above its target or close to the
+					// fuel cut on this cell holds it, and so does a row on
+					// it that cannot rule these out.
+					if against := ag.held(moreTiming, speaks[r][c]); len(against) > 0 {
+						heldAdv[r][c], why[r][c] = give, reason
+						heldWhy[r][c] = against
+						heldLimit.count(moreTiming, speaks[r][c])
 						continue
 					}
-					delta[r][c] = math.Min(opt.AdvanceStep, math.Floor(room*10+1e-9)/10)
-					why[r][c] = fmt.Sprintf("%.0f s of knock-free running nearest to this cell and the current tune is %.1f° below the reference", clean[r][c], room)
+					delta[r][c] = give
+					why[r][c] = reason + narrowNote(speaks[r][c])
 					restored++
 				}
 			}
@@ -665,13 +707,40 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	// map is already at the lowest value it can hold.
 	retarded, shortfall, unmet, atFloor := 0, 0, 0, 0
 	worst, mostRestored := 0.0, 0.0
+	// giveBack restores d degrees on a cell: the base map first, then the
+	// learned map, each no further than the reference.
+	giveBack := func(r, c int, d float64) (nb, nl float64) {
+		ob, ol := base.Z[r][c], learned.Z[r][c]
+		nb, nl = ob, ol
+		left := d
+		if refB != nil && refB.Z[r][c] > ob {
+			give := math.Min(left, refB.Z[r][c]-ob)
+			nb, left = roundStep(ob+give, 0.1), left-give
+		}
+		if left > 1e-9 && refL != nil && refL.Z[r][c] > ol {
+			give := math.Min(left, refL.Z[r][c]-ol)
+			nl = roundStep(ol+give, 0.1)
+		}
+		return nb, nl
+	}
 	for r := 0; r < rows; r++ {
 		for c := 0; c < cols; c++ {
 			d := delta[r][c]
+			ob, ol := base.Z[r][c], learned.Z[r][c]
 			if d == 0 {
+				// A cell that would have got timing back and is held: what
+				// it would have been given, for the list of held changes.
+				if h := heldAdv[r][c]; h > 0 {
+					nb, nl := giveBack(r, c, h)
+					if math.Abs(nb-ob) > 1e-6 {
+						bm.Held = append(bm.Held, HeldChange{Row: r, Col: c, Old: ob, Wanted: nb, Reason: why[r][c], Why: heldWhy[r][c]})
+					}
+					if math.Abs(nl-ol) > 1e-6 {
+						lm.Held = append(lm.Held, HeldChange{Row: r, Col: c, Old: ol, Wanted: nl, Reason: why[r][c], Why: heldWhy[r][c]})
+					}
+				}
 				continue
 			}
-			ob, ol := base.Z[r][c], learned.Z[r][c]
 			nb, nl := ob, ol
 			if d < 0 {
 				target := opt.Target
@@ -720,15 +789,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			} else {
 				// Restore in the reverse order: base first, then learned,
 				// each no further than the reference.
-				left := d
-				if refB != nil && refB.Z[r][c] > ob {
-					give := math.Min(left, refB.Z[r][c]-ob)
-					nb, left = roundStep(ob+give, 0.1), left-give
-				}
-				if left > 1e-9 && refL != nil && refL.Z[r][c] > ol {
-					give := math.Min(left, refL.Z[r][c]-ol)
-					nl = roundStep(ol+give, 0.1)
-				}
+				nb, nl = giveBack(r, c, d)
 				mostRestored = math.Max(mostRestored, (nb-ob)+(nl-ol))
 			}
 			// Rounding to a tenth can leave a value a hair away from the old
@@ -742,7 +803,7 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		}
 	}
 	p.Maps = []*MapChange{bm} // always present: it carries the evidence grid
-	if len(lm.Cells) > 0 {
+	if len(lm.Cells) > 0 || len(lm.Held) > 0 {
 		p.Maps = append(p.Maps, lm)
 	}
 
@@ -782,6 +843,17 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 	sort.Slice(events, func(i, j int) bool { return events[i].Depth > events[j].Depth })
 	if cal.Table("learning_enable") != nil && !cal.Flag("learning_enable") {
 		p.find(Danger, "Knock learning is switched off", "The tune has fuel and spark learning disabled. The vendor's description of that switch says it also disables knock protection. Do not run boost like this.")
+	}
+	if heldLimit.adverse > 0 {
+		limits := heldLimit.only(func(s sign) bool { return !s.missing() })
+		p.find(Warn, "Timing not restored where the engine was at a limit", "%d cell(s) ran without knock for long enough and are below the reference, and get no timing back: %s. More timing is more cylinder pressure, which an engine that runs lean or is over its boost target can do without. The cells are listed with the map as held changes, each with the log and the time of the reading that holds it. Find the cause first.", heldLimit.adverse, limits.parts("on the cell"))
+	}
+	if heldLimit.missing > 0 {
+		missing := heldLimit.only(sign.missing)
+		p.find(Warn, "Timing not restored where a reading was missing", "%d cell(s) ran without knock for long enough and are below the reference, and get no timing back: %s. Timing is given back only on a cell where every row of the logs can rule out knock, a lean mixture and boost above its target: a knock retard reading, a reading of the mixture (a wideband; on a cell the ECU reads below 5000 rpm the front oxygen sensor as well) and, with boost, the boost target the ECU logged. The cells are listed with the map as held changes.", heldLimit.missing, missing.parts(""))
+	}
+	if heldKnock > 0 {
+		p.find(Info, "Timing not restored next to knock", "%d cell(s) ran without knock for long enough and are below the reference, and get no timing back, because the logs show knock, knock retard or timing that is taken out on the cell itself or on one next to it. They are listed with the map as held changes.", heldKnock)
 	}
 	if minIAM < 0.999 {
 		p.find(Danger, "Ignition advance multiplier dropped", "The IAM was as low as %.2f in these logs. The ECU lowers it after sustained knock and then runs less timing everywhere. Find the cause (fuel quality, heat, boost, a mechanical noise) before adding timing or boost anywhere.", minIAM)
@@ -906,6 +978,9 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.Summary = "No knock found in the readings that could be used; " + gaps + ", see the warnings. No change suggested."
 	default:
 		p.Summary = "No knock activity; no change suggested."
+	}
+	if n := heldLimit.n + heldKnock; n > 0 {
+		p.Summary += fmt.Sprintf(" %d cell(s) would have got timing back and are held: see the warnings and the held changes listed with the map.", n)
 	}
 	return p, nil
 }

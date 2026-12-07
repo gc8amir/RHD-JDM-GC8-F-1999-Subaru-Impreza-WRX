@@ -23,8 +23,10 @@ Treat as P0:
   cell the draft did not change, or to get its name without the read-back
   having passed;
 - any suggestion that adds ignition advance, removes fuel or airflow under
-  load, or adds wastegate duty, where the logs show knock, a lean wideband or
-  boost over target, or cannot rule it out.
+  load, or adds wastegate duty, where the logs show knock, a lean mixture or
+  boost over target, or cannot rule it out (from 5000 rpm on only a wideband
+  rules out a lean mixture; below that the front oxygen sensor does too, as
+  `internal/autotune/against.go` has it).
 
 Treat as P1:
 

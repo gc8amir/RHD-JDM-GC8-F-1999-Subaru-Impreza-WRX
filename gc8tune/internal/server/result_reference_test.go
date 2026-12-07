@@ -24,7 +24,10 @@ import (
 // restoreCase is a current tune that holds 2° less than the reference in one
 // cell of the base ignition map, and a log that sits in that cell without
 // any knock: the ignition analysis, asked to restore timing, suggests
-// putting timing back toward the reference there.
+// putting timing back toward the reference there. The log holds what the
+// ignition analysis needs before it gives timing back: the front oxygen
+// sensor reading rich (the cell is one the ECU reads below 5000 rpm), and
+// boost on the target the ECU logged.
 type restoreCase struct {
 	resultApp
 	cur, ref []byte
@@ -46,9 +49,9 @@ func newRestoreCase(t *testing.T) restoreCase {
 	rc.must("POST", "/api/tune?slot=current", rc.cur, nil)
 	base := model.Bind(cur).Table(model.SparkBase)
 	var csv strings.Builder
-	csv.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Knock correction (°),Fine learning knock correction (°),Ignition advance multiplier\n")
+	csv.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Knock correction (°),Fine learning knock correction (°),Ignition advance multiplier,Front O2 sensor (V),Manifold absolute pressure (kPa),Target boost (kPa)\n")
 	for i := 0; i < 600; i++ {
-		fmt.Fprintf(&csv, "%.1f,%g,%g,70,90,0,0,1\n", float64(i)/10, base.Y[rc.r], base.X[rc.c])
+		fmt.Fprintf(&csv, "%.1f,%g,%g,70,90,0,0,1,0.88,160,160\n", float64(i)/10, base.Y[rc.r], base.X[rc.c])
 	}
 	rc.must("POST", "/api/logs", []byte(csv.String()), nil)
 	return rc

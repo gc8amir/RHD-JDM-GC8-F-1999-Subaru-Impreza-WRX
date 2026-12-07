@@ -422,6 +422,9 @@ type proposalSummary struct {
 	Conflict int    `json:"conflict"`
 	Danger   int    `json:"danger"`
 	Warn     int    `json:"warn"`
+	// Held counts the changes the data asked for that are not suggested,
+	// because the logs speak against them or cannot rule out what would.
+	Held int `json:"held,omitempty"`
 	// Outdated: a log this result was worked out from was read again
 	// since, or the reference it was worked out with is no longer the one
 	// that is open, and its suggestions are no longer accepted.
@@ -483,6 +486,9 @@ func (sv *Server) state() *stateView {
 				case autotune.Warn:
 					ps.Warn++
 				}
+			}
+			for _, mc := range p.Maps {
+				ps.Held += len(mc.Held)
 			}
 			st.Proposals[k] = ps
 		}

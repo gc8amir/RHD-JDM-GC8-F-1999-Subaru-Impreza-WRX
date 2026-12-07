@@ -56,7 +56,14 @@ type BoostBin struct {
 // Duty is never raised at an engine speed at which the logs show boost above
 // its target by more than the on-target window. That holds for every such
 // sample, not only for the peak of a pull, and whatever the reporting
-// threshold for overshoot is set to.
+// threshold for overshoot is set to. Nor is it raised at an engine speed at
+// which the logs show knock retard, a lean mixture under load or boost close
+// to the fuel-cut limit, on a tune that has knock protection switched off,
+// or on a cell where the logs cannot rule these out: a cell with a row that
+// holds no knock retard reading, no wideband reading, or boost and no logged
+// boost target. See against.go, which holds these rules for all the
+// analyses. A cell that is held is listed with the map, with what asked for
+// the change and what speaks against it.
 func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, error) {
 	lim := opt.limit()
 	p := &Proposal{Module: "boost", Title: "Boost control (wastegate base duty)", Options: opt}
@@ -89,10 +96,15 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		over, target float64
 	}
 	var shoots []shoot
-	// overBy holds, for each engine speed row of the duty table, how far
-	// above its target boost was seen at an engine speed that row has a share
-	// in. Zero: never by more than the on-target window.
-	overBy := make([]float64, rows)
+	// What the logs and the tune hold against more duty, cell by cell: the
+	// rows of the logs at an engine speed a cell has a share in on which
+	// boost was above its target by more than the on-target window, the ECU
+	// held timing back, the mixture read lean under load, or boost came
+	// close to the fuel cut; and the rows on the cell that lack a knock
+	// retard reading, a wideband reading, or with boost a logged target.
+	ag := gather(cal, logs, opt.watch())
+	ag.mixture(cal, logs)
+	speaks := ag.onDuty(wg.Y, wg.X)
 	// Samples with a value no engine can produce, by channel. One such
 	// sample must not decide a cell, and a column that is something else
 	// than its name says must not be learned from.
@@ -190,17 +202,8 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			}
 			// Boost above target by more than the on-target window: no duty
 			// is added at the engine speeds this sample lies between. Every
-			// such sample counts, not only the peak of the pull.
-			if over > opt.NearTarget {
-				if pos, err := grid.Locate(wg.Y, rpm[i]); err == nil {
-					if pos.Frac < 1-1e-9 || rows == 1 {
-						overBy[pos.Index] = math.Max(overBy[pos.Index], over)
-					}
-					if pos.Frac > 1e-9 && pos.Index+1 < rows {
-						overBy[pos.Index+1] = math.Max(overBy[pos.Index+1], over)
-					}
-				}
-			}
+			// such sample counts, not only the peak of the pull. gather has
+			// noted it, by the same reading of the row as here.
 			// The correction the ECU was applying on top of the base table.
 			baseNow := cal.WGBaseDuty(rpm[i], tps[i])
 			trim := at(integ, i)
@@ -265,8 +268,12 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	}
 	wmax := cal.Table(model.WGMax)
 	def := cal.Defs.Map(model.WGBase)
-	raised, lowered, held, capped, wanted := 0, 0, 0, 0, 0
-	heldOver := 0.0
+	raised, lowered, capped, wanted := 0, 0, 0, 0
+	// Cells that would have gained duty and are held: by what was read at
+	// their engine speed or is missing on them (held), and by something that
+	// is true of every cell (heldAll).
+	var held heldBy
+	heldAll := 0
 	for r := 0; r < rows; r++ {
 		mc.Evidence[r] = make([]Evidence, cols)
 		for c := 0; c < cols; c++ {
@@ -283,13 +290,13 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			d := ev.Mean * opt.Gain
 			reason := fmt.Sprintf("on target the ECU ran %+.1f %% duty away from this cell over %.0f samples", ev.Mean, a.W)
 			most := opt.MaxLower // the furthest this cell may move in one pass
+			// More duty is more boost. What speaks against that at this
+			// engine speed, or everywhere, holds the cell: it is worked out
+			// like any other, and listed as held instead of suggested.
+			var why []Against
 			if d > 0 {
 				most = opt.MaxRaise
-				if overBy[r] > 0 {
-					held++
-					heldOver = math.Max(heldOver, overBy[r])
-					continue // do not add duty where boost was above its target
-				}
+				why = ag.held(moreDuty, speaks[r][c])
 				if d > opt.MaxRaise {
 					d = opt.MaxRaise
 					reason += fmt.Sprintf("; increase limited to %s %% per pass", trimNum(opt.MaxRaise))
@@ -302,7 +309,9 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			nv := grid.Clamp(old+d, lo, hi)
 			if wmax != nil && r < len(wmax.Z) && c < len(wmax.Z[r]) && nv > wmax.Z[r][c] && d > 0 {
 				nv = math.Max(old, wmax.Z[r][c])
-				capped++
+				if len(why) == 0 {
+					capped++
+				}
 				reason += "; held at the maximum duty table"
 			}
 			nv = storable(def, nv)
@@ -333,8 +342,18 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			if nan(nv) || nv == old {
 				continue
 			}
+			if len(why) > 0 {
+				mc.Held = append(mc.Held, HeldChange{Row: r, Col: c, Old: old, Wanted: nv, Reason: reason, Why: why})
+				held.count(moreDuty, speaks[r][c])
+				if len(ag.barred(moreDuty)) > 0 {
+					heldAll++
+				}
+				continue
+			}
 			if nv > old {
 				raised++
+				reason += "; every row of the logs on this cell holds a knock retard reading, a reading of the mixture and, with boost, a logged boost target, and nothing in the logs speaks against more duty at this engine speed"
+				reason += narrowNote(speaks[r][c])
 			} else {
 				lowered++
 			}
@@ -379,8 +398,23 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		}
 		p.find(Warn, "Overshoot", "Boost peaked %.0f kPa above its target of %.0f kPa at %.0f rpm (%s, %.1f s).", s.over, s.target, s.rpm, s.log, s.time)
 	}
-	if held > 0 {
-		p.find(Info, "Duty not raised where boost overshot", "%d cell(s) would have gained duty, but at their engine speed the logs show boost above its target by more than the on-target window of %s kPa (by up to %.0f kPa), so they were left alone. Sort out the overshoot first.", held, trimNum(opt.NearTarget), heldOver)
+	if n := held.sign[sOver]; n > 0 {
+		p.find(Info, "Duty not raised where boost overshot", "%d cell(s) would have gained duty, but at their engine speed the logs show boost above its target by more than the on-target window of %s kPa (by up to %.0f kPa), so they were left alone. Sort out the overshoot first.", n, trimNum(opt.NearTarget), held.worst[sOver].by)
+	}
+	if held.limit > 0 {
+		limits := held.only(func(s sign) bool { return !s.missing() && s != sOver })
+		p.find(Warn, "Duty not raised where the engine was at a limit", "%d cell(s) would have gained duty and were left alone: %s. More duty is more boost, which an engine that knocks, runs lean or is close to the fuel cut can do without. The cells are listed with the map as held changes, each with the log and the time of the reading that holds it. Find the cause first.", held.limit, limits.parts("at their engine speed"))
+	}
+	if held.missing > 0 {
+		missing := held.only(sign.missing)
+		p.find(Warn, "Duty not raised where a reading was missing", "%d cell(s) would have gained duty and were left alone: %s. Duty is raised only on a cell where every row of the logs can rule out knock, a lean mixture and boost above its target: a knock retard reading, a reading of the mixture (a wideband; on a cell the ECU reads below 5000 rpm the front oxygen sensor as well) and, with boost, the boost target the ECU logged. Log them with the boost channels. The cells are listed with the map as held changes.", held.missing, missing.parts(""))
+	}
+	if heldAll > 0 {
+		var whats []string
+		for _, w := range ag.barred(moreDuty) {
+			whats = append(whats, w.What)
+		}
+		p.find(Warn, "No duty raised", "%d cell(s) would have gained duty. None is raised: %s.", heldAll, strings.Join(whats, "; "))
 	}
 	if len(implausible) > 0 {
 		total := 0
@@ -412,8 +446,13 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	switch {
 	case raised+lowered > 0:
 		p.Summary = fmt.Sprintf("Base wastegate duty would change in %d cell(s): %d lowered, %d raised.", raised+lowered, lowered, raised)
+		if held.n > 0 {
+			p.Summary += fmt.Sprintf(" %d more would have gained duty and are held: see the warnings.", held.n)
+		}
+	case held.n > 0:
+		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed. %d would have gained duty and are held, because readings in the logs, readings missing from them or a setting of the tune speak against more duty: see the warnings and the held changes listed with the map.", wanted, held.n)
 	case wanted > 0:
-		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass), boost above its target at that engine speed or the maximum duty table hold them.", wanted)
+		p.Summary = fmt.Sprintf("The ECU's wastegate correction is beyond the deadband on %d cell(s), but no cell is changed: the settings (share applied, limits per pass) or the maximum duty table hold them.", wanted)
 	case p.Samples.Used > 0:
 		p.Summary = "The ECU's wastegate correction is within the deadband wherever boost was on target; no change suggested."
 	default:

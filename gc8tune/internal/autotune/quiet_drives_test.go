@@ -447,6 +447,71 @@ func (tr *truth) overshot(minTPS float64) []bool {
 	return out
 }
 
+// retardRows marks the engine speed rows of a map that have a share in an
+// engine speed at which these drives logged retard: the feedback retard, in
+// a log that holds that column, or the fine knock learning below zero, in
+// one that holds it.
+func (tr *truth) retardRows(ys []float64) []bool {
+	out := make([]bool, len(ys))
+	for _, d := range tr.drives {
+		for _, s := range d.parts {
+			if s.knockAt >= 0 && d.log.Has(logdata.Knock) || s.fine < 0 && d.log.Has(logdata.FineKnock) {
+				for _, r := range shares(ys, s.rpm) {
+					out[r] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// unread marks the cells of a map of engine speed (ys) and, as col reads it
+// off a stretch, throttle or load (xs) that have a share in a stretch which
+// lacks a reading the rule holding more timing and more duty asks of every
+// row (against.go), and says which: the knock retard (the column not
+// logged, or empty on some of its rows), a reading of the mixture that
+// counts on the cell (without a wideband, on a row the ECU reads from 5000
+// rpm on), or, with boost at a throttle of minTPS or more, a logged boost
+// target.
+func (tr *truth) unread(ys, xs []float64, col func(s stretch) float64, minTPS float64) [][]string {
+	out := make([][]string, len(ys))
+	for r := range out {
+		out[r] = make([]string, len(xs))
+	}
+	high := reachesHigh(ys)
+	for _, d := range tr.drives {
+		l := d.log
+		noKnock := !l.Has(logdata.Knock) || d.defect == "the knock retard is missing on one row in four"
+		noTarget := !l.Has(logdata.BoostTarget)
+		mapv, baro := l.Get(logdata.MAP), l.Get(logdata.Baro)
+		i0 := 0
+		for _, s := range d.parts {
+			boosted := false
+			for i := i0; noTarget && s.tps >= minTPS && i < i0+s.rows; i++ {
+				boosted = boosted || mapv[i] > baro[i]
+			}
+			i0 += s.rows
+			for _, r := range shares(ys, s.rpm) {
+				for _, c := range shares(xs, col(s)) {
+					var why string
+					switch {
+					case noKnock:
+						why = "no knock retard reading on some rows"
+					case !d.wideband && high[r]:
+						why = "only the front oxygen sensor read the mixture, on a row the ECU reads from 5000 rpm on"
+					case boosted:
+						why = "boost and no logged boost target"
+					default:
+						continue
+					}
+					out[r][c] = l.Name + ": " + why
+				}
+			}
+		}
+	}
+	return out
+}
+
 // onTarget marks the cells of the wastegate table that have a share in a
 // stretch with boost on its target and the throttle at minTPS or more. Only
 // there do these drives say anything about the base duty.
@@ -629,9 +694,15 @@ func TestAnalysesKeepTheirPromisesOnQuietDrives(t *testing.T) {
 		{"ignition: cells that gain timing", 0.5},
 		{"ignition: cells that lose timing", 0.5},
 		{"ignition: rounds in which a defect in a log ruled out restoring", 0.05},
-		{"boost: cells that gain duty", 0.15},
+		// Duty is raised only where no drive of the round shows knock or a
+		// lean mixture at that engine speed, and every row on the cell holds
+		// the readings that could (against.go): few cells qualify.
+		{"boost: cells that gain duty", 0.03},
 		{"boost: cells that lose duty", 0.15},
 		{"boost: rounds in which an overshoot kept duty from being raised", 0.05},
+		{"boost: rounds in which knock or a lean mixture kept duty from being raised", 0.15},
+		{"boost: rounds in which a reading that is missing kept duty from being raised", 0.1},
+		{"ignition: rounds in which a reading that is missing kept timing from being restored", 0.04},
 		{"airflow: cells that gain airflow", 0.5},
 		{"airflow: cells that lose airflow", 0.3},
 		{"airflow: cells with power-mode data", 0.5},

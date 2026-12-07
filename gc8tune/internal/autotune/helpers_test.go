@@ -110,3 +110,27 @@ func handLog(name string, n int, cols map[string]func(i int) float64) *logdata.L
 }
 
 func konst(v float64) func(int) float64 { return func(int) float64 { return v } }
+
+// withReadings adds to a made-up log, where it does not hold them already,
+// the readings that the rule holding more timing and more duty asks of every
+// row (against.go): a wideband on the commanded mixture, and boost on the
+// target the ECU logged. Tests that are about something else use it, so that
+// a change their drive asks for is not held for a reading the drive lacks.
+func withReadings(l *logdata.Log) *logdata.Log {
+	add := func(key string, v float64) {
+		if l.Has(key) {
+			return
+		}
+		info, _ := logdata.InfoFor(key)
+		d := make([]float64, l.Len())
+		for i := range d {
+			d[i] = v
+		}
+		l.Add(&logdata.Channel{Name: info.Name, Key: key, Units: info.Units, SrcUnits: info.Units, Data: d})
+	}
+	add(logdata.LambdaTarget, 0.8)
+	add(logdata.Lambda, 0.8)
+	add(logdata.MAP, 150)
+	add(logdata.BoostTarget, 150)
+	return l
+}

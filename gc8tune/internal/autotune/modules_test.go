@@ -221,6 +221,10 @@ func TestBoostLearnsBaseDuty(t *testing.T) {
 		f, cal := synth(t)
 		tr := sim.DefaultTruth()
 		tr.WGGain = tc.gain
+		// The correction is measured from 4000 to 6200 rpm, and from 5000
+		// rpm on only a wideband counts as a reading of the mixture
+		// (against.go; TestBoostWithoutAWidebandRaisesNoDutyFrom5000RPM).
+		tr.Wideband = true
 		e := sim.NewEngine(cal, tr, 61)
 		l := e.Drive("boost", sim.MixedDrive(4))
 		start := meanTrim(l)
@@ -270,6 +274,41 @@ func TestBoostLearnsBaseDuty(t *testing.T) {
 		if math.Abs(end) > math.Abs(start)/2 {
 			t.Errorf("%s: the ECU's correction went from %+.1f %% to %+.1f %%; expected it to shrink", tc.name, start, end)
 		}
+	}
+}
+
+// The simulated car of TestBoostLearnsBaseDuty, its turbo in need of more
+// duty, logged as the owner's car is: the front oxygen sensor and no
+// wideband. No duty is raised on a row the ECU reads from 5000 rpm on, and
+// cells there that ask for more are listed as held for the lack of a
+// wideband.
+func TestBoostWithoutAWidebandRaisesNoDutyFrom5000RPM(t *testing.T) {
+	_, cal := synth(t)
+	tr := sim.DefaultTruth()
+	tr.WGGain = 1.6
+	l := sim.NewEngine(cal, tr, 61).Drive("boost", sim.MixedDrive(4))
+	if l.Has(logdata.Lambda) || !l.Has(logdata.O2Front) {
+		t.Fatal("the simulated log should hold the front oxygen sensor and no wideband")
+	}
+	p, err := Boost(cal, []*logdata.Log{l}, DefaultBoostOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wg := cal.Table(model.WGBase)
+	high := reachesHigh(wg.Y)
+	for _, c := range p.Maps[0].Cells {
+		if c.New > c.Old && high[c.Row] {
+			t.Errorf("duty raised at %.0f rpm and %.0f %% throttle, on a row the ECU reads from 5000 rpm on, without a wideband: %s", wg.Y[c.Row], wg.X[c.Col], c.Reason)
+		}
+	}
+	n := 0
+	for _, h := range p.Maps[0].Held {
+		if high[h.Row] && whyOf(&h, "only the front oxygen sensor (a narrowband) read the mixture, on a cell the ECU reads at 5000 rpm or more") != nil {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Errorf("no cell from 5000 rpm on is listed as held for the lack of a wideband: %s; held: %+v", p.Summary, p.Maps[0].Held)
 	}
 }
 

@@ -322,6 +322,7 @@ table.heat td { padding: 2px 6px; text-align: right; min-width: 40px; height: 22
 table.heat td.pick { cursor: pointer; }
 table.heat td.on { box-shadow: inset 0 0 0 2px var(--text); }
 table.heat td.applied { opacity: 0.55; }
+table.heat td.held { outline: 1px dashed var(--warning); outline-offset: -3px; color: var(--text-2); font-style: italic; }
 
 /* ---- live ---- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }

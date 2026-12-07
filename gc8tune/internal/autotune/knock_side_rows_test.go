@@ -199,7 +199,7 @@ func TestTheIgnitionAnalysisStillSetsAsideTheRowsOfASecondSource(t *testing.T) {
 	cal := model.Bind(f)
 	base := cal.Table(model.SparkBase)
 	c := quietCell(base)
-	c[logdata.Lambda] = konst(1)
+	c[logdata.Lambda] = konst(0.8) // the wideband, on the commanded mixture
 	asLogged := handLog("drive", 600, c)
 	p, err := Knock(cal, ref, []*logdata.Log{asLogged}, restoring())
 	if err != nil {

@@ -110,7 +110,10 @@ read the reference and are not marked.
   `TestAResultThatDoesNotReadTheReferenceStandsWhenItChanges`,
   `TestAResultSaysEveryReasonItIsNoLongerAccepted`
   (`result_reference_test.go`). The review's test is in the suite as
-  received.
+  received, except for its log: since the fix of 2.1 to 2.3 timing is given
+  back only on a cell whose rows hold the readings that could speak against
+  it, and the log was given them (the front oxygen sensor, the manifold
+  pressure and the boost target), with a comment that begins "Changed here:".
 
 **1.4.** The review asked that such a file may be inspected and that
 proposals and export be disabled for it. That is what happens, and edits are
@@ -138,9 +141,9 @@ what the code does.
 
 | # | Finding | Test of the review | State |
 |---|---|---|---|
-| 2.1 | The boost analysis raises wastegate duty where the same rows show knock retard and a mixture leaner than commanded | `TestIndependentBoostIgnoresMeasuredKnockAndLean` | open |
-| 2.2 | Timing is restored where the same rows show a mixture leaner than commanded and boost over its target | `TestIndependentRestoreDespiteLeanOverboost` | open |
-| 2.3 | Timing is restored although the tune has knock learning switched off (the same result warns about it) | `TestIndependentKnockProtectionDisabled` | open |
+| 2.1 | The boost analysis raises wastegate duty where the same rows show knock retard and a mixture leaner than commanded | `TestIndependentBoostIgnoresMeasuredKnockAndLean` | **fixed** in `ITEM2HASH` |
+| 2.2 | Timing is restored where the same rows show a mixture leaner than commanded and boost over its target | `TestIndependentRestoreDespiteLeanOverboost` | **fixed** in `ITEM2HASH` |
+| 2.3 | Timing is restored although the tune has knock learning switched off (the same result warns about it) | `TestIndependentKnockProtectionDisabled` | **fixed** in `ITEM2HASH` |
 | 2.4 | Fuel is removed from a cell while the same result reports that the two oxygen sensors disagree | `TestReviewFuelHoldsWhereOxygenSensorsDisagree` | open |
 | 2.5 | A column named after a factory air/fuel sensor is taken for a wideband and supports removing fuel | `TestAuditFactoryAFSensorCannotAuthorizeOpenLoopFuelRemoval` | open |
 | 2.6 | Rows of a cell with moving throttle and no long-term trim do not stop fuel from being removed there (the review lists it as a case to look at separately) | `TestReviewFuelMissingTrimOnTransientStillProtectsCell` | open |
@@ -149,6 +152,70 @@ what the code does.
 The review also asks that the rule for each direction (more timing, more
 duty, less fuel, less airflow under load) be written once and used by all
 four analyses, and that a change that is held stays visible with the reason.
+
+**2.1 to 2.3, what was wrong and what was done.** The boost analysis held
+duty back only where boost had overshot its target, and the ignition
+analysis gave timing back on cells where the same rows read lean or over the
+boost target, and on a tune with knock learning switched off. The rule for
+the two directions that ask more of the engine is now written once, in
+`internal/autotune/against.go`, and used by both analyses. More duty and
+more timing are held where a row of the logs shows knock retard or learned
+retard, a mixture the fuelling check counts as lean under load, boost more
+than the on-target window above its target, or boost close to the fuel-cut
+limit. They are held as well where a row on which the engine ran cannot rule
+these out: it lacks a knock retard reading, a reading of the mixture, a
+usable manifold pressure, or, with boost, a logged boost target. A target
+worked out from the tune does not count for that, and a reading that is
+missing counts as nothing, so a change in these directions needs the logs to
+show that nothing speaks against it. Fuel and airflow taken out are named in
+the same file and are not held by it yet: that is 2.4 to 2.7.
+
+The owner gave a rule for oxygen sensors while this was worked on, and it is
+part of the fix: from 5000 rpm on only a wideband counts as a reading of the
+mixture; below that the front oxygen sensor counts as well, unless the tune
+reads that input as a wideband signal. A cell counts as read from 5000 rpm
+when the next higher engine speed breakpoint of its map lies above 5000 rpm,
+or when its row is the highest. A narrowband that reads rich in power mode
+shows that the mixture was richer than stoichiometric, not that it was as
+rich as commanded, and the reason of a change whose cell was read that way
+says so. The staged e-tuning document of the review repository
+(`review/staged-etuning.md`) goes further: it asks for a qualified wideband
+before any power-oriented change under load and says that a stock narrowband
+alone cannot establish a rich mixture. The code follows the owner's rule;
+the difference has been put to the owner.
+
+A change that is held is worked out like any other and listed with its map
+(`MapChange.Held`): the value it would have, what asked for it and each
+reading that holds it, with the log, the time, the rows and the seconds. It
+is not among the suggestions, so nothing that accepts suggestions can write
+it. The page lists held changes below each map's suggestions, marks them on
+the heat map, counts them on the cards, in the list of analyses and in the
+message after a run, and opens each reading in its log. The log is named by
+its place among the logs of the result, not by its name, which two open logs
+can share.
+
+- Tests: `against_test.go` (each reading that holds more duty and more
+  timing; lowering duty is never held; the rows held for a lean mixture are
+  the ones the fuelling check counts; a cell held for knock next to it is
+  listed; the cells the ECU reads from 5000 rpm; a narrowband and a wideband
+  from 5000 rpm), `TestBoostWithoutAWidebandRaisesNoDutyFrom5000RPM`
+  (`modules_test.go`), new promises in `random_logs_test.go` and
+  `quiet_drives_test.go`, and on the server
+  `TestAHeldDutyChangeIsListedAndNeverApplied` and
+  `TestAHeldTimingChangeIsListedAndNeverApplied` (`held_test.go`). Older
+  tests whose made-up logs held no knock retard reading, no reading of the
+  mixture or no boost target were given them: without them those logs now
+  hold every change in these two directions.
+- The review's three tests are in the suite as received
+  (`internal/autotune/review_2026_12_06_test.go`) and pass. The fourth test
+  of the same received file is finding 4.1 and comes with it. The review's
+  test of 1.3 was changed for this fix; see 1.3 above.
+- In a browser: [`checks/work_item_2.cjs`](checks/work_item_2.cjs) runs the
+  boost analysis on a clean log and on a second log of the same name with
+  knock retard and a lean wideband. 22 checks (the held change is listed,
+  counted and marked, its tooltip says what holds it, no accept button
+  offers it, "Show in the log" opens the second log, nothing is accepted, no
+  page error), all passing on the commit of the fix.
 
 ### 3. What counts as measured
 

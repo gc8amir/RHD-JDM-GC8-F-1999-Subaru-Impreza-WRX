@@ -300,7 +300,7 @@ func TestKnockRestoreNeedsEveryChannel(t *testing.T) {
 	}
 	run := func(name string, c map[string]func(i int) float64) *Proposal {
 		t.Helper()
-		p, err := Knock(cal, ref, []*logdata.Log{handLog(name, 600, c)}, restoring())
+		p, err := Knock(cal, ref, []*logdata.Log{withReadings(handLog(name, 600, c))}, restoring())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -384,7 +384,7 @@ func TestNothingIsRestoredWhileATickedLogCannotBeUsed(t *testing.T) {
 		}
 	}
 	// A minute of quiet, warm running on a cell 2° below the reference.
-	complete := handLog("complete", 600, cols())
+	complete := withReadings(handLog("complete", 600, cols()))
 	p, err := Knock(cal, ref, []*logdata.Log{complete}, restoring())
 	if err != nil {
 		t.Fatal(err)
@@ -417,7 +417,7 @@ func TestNothingIsRestoredWhileATickedLogCannotBeUsed(t *testing.T) {
 		{"has no engine speed column", without(logdata.RPM)},
 		{"has its engine speed column empty on every row", empty(logdata.RPM)},
 	} {
-		other := handLog("other drive", 600, tc.cols)
+		other := withReadings(handLog("other drive", 600, tc.cols))
 		p, err := Knock(cal, ref, []*logdata.Log{complete, other}, restoring())
 		if err != nil {
 			t.Fatalf("a quiet log and one that %s: %v", tc.what, err)
@@ -439,7 +439,7 @@ func TestNothingIsRestoredWhileATickedLogCannotBeUsed(t *testing.T) {
 // minute to have timing restored at a load the engine never reached.
 func TestKnockRestoresOnlyTheNearestCell(t *testing.T) {
 	quiet := func(n int, rpm, load func(i int) float64) *logdata.Log {
-		return handLog("cruise", n, map[string]func(i int) float64{
+		return withReadings(handLog("cruise", n, map[string]func(i int) float64{
 			logdata.RPM:       rpm,
 			logdata.Load:      load,
 			logdata.TPS:       konst(30),
@@ -447,7 +447,7 @@ func TestKnockRestoresOnlyTheNearestCell(t *testing.T) {
 			logdata.Knock:     konst(0),
 			logdata.FineKnock: konst(0),
 			logdata.IAM:       konst(1),
-		})
+		}))
 	}
 
 	// Only the cells from 1.3 g/rev up run less timing than the reference;
@@ -555,7 +555,7 @@ func TestKnockRestoreDoesNotDependOnCellOrder(t *testing.T) {
 		return m
 	}
 
-	p, err := Knock(cal, ref, []*logdata.Log{handLog("two cells", 600, cols(konst(0)))}, restoring())
+	p, err := Knock(cal, ref, []*logdata.Log{withReadings(handLog("two cells", 600, cols(konst(0))))}, restoring())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,12 +565,12 @@ func TestKnockRestoreDoesNotDependOnCellOrder(t *testing.T) {
 
 	// The second cell knocks hard once: it loses timing, and its neighbour
 	// is not given any.
-	p, err = Knock(cal, ref, []*logdata.Log{handLog("second cell knocks", 600, cols(func(i int) float64 {
+	p, err = Knock(cal, ref, []*logdata.Log{withReadings(handLog("second cell knocks", 600, cols(func(i int) float64 {
 		if i >= 450 && i < 500 {
 			return -4.2
 		}
 		return 0
-	}))}, restoring())
+	})))}, restoring())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,13 +868,13 @@ func TestKnockRestoreNeedsRealTimes(t *testing.T) {
 	const ra, ca, rb, cb = 5, 4, 12, 12
 	build := func(header string, stamp func(i int) string) *logdata.Log {
 		var b bytes.Buffer
-		b.WriteString(header + "Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+		b.WriteString(header + "Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM,Front O2 Sensor #1 (V),Manifold Absolute Pressure (kPa)\r\n")
 		for i := 0; i < 200; i++ {
 			rpm, load := base.Y[ra], base.X[ca]
 			if i >= 100 && i < 104 { // 0.4 s on another cell
 				rpm, load = base.Y[rb], base.X[cb]
 			}
-			fmt.Fprintf(&b, "%s%.0f,%.3f,40,90,0,0,1\r\n", stamp(i), rpm, load)
+			fmt.Fprintf(&b, "%s%.0f,%.3f,40,90,0,0,1,0.45,95\r\n", stamp(i), rpm, load)
 		}
 		l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
 		if err != nil {

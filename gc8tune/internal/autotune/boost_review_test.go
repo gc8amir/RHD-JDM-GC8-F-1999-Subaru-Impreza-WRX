@@ -31,6 +31,27 @@ func boostDrive(name string, rs []boostRow, withInteg bool) *logdata.Log {
 	return handLog(name, len(rs), cols)
 }
 
+// calmDrive is boostDrive with a knock retard channel that reads zero on
+// every row and a wideband that reads the commanded mixture, with the load
+// to judge it by. Duty is raised only on cells where the logs rule out knock
+// and a lean mixture, so a drive that is to raise duty needs them.
+func calmDrive(name string, rs []boostRow, withInteg bool) *logdata.Log {
+	l := boostDrive(name, rs, withInteg)
+	n := len(rs)
+	fill := func(v float64) []float64 {
+		d := make([]float64, n)
+		for i := range d {
+			d[i] = v
+		}
+		return d
+	}
+	l.Add(&logdata.Channel{Name: "Knock correction", Key: logdata.Knock, Units: "°", SrcUnits: "°", Data: make([]float64, n)})
+	l.Add(&logdata.Channel{Name: "Engine load", Key: logdata.Load, Units: "g/rev", SrcUnits: "g/rev", Data: fill(2)})
+	l.Add(&logdata.Channel{Name: "Lambda target", Key: logdata.LambdaTarget, Units: "λ", SrcUnits: "λ", Data: fill(0.8)})
+	l.Add(&logdata.Channel{Name: "Wideband", Key: logdata.Lambda, Units: "λ", SrcUnits: "λ", Data: fill(0.8)})
+	return l
+}
+
 // offBoost is a stretch off the throttle; it separates two pulls.
 func offBoost(n int) []boostRow {
 	rs := make([]boostRow, n)
@@ -119,7 +140,7 @@ func TestBoostHoldsDutyWhereverBoostWasOverTarget(t *testing.T) {
 	rs = append(rs, offBoost(10)...)
 
 	opt := DefaultBoostOptions()
-	p, err := Boost(cal, []*logdata.Log{boostDrive("two pulls", rs, true)}, opt)
+	p, err := Boost(cal, []*logdata.Log{calmDrive("two pulls", rs, true)}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +178,7 @@ func TestBoostHoldDoesNotDependOnTheReportingThreshold(t *testing.T) {
 	for _, report := range []float64{10, 30, 50} {
 		opt := DefaultBoostOptions()
 		opt.Overshoot = report
-		p, err := Boost(cal, []*logdata.Log{boostDrive("overshoot, then under", rs, true)}, opt)
+		p, err := Boost(cal, []*logdata.Log{calmDrive("overshoot, then under", rs, true)}, opt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +197,7 @@ func TestBoostHoldDoesNotDependOnTheReportingThreshold(t *testing.T) {
 
 	// The same running without the overshoot: the cell gains duty.
 	rs = append(offBoost(10), steady(cal, 60, 4800, -2, 5)...)
-	p, err := Boost(cal, []*logdata.Log{boostDrive("under target", rs, true)}, DefaultBoostOptions())
+	p, err := Boost(cal, []*logdata.Log{calmDrive("under target", rs, true)}, DefaultBoostOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +216,7 @@ func TestBoostOneImpossibleSampleDoesNotDecide(t *testing.T) {
 	}
 	run := func(rs []boostRow) *Proposal {
 		t.Helper()
-		p, err := Boost(cal, []*logdata.Log{boostDrive("steady", rs, true)}, DefaultBoostOptions())
+		p, err := Boost(cal, []*logdata.Log{calmDrive("steady", rs, true)}, DefaultBoostOptions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -302,7 +323,7 @@ func TestBoostPerPassLimitHoldsAfterRounding(t *testing.T) {
 		opt := DefaultBoostOptions()
 		opt.MaxRaise, opt.MaxLower, opt.Gain = tc.raise, tc.lower, 1
 		rs := append(append(offBoost(5), steady(cal, 60, 4000, 0, tc.integ)...), offBoost(5)...)
-		p, err := Boost(cal, []*logdata.Log{boostDrive("steady", rs, true)}, opt)
+		p, err := Boost(cal, []*logdata.Log{calmDrive("steady", rs, true)}, opt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -331,7 +352,7 @@ func TestBoostPerPassLimitHoldsAfterRounding(t *testing.T) {
 	opt := DefaultBoostOptions()
 	opt.Gain = 0.03
 	rs := append(append(offBoost(5), steady(cal, 60, 4000, 0, +1.2)...), offBoost(5)...)
-	p, err := Boost(cal, []*logdata.Log{boostDrive("small step", rs, true)}, opt)
+	p, err := Boost(cal, []*logdata.Log{calmDrive("small step", rs, true)}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +365,7 @@ func TestBoostPerPassLimitHoldsAfterRounding(t *testing.T) {
 	// Nothing applied: no cell may change, whatever rounding would do.
 	opt = DefaultBoostOptions()
 	opt.Gain = 0
-	p, err = Boost(cal, []*logdata.Log{boostDrive("share of zero", rs, true)}, opt)
+	p, err = Boost(cal, []*logdata.Log{calmDrive("share of zero", rs, true)}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}

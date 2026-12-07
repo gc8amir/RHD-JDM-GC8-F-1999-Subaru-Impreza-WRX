@@ -38,6 +38,17 @@ func DefaultFuelOptions() FuelOptions {
 // and (only when asked) a correction to the fuel load compensation map is
 // suggested.
 func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, error) {
+	return fuel(cal, logs, opt, nil)
+}
+
+// fuel is Fuel with a listener. seen, when given, is told of every sample
+// that counts here as a lean mixture under load: a wideband reading that
+// counts towards "Leaner than commanded under load" or its counterpart
+// without the commanded mixture, one that is too lean to size anything
+// from (unless it is the reading of a moment as power mode starts or
+// ends), and the front oxygen sensor not reading rich in power mode. The
+// other analyses hold their changes by these rows: see against.go.
+func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark)) (*Proposal, error) {
 	lim := opt.limit()
 	p := &Proposal{Module: "fuel", Title: "Fuelling check", Options: opt}
 	lim.report(p)
@@ -146,7 +157,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 	mafLimit, hasLimit := cal.Scalar(model.MAFLimit)
 
 	var side sideRows
-	for _, full := range logs {
+	for logN, full := range logs {
 		// Rows that hold no engine channel are set aside; the wideband is
 		// read from the whole log by time further down.
 		l, rows := side.engine(p, full)
@@ -242,6 +253,14 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 				continue
 			}
 			dt := pr.dt[i]
+			// tell passes a sample that counts as lean on to the listener:
+			// by is how far lean the wideband read, in percent, or the
+			// voltage of the front sensor.
+			tell := func(by float64, front bool) {
+				if seen != nil {
+					seen(mark{sign: sLean, log: full.Name, logN: logN, time: l.Time[i], dt: dt, rpm: rpm[i], load: load[i], tps: at(tps, i), volts: at(volts, i), air: at(air, i), by: by, front: front})
+				}
+			}
 			rpmMax = math.Max(rpmMax, rpm[i])
 			if v := at(ect, i); !nan(v) {
 				ectMax = math.Max(ectMax, v)
@@ -338,6 +357,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 							wbLean += dt
 							note(&wbWorst, w, onEdge)
 						}
+						tell(w.err, false)
 					}
 					// Lean for a while: the cells in question are not ones
 					// to take fuel out of, whatever their other samples
@@ -359,6 +379,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 						mark(veryLean)
 						vlSecs += dt
 						note(&vlWorst, w, onEdge)
+						tell(w.err, false)
 					case onEdge:
 						// The reading of a moment as power mode starts or
 						// ends: the mixture of the state next to it.
@@ -366,6 +387,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 						mark(veryLean)
 						vlBrief += dt
 						worse(&vlBriefWorst, w)
+						tell(w.err, false)
 					}
 				})
 			}
@@ -385,6 +407,9 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 						if o2[i] < oddWorstV {
 							oddWorstV, oddRPM, oddLoad, oddLam = o2[i], rpm[i], load[i], lamHi[i]
 						}
+						// One of the two sensors is wrong, and it may be
+						// the wideband.
+						tell(o2[i], true)
 					}
 				} else {
 					oddRun = 0
@@ -394,6 +419,7 @@ func Fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions) (*Proposal, erro
 						if o2[i] < leanWorstV {
 							leanWorstV, leanRPM, leanLoad, leanLog, leanTime = o2[i], rpm[i], load[i], l.Name, l.Time[i]
 						}
+						tell(o2[i], true)
 					}
 				}
 			} else {

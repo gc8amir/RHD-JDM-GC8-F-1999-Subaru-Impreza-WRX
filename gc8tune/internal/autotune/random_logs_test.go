@@ -276,9 +276,12 @@ func (pr *promises) knock(round int, logs []*logdata.Log, ko KnockOptions, tr *t
 	rb, rl := pr.ref.Table(model.SparkBase), pr.ref.Table(model.SparkLearned)
 	var quiet [][]float64
 	var retard [][]bool
+	var unread [][]string
 	spoiled := ""
 	if tr != nil {
 		quiet, retard, spoiled = tr.quietSeconds(ko.MinECT), tr.retardCells(), tr.spoiled()
+		spark := pr.cal.Table(model.SparkBase)
+		unread = tr.unread(spark.Y, spark.X, func(s stretch) float64 { return s.load }, DefaultBoostOptions().MinTPS)
 	}
 	type key struct{ r, c int }
 	removed := map[key]float64{}
@@ -325,6 +328,9 @@ func (pr *promises) knock(round int, logs []*logdata.Log, ko KnockOptions, tr *t
 			if spoiled != "" {
 				pr.broken("Knock restores timing from logs that rule it out", "round %d %s[%d][%d]: in one of the logs %s", round, mc.MapID, c.Row, c.Col, spoiled)
 			}
+			if mc.MapID == model.SparkBase && unread[c.Row][c.Col] != "" {
+				pr.broken("Knock restores timing on a cell where a reading is missing", "round %d %s[%d][%d]: %s", round, mc.MapID, c.Row, c.Col, unread[c.Row][c.Col])
+			}
 			if quiet[c.Row][c.Col] < ko.AdvanceTime-1e-6 {
 				pr.broken("Knock restores timing without the knock-free running asked for", "round %d %s[%d][%d]: the engine ran %.1f s nearest to this cell warm and without retard, and %.1f s are asked for", round, mc.MapID, c.Row, c.Col, quiet[c.Row][c.Col], ko.AdvanceTime)
 			}
@@ -350,6 +356,9 @@ func (pr *promises) knock(round int, logs []*logdata.Log, ko KnockOptions, tr *t
 		}
 		pr.reach["ignition: rounds in which a defect in a log ruled out restoring"]++
 	}
+	if findingText(p, "Timing not restored where a reading was missing") != "" {
+		pr.reach["ignition: rounds in which a reading that is missing kept timing from being restored"]++
+	}
 }
 
 func (pr *promises) boost(round int, logs []*logdata.Log, bo BoostOptions, tr *truth) {
@@ -358,10 +367,14 @@ func (pr *promises) boost(round int, logs []*logdata.Log, bo BoostOptions, tr *t
 		return
 	}
 	wmax := pr.cal.Table(model.WGMax)
-	var overshot []bool
+	var overshot, retardAt []bool
 	var onTarget [][]bool
+	var unread [][]string
 	if tr != nil {
 		overshot, onTarget = tr.overshot(bo.MinTPS), tr.onTarget(bo.MinTPS)
+		wg := pr.cal.Table(model.WGBase)
+		retardAt = tr.retardRows(wg.Y)
+		unread = tr.unread(wg.Y, wg.X, func(s stretch) float64 { return s.tps }, bo.MinTPS)
 	}
 	ev := p.Maps[0].Evidence
 	for _, c := range p.Maps[0].Cells {
@@ -390,9 +403,24 @@ func (pr *promises) boost(round int, logs []*logdata.Log, bo BoostOptions, tr *t
 		if overshot != nil && overshot[c.Row] {
 			pr.broken("Boost adds duty at an engine speed where boost overshot", "round %d cell %d,%d: %+.2f %% duty", round, c.Row, c.Col, d)
 		}
+		if retardAt != nil && retardAt[c.Row] {
+			pr.broken("Boost adds duty at an engine speed where retard was logged", "round %d cell %d,%d: %+.2f %% duty (%s)", round, c.Row, c.Col, d, c.Reason)
+		}
+		if unread != nil && unread[c.Row][c.Col] != "" {
+			pr.broken("Boost adds duty on a cell where a reading is missing", "round %d cell %d,%d: %+.2f %% duty; %s", round, c.Row, c.Col, d, unread[c.Row][c.Col])
+		}
+		if tr != nil && strings.Contains(tr.spoiled(), "multiplier dropped") {
+			pr.broken("Boost adds duty after the advance multiplier dropped", "round %d cell %d,%d: %+.2f %% duty", round, c.Row, c.Col, d)
+		}
 	}
 	if findingText(p, "Duty not raised where boost overshot") != "" {
 		pr.reach["boost: rounds in which an overshoot kept duty from being raised"]++
+	}
+	if findingText(p, "Duty not raised where the engine was at a limit") != "" {
+		pr.reach["boost: rounds in which knock or a lean mixture kept duty from being raised"]++
+	}
+	if findingText(p, "Duty not raised where a reading was missing") != "" {
+		pr.reach["boost: rounds in which a reading that is missing kept duty from being raised"]++
 	}
 }
 

@@ -29,7 +29,7 @@ func TestNothingIsRestoredWhileRetardOfUnknownOriginIsInTheLogs(t *testing.T) {
 		build func(knock bool) *logdata.Log
 	}
 	cols := func(n int, boost func(i int) bool, retard func(i int) float64) *logdata.Log {
-		return handLog("drive", n, map[string]func(i int) float64{
+		return withReadings(handLog("drive", n, map[string]func(i int) float64{
 			logdata.RPM: func(i int) float64 {
 				if boost(i) {
 					return base.Y[row]
@@ -47,7 +47,7 @@ func TestNothingIsRestoredWhileRetardOfUnknownOriginIsInTheLogs(t *testing.T) {
 			logdata.Knock:     retard,
 			logdata.FineKnock: konst(0),
 			logdata.IAM:       konst(1),
-		})
+		}))
 	}
 	for _, d := range []drive{
 		{"retard in place when the recording begins", func(knock bool) *logdata.Log {

@@ -8,9 +8,9 @@ const MODULES = [
   { id: 'maf', title: 'MAF sensor calibration', short: 'Fuel trims show where the airflow reading is off.',
     about: 'In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. This analysis collects the trims per cell of the MAF calibration, using only warm, steady running, and suggests a corrected curve. With a wideband channel in the log it can also use power-mode running.' },
   { id: 'knock', title: 'Ignition timing', short: 'Takes timing out where the ECU had to pull it for knock.',
-    about: 'Every time the ECU steps its knock correction, the operating point is noted. Where knock repeats, or is deep, the analysis suggests removing that timing from the map so the ECU does not have to. It only removes timing unless you switch on restoring towards the reference, which needs long knock-free running on a cell.' },
+    about: 'Every time the ECU steps its knock correction, the operating point is noted. Where knock repeats, or is deep, the analysis suggests removing that timing from the map so the ECU does not have to. It only removes timing unless you switch on restoring towards the reference, which needs long knock-free running on a cell. Timing is not given back where the logs show a lean mixture or boost over target on the cell, or lack a reading that could; such cells are listed as held.' },
   { id: 'boost', title: 'Boost control', short: 'Moves the wastegate base duty to where the ECU ended up.',
-    about: 'While holding boost on target the ECU adds a correction to the base wastegate duty. A correction that keeps pointing the same way means the base table is off there. The analysis suggests moving the table by a share of that correction, lowering more readily than raising, and reports overshoot and boost close to the fuel-cut limit.' },
+    about: 'While holding boost on target the ECU adds a correction to the base wastegate duty. A correction that keeps pointing the same way means the base table is off there. The analysis suggests moving the table by a share of that correction, lowering more readily than raising, and reports overshoot and boost close to the fuel-cut limit. Duty is not raised where the logs show knock, a lean mixture, overshoot or boost close to the fuel cut at that engine speed, or lack a reading that could; such cells are listed as held.' },
   { id: 'fuel', title: 'Fuelling check', short: 'Looks for lean running under load and parts at their limit.',
     about: 'With the stock narrow-band sensor the mixture in power mode cannot be measured, only checked for reading rich. The analysis reports lean readings under load, injectors near full duty, the MAF sensor near the end of its range and trims at their limits. With a wideband channel it compares measured with commanded lambda cell by cell, and suggests corrections only if you switch that on.' },
 ];
@@ -43,13 +43,13 @@ const OPTIONS = {
     step: N('Step of a change (°)', 'The published maps only hold whole degrees.', 0.5),
     target: { label: 'Take the timing from', help: 'Automatic takes it from the learned advance first, then from the base map.', choices: [['auto', 'automatic'], ['learned', 'learned advance map'], ['base', 'base map']] },
     mirrorB: B('Keep the map copies identical', 'Repeats each change in the B and traction-control copies where they held the same value.'),
-    advance: B('Restore timing towards the reference', 'Only where long knock-free running was logged, and never past the reference. Needs a reference tune.'),
+    advance: B('Restore timing towards the reference', 'Only where long knock-free running was logged, and never past the reference. Needs a reference tune. Not on a cell where the logs show a lean mixture or boost over target, or lack a reading that could (from 5000 rpm on, a wideband).'),
     advanceStep: N('Timing restored per pass (°)', '', 0.5),
     advanceTime: N('Knock-free running needed (s)', 'On the cell, warm, before any timing is restored.', 0.5),
     minEct: N('Counts as warm from (°C)', 'Colder running is not evidence of a knock-free cell.', 1),
   },
   boost: {
-    minTps: N('Judge above throttle (%)', '', 1),
+    minTps: N('Judge above throttle (%)', 'Boost at this throttle or more is judged against its target. Duty is not raised on a cell where such boost was logged without the boost target.', 1),
     nearTarget: N('On target within (kPa)', 'Only running this close to the target is used for the duty table. Boost further above the target than this, at any moment, keeps duty from being raised at that engine speed.', 0.5),
     maxRate: N('Pressure transient above (kPa/s)', '', 1),
     minWeight: N('Samples needed on a cell', '', 1),
@@ -58,7 +58,7 @@ const OPTIONS = {
     maxLower: N('Largest reduction per pass (% duty)', '', 0.5),
     maxRaise: N('Largest increase per pass (% duty)', 'Smaller than the reduction on purpose: more duty means more boost.', 0.5),
     overshoot: N('Report overshoot above (kPa)', 'For the report only. Whether duty may be raised does not depend on it.', 1),
-    limitGap: N('Warn within this of fuel cut (kPa)', '', 1),
+    limitGap: N('Warn within this of fuel cut (kPa)', 'Boost this close to the fuel-cut limit is reported and keeps duty from being raised at that engine speed.', 1),
   },
   fuel: {
     correct: B('Suggest corrections from wideband data', 'Off: the analysis only reports. Needs a wideband lambda channel in the log.'),
@@ -189,7 +189,8 @@ export default {
         shownRev = r.state.draft.rev;
         app.setState(r.state);
         const n = view.pending;
-        app.toast(n ? 'ok' : 'info', n ? `${view.proposal.title}: ${plural(n, 'suggestion')}.` : `${view.proposal.title}: nothing to change.`);
+        const held = heldCount();
+        app.toast(n ? 'ok' : 'info', (n ? `${view.proposal.title}: ${plural(n, 'suggestion')}` : `${view.proposal.title}: nothing to change`) + (held ? `; ${plural(held, 'change')} held (listed with the map).` : '.'));
       }
       drawSide();
       drawMain();
@@ -231,6 +232,7 @@ export default {
           if (p.applied) bits.push(`${p.applied} accepted`);
           if (p.conflict) bits.push(`${p.conflict} in conflict`);
           if (!bits.length) bits.push('nothing to change');
+          if (p.held) bits.push(`${p.held} held`);
           status = h('span', { class: 's' }, p.danger ? [icon('danger'), ' '] : p.warn ? [icon('warn'), ' '] : null, bits.join(', '));
           // A log this result was worked out from was read again since, or
           // the reference it read is not the one that is open now. The
@@ -311,13 +313,16 @@ export default {
       return out;
     }
 
-    function evidenceTip(mc, mv, r, c, cell) {
+    function evidenceTip(mc, mv, r, c, cell, held) {
       const ev = mc.evidence && mc.evidence[r] ? mc.evidence[r][c] : null;
       const rows = [];
       const u = mv && mv.info.units ? ' ' + mv.info.units : '';
       if (cell) {
         rows.push({ key: seriesKey(TUNES.current.color, TUNES.current.shape, false), value: fmtSig(cell.old, 5) + u, name: 'Current' });
         rows.push({ key: seriesKey(TUNES.draft.color, TUNES.draft.shape, false), value: fmtSig(cell.new, 5) + u, name: `Suggested (${signed(cell.new - cell.old, mv ? mv.dec : 2)})` });
+      } else if (held) {
+        rows.push({ key: seriesKey(TUNES.current.color, TUNES.current.shape, false), value: fmtSig(held.old, 5) + u, name: 'Current' });
+        rows.push({ value: fmtSig(held.wanted, 5) + u, name: `Held, would be (${signed(held.wanted - held.old, mv ? mv.dec : 2)})` });
       }
       if (ev && ev.weight > 0) {
         rows.push({ value: fmtSig(ev.mean, 3), name: 'mean ' + mc.quantity.split(',')[0] });
@@ -327,14 +332,16 @@ export default {
       } else rows.push({ value: 'none', name: 'log data on this cell' });
       const box = tipRows(where(mv, r, c), rows);
       if (cell) box.append(h('div', { class: 't-head', style: { marginTop: '4px' }, text: cell.reason + (stateOf(mc, r, c) === 'applied' ? ' — accepted' : stateOf(mc, r, c) === 'conflict' ? ' — the draft already holds a different value here' : '') }));
+      else if (held) box.append(h('div', { class: 't-head', style: { marginTop: '4px' }, text: 'Not suggested, held by: ' + held.why.map((w) => w.what).join('; ') + '. Listed under the map.' }));
       return box;
     }
 
     function heat(mc, mv) {
-      const mode = mem.heat[mc.mapId] || (mc.cells.length ? 'change' : 'mean');
+      const mode = mem.heat[mc.mapId] || (mc.cells.length || (mc.held || []).length ? 'change' : 'mean');
       const rows = mc.evidence.length;
       const cols = rows ? mc.evidence[0].length : 0;
       const byPos = new Map(mc.cells.map((c) => [`${c.row},${c.col}`, c]));
+      const heldPos = new Map((mc.held || []).map((x) => [`${x.row},${x.col}`, x]));
       const lo = cssVar('--seq-lo');
       const hi = cssVar('--seq-hi');
       const mid = cssVar('--div-mid');
@@ -362,8 +369,10 @@ export default {
           const st = cell ? stateOf(mc, r, c) : '';
           let text = '';
           let rgb = null;
+          const held = cell ? null : heldPos.get(`${r},${c}`);
           if (mode === 'change') {
             if (cell) { const d = cell.new - cell.old; text = signed(d, mv ? mv.dec : 1); rgb = div(scale ? d / scale : 0); }
+            else if (held) text = 'held';
           } else if (mode === 'mean') {
             if (ev.weight > 0) { text = fmtSig(ev.mean, 2); rgb = div(scale ? ev.mean / scale : 0); }
           } else if (mode === 'seconds') {
@@ -371,6 +380,10 @@ export default {
           } else if (ev.events) { text = String(Math.round(ev.events)); rgb = mix(lo, hi, scale ? ev.events / scale : 0); }
           const td = h('td', { data: { r, c }, text: (st === 'applied' ? '✓ ' : st === 'conflict' ? '! ' : '') + text });
           if (rgb) { td.style.background = rgbCss(rgb); td.style.color = inkOn(rgb); }
+          if (held) {
+            td.classList.add('held');
+            td.setAttribute('aria-label', `${where(mv, r, c)}: held, would go from ${held.old} to ${held.wanted}`);
+          }
           if (cell) {
             td.classList.add('pick');
             if (st === 'applied') td.classList.add('applied');
@@ -400,7 +413,7 @@ export default {
         if (!td) { hideTip(); return; }
         const r = Number(td.dataset.r);
         const c = Number(td.dataset.c);
-        showTip(e.clientX, e.clientY, evidenceTip(mc, mv, r, c, byPos.get(`${r},${c}`)));
+        showTip(e.clientX, e.clientY, evidenceTip(mc, mv, r, c, byPos.get(`${r},${c}`), heldPos.get(`${r},${c}`)));
       });
       t.addEventListener('pointerleave', hideTip);
       const modes = [['change', 'suggested change'], ['mean', 'measured mean'], ['seconds', 'seconds of data']];
@@ -412,7 +425,7 @@ export default {
         h('div', { class: 'row small', style: { margin: '6px 0' } }, h('span', { class: 'muted', text: 'Cells show' }),
           h('span', { class: 'seg' }, modes.map(([id, label]) => h('button', { 'aria-pressed': String(mode === id), text: label, on: { click: () => { mem.heat[mc.mapId] = id; drawMain(); } } }))),
           legend,
-          h('span', { class: 'muted', text: mode === 'change' ? 'Click a cell to pick it. ✓ accepted, ! the draft holds another value.' : mc.quantity })),
+          h('span', { class: 'muted', text: mode === 'change' ? 'Click a cell to pick it. ✓ accepted, ! the draft holds another value' + (heldPos.size ? ', “held”: the data asks for a change that the logs speak against or cannot rule out (listed under the map).' : '.') : mc.quantity })),
         h('div', { class: 'gridwrap' }, t));
     }
 
@@ -469,6 +482,50 @@ export default {
           h('tbody', null, rows))));
     }
 
+    // heldCount is the number of changes of the result on the screen that
+    // are held.
+    function heldCount() {
+      return view ? view.proposal.maps.reduce((n, mc) => n + (mc.held || []).length, 0) : 0;
+    }
+
+    // showInLog opens the log viewer on a log at a time.
+    function showInLog(id, t) {
+      (app.memory.logs || (app.memory.logs = { id: 0, measured: null, projected: new Set(['spark', 'fuel', 'boostTarget']) })).focus = { id, t };
+      app.go('logs', String(id));
+    }
+
+    // The changes the data of a cell asks for that are held, because the
+    // logs speak against them or cannot rule out what would. They are there
+    // to be read: the program does not apply them, and nothing here accepts
+    // them.
+    function heldTable(mc, mv) {
+      const dec = mv ? mv.dec : 2;
+      const from = view.from || [];
+      const secs = (s) => (s < 10 ? s.toFixed(1) + ' s' : fmtDuration(s));
+      const source = (w) => {
+        if (!w.log) return null;
+        // The log is named by its place among the logs of this result, not
+        // by its name, which two open logs can share.
+        const l = from[w.logN];
+        const span = w.to > w.from ? `, the rows from ${fmtTime(w.from)} to ${fmtTime(w.to)}` : '';
+        const much = w.secs > 0 ? ` (${secs(w.secs)} on this cell${w.logs > 1 ? ` in ${w.logs} logs` : ''})` : '';
+        return h('div', { class: 'small muted' }, `${w.log}, at ${fmtTime(w.at)}${span}${much} `,
+          l && l.id ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => showInLog(l.id, w.at) } }) : null);
+      };
+      const rows = mc.held.map((x) => h('tr', null,
+        h('td', { text: where(mv, x.row, x.col) }),
+        h('td', { class: 'num', text: x.old.toFixed(dec) }),
+        h('td', { class: 'num', text: x.wanted.toFixed(dec) }),
+        h('td', { class: 'num', text: signed(x.wanted - x.old, dec) }),
+        h('td', { text: x.reason }),
+        h('td', null, x.why.map((w) => h('div', { style: { marginBottom: '4px' } }, h('div', { text: w.what }), source(w))))));
+      return h('details', { class: 'acc', open: mc.held.length <= 8 },
+        h('summary', null, h('span', { text: `${plural(mc.held.length, 'held change')}: asked for by the data, not suggested because of what the logs show or lack` })),
+        h('div', { style: { maxHeight: '360px', overflow: 'auto' } }, h('table', { class: 'data left' },
+          h('thead', null, h('tr', null, h('th', { text: 'Cell' }), h('th', { text: 'Current' }), h('th', { text: 'Would be' }), h('th', { text: 'Change' }), h('th', { text: 'Asked for by' }), h('th', { text: 'Held by' }))),
+          h('tbody', null, rows))));
+    }
+
     function mapSection(mc) {
       const mv = mapViews[mc.mapId];
       const name = view.names[mc.mapId] || mc.mapId;
@@ -485,16 +542,17 @@ export default {
       // A log this result was worked out from was read again since: nothing
       // of it is accepted. The Result card says why.
       const old = !!view.outdated;
+      const held = (mc.held || []).length;
       const card = h('div', { class: 'card' },
         h('div', { class: 'row' }, h('h3', { text: name }),
-          h('span', { class: 'chip', text: [pending.length ? `${pending.length} waiting` : '', applied ? `${applied} accepted` : '', conflict ? `${conflict} in conflict` : ''].filter(Boolean).join(' · ') || 'no suggestions' }),
+          h('span', { class: 'chip', text: [[pending.length ? `${pending.length} waiting` : '', applied ? `${applied} accepted` : '', conflict ? `${conflict} in conflict` : ''].filter(Boolean).join(' · ') || 'no suggestions', held ? `${held} held` : ''].filter(Boolean).join(' · ') }),
           h('span', { class: 'spacer' }),
           mine.length && !blocked && !old ? h('button', { class: 'primary', text: `Accept the ${plural(mine.length, 'picked cell')}`, on: { click: () => accept(withMirrors(mc, mine)) } }) : null,
           pending.length && !blocked && !old ? h('button', { text: `Accept all ${pending.length} in this map`, on: { click: () => accept(withMirrors(mc, pending)) } }) : null,
           h('button', { class: 'quiet', text: 'Open the map', on: { click: () => app.go('maps', mc.mapId) } })),
         blocked ? h('div', { class: 'notice' }, icon('warn'), h('div', { text: blocked })) : null,
         mirrors.length && !blocked && !old ? h('p', { class: 'small muted', text: `Accepting a cell here also changes the same cell in ${mirrors.map((m) => view.names[m.mapId] || m.mapId).join(' and ')}, where the copy held the same value.` }) : null);
-      if (!mc.cells.length) {
+      if (!mc.cells.length && !held) {
         // Nothing suggested here: show the evidence once, not again for a
         // map that shares it with one that does have suggestions.
         if (!mc.evidence.some((row) => row.some((e) => e.weight > 0))) return null;
@@ -503,6 +561,7 @@ export default {
       if (mv && (mv.info.rows === 1 || mv.info.cols === 1) && mv.info.rows * mv.info.cols > 1) curve(mc, mv, card);
       else if (mc.evidence.length) card.append(heat(mc, mv));
       if (mc.cells.length) card.append(cellTable(mc, mv));
+      if (held) card.append(heldTable(mc, mv));
       return card;
     }
 
@@ -544,7 +603,7 @@ export default {
               const log = logs.find((l) => l.name === e.log);
               return h('tr', null, h('td', { text: e.log }), h('td', { text: fmtTime(e.time) }), h('td', { text: Math.round(e.rpm) + ' rpm' }), h('td', { text: fmtSig(e.load, 3) + ' g/rev' }),
                 h('td', { text: '−' + num(e.depth).toFixed(1) + '°' }), h('td', { text: e.inPlace ? 'already in place' : e.apart ? 'a step back, listed where it was read' : 'a step back' }), h('td', { text: Number.isFinite(num(e.iam)) ? num(e.iam).toFixed(2) : '–' }), h('td', { text: Number.isFinite(num(e.iat)) ? Math.round(e.iat) + ' °C' : '–' }),
-                h('td', null, log ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => { (app.memory.logs || (app.memory.logs = { id: 0, measured: null, projected: new Set(['spark', 'fuel', 'boostTarget']) })).focus = { id: log.id, t: e.time }; app.go('logs', String(log.id)); } } }) : null));
+                h('td', null, log ? h('button', { class: 'small quiet', text: 'Show in the log', on: { click: () => showInLog(log.id, e.time) } }) : null));
             }))))));
       }
       return out;
@@ -599,7 +658,7 @@ export default {
         const old = !!view.outdated;
         const result = h('div', { class: 'card' },
           h('div', { class: 'row' }, h('h3', { text: 'Result' }),
-            h('span', { class: 'chip strong', text: `${view.pending} waiting · ${view.applied} accepted · ${view.conflict} in conflict` }),
+            h('span', { class: 'chip strong', text: `${view.pending} waiting · ${view.applied} accepted · ${view.conflict} in conflict` + (heldCount() ? ` · ${heldCount()} held` : '') }),
             h('span', { class: 'spacer' }),
             view.conflict && !old ? h('label', { class: 'check small', title: 'A conflict is a cell the draft has already changed to something other than the suggestion.' }, h('input', { type: 'checkbox', checked: force, on: { change: (e) => { force = e.target.checked; drawMain(); } } }), 'Overwrite conflicting cells too, this once') : null,
             pk.size ? h('button', { class: 'quiet', text: `Clear the ${plural(pk.size, 'pick')}`, on: { click: () => { pk.clear(); drawMain(); } } }) : null,

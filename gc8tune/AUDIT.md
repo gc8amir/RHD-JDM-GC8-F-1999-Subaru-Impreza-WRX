@@ -60,13 +60,13 @@ and open `http://127.0.0.1:8800/?t=word`.
 | `cmd/gc8tune` | Flags, start-up, refuses any address that is not loopback | 120 / 0 |
 | `internal/tune` | Reads and writes `.tune` files; an edit changes only the tokens it touches; never writes over an existing file | 452 / 325 |
 | `internal/jsonx` | The JSON document model under `tune` that keeps everything it does not understand | 597 / 103 |
-| `internal/defs` | The 183 map definitions of AE481 (`ae481.json`), written for this project | 540 / 266 |
+| `internal/defs` | The 183 map definitions of AE481 (`ae481.json`), written for this project | 560 / 266 |
 | `internal/model` | Tables, axes, bounds, copies of a map, how maps combine into what the ECU looks up | 415 / 428 |
 | `internal/grid` | Placing a reading on an axis, interpolation weights | 323 / 179 |
-| `internal/logdata` | CSV import: channel names, units, the time column, pauses, logs merged from two sources | 2,047 / 1,917 |
-| `internal/autotune` | The four analyses (`maf.go`, `fuel.go`, `knock.go`, `boost.go`), the limits on their settings (`limits.go`), the checks on a draft (`lint.go`), the replay of a log through a tune (`project.go`) | 6,126 / 11,666 |
+| `internal/logdata` | CSV import: channel names, units, the time column, pauses, logs merged from two sources | 2,142 / 2,153 |
+| `internal/autotune` | The four analyses (`maf.go`, `fuel.go`, `knock.go`, `boost.go`), what holds a change that asks more of the engine (`against.go`), the limits on their settings (`limits.go`), the checks on a draft (`lint.go`), the replay of a log through a tune (`project.go`) | 6,961 / 12,565 |
 | `internal/ssm` | The serial protocol of the live link: identify, read addresses, read trouble codes | 883 / 424 |
-| `internal/server` | The local web application: session, edits and undo, results of analyses, the gate in front of writing, the writer and its read-back, the live link, recordings, the log folder watcher; `web/` is the page | 5,135 / 5,813 |
+| `internal/server` | The local web application: session, edits and undo, results of analyses, the gate in front of writing, the writer and its read-back, the live link, recordings, the log folder watcher; `web/` is the page | 5,853 / 8,176 |
 | `internal/sim` | A made-up AE481-shaped tune and a simple engine, for tests and the demonstration | 893 / 220 |
 
 The documents that state the promises: `docs/user-guide.md` (how each part
@@ -116,25 +116,37 @@ finding.
 ### 3. Suggestions go the safe way, are sized within limits, and show their evidence
 
 - Code: `internal/autotune/maf.go`, `fuel.go`, `knock.go`, `boost.go`,
-  `types.go`, `limits.go`; accepted through `internal/server/auto.go` and
-  `hApply`. Tests: every `*_test.go` in `internal/autotune`, in particular
-  `random_logs_test.go`, `quiet_drives_test.go` and `wideband_random_test.go`,
-  which check the promises on generated logs.
+  `against.go` (what holds timing given back and duty raised, for both
+  analyses), `types.go`, `limits.go`; accepted through
+  `internal/server/auto.go` and `hApply`. Tests: every `*_test.go` in
+  `internal/autotune`, in particular `random_logs_test.go`,
+  `quiet_drives_test.go` and `wideband_random_test.go`, which check the
+  promises on generated logs, and `against_test.go`, which checks each
+  reading that holds a change; `internal/server/held_test.go` checks that a
+  held change is listed and never written.
 - Ignition (`Knock`): timing comes out where knock repeats or is deep.
   Giving timing back (the option "Restore timing towards the reference") is
   the dangerous direction and has a long list of conditions in both
   documents. Look for any way to get timing given back on a cell, or beside
   one, where the ticked logs show knock or cannot rule it out: two logs
   ticked, pauses, slow logs, rows without engine speed or load, a time column
-  that cannot be trusted, the edges and corners of the map, map copies.
+  that cannot be trusted, the edges and corners of the map, map copies. The
+  same goes for a lean mixture and for boost over target or near the fuel
+  cut (`against.go`), and for the line at 5000 rpm from which the front
+  oxygen sensor no longer counts (`reachesHigh`).
 - Airflow and fuelling (`MAF`, `Fuel`): a wideband that reads more than 4 %
   leaner than commanded in power mode for half a second or more is never
   used to take airflow or fuel away, holds the cells it lies on, and is
   reported. Look at the edges: exactly 4 %, exactly half a second, the start
   and end of power mode, a wideband on rows of its own (a merged log), a
   wideband logged without the commanded mixture.
-- Boost (`Boost`): no wastegate duty is added at engine speeds where boost
-  was over target.
+- Boost (`Boost`): no wastegate duty is added at an engine speed where the
+  logs show boost over target, knock, a lean mixture or boost near the fuel
+  cut, nor on a cell where a row cannot rule these out: no knock retard
+  reading, no reading of the mixture that counts there (from 5000 rpm on
+  only a wideband), no usable manifold pressure, or boost without a logged
+  target (`against.go`). Held changes are listed with the map and are never
+  among the suggestions.
 - Settings (`limits.go`): no setting, however it is typed or sent, may turn
   a correction around or lift a limit. Send values straight to
   `/api/autotune/run`.

@@ -108,7 +108,7 @@ func mixedDriveWithTipIn(every float64, knock bool) *logdata.Log {
 	for i := range l.Time {
 		l.Time[i] = tm(i)
 	}
-	return l
+	return withReadings(l)
 }
 
 // A knock step between two readings that lie far apart on the map is placed
@@ -232,7 +232,7 @@ func TestNoTimingIsRestoredOnTheCellTheEngineCameFromBeforeAKnockStep(t *testing
 			for i := range l.Time {
 				l.Time[i] = float64(i)
 			}
-			return l
+			return withReadings(l)
 		}
 		opt := restoring()
 		opt.MinLoad = tc.minLoad
@@ -613,16 +613,23 @@ func TestKnockStepAcrossACornerTakesNoTimingOutOfACellWithoutARow(t *testing.T) 
 	}
 }
 
-// quietCell is quiet, warm running on the cell at 4400 rpm and 1.94 g/rev.
+// quietCell is quiet, warm running on the cell at 4400 rpm and 1.94 g/rev,
+// with the readings that rule out knock, a lean mixture and boost above its
+// target on every row: the wideband on the commanded mixture, and boost on
+// its logged target.
 func quietCell(base *model.Table) map[string]func(i int) float64 {
 	return map[string]func(i int) float64{
-		logdata.RPM:       konst(base.Y[9]),
-		logdata.Load:      konst(base.X[9]),
-		logdata.TPS:       konst(70),
-		logdata.ECT:       konst(90),
-		logdata.Knock:     konst(0),
-		logdata.FineKnock: konst(0),
-		logdata.IAM:       konst(1),
+		logdata.RPM:          konst(base.Y[9]),
+		logdata.Load:         konst(base.X[9]),
+		logdata.TPS:          konst(70),
+		logdata.ECT:          konst(90),
+		logdata.Knock:        konst(0),
+		logdata.FineKnock:    konst(0),
+		logdata.IAM:          konst(1),
+		logdata.LambdaTarget: konst(0.8),
+		logdata.Lambda:       konst(0.8),
+		logdata.MAP:          konst(190),
+		logdata.BoostTarget:  konst(190),
 	}
 }
 

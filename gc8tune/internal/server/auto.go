@@ -50,6 +50,10 @@ type resultLog struct {
 	// for one that was read again since (also when it was closed after
 	// that), and "closed" for one that was closed without that.
 	Now string `json:"now"`
+	// ID is the log's number among the open logs while it is open as it
+	// was then, and 0 otherwise. The result names a log by its place in
+	// this list (Against.LogN), not by its name, which two logs can share.
+	ID int `json:"id,omitempty"`
 }
 
 func (s *session) viewProposal(p *autotune.Proposal) *proposalView {
@@ -217,16 +221,16 @@ func (s *session) wasReadAgain(p *autotune.Proposal, id int) bool {
 func (s *session) from(p *autotune.Proposal) []resultLog {
 	out := []resultLog{}
 	for _, u := range s.madeFrom[p] {
-		now := "closed"
+		now, id := "closed", 0
 		for _, e := range s.logs {
 			if e.ID == u.ID {
-				now = "open"
+				now, id = "open", e.ID
 			}
 		}
 		if s.wasReadAgain(p, u.ID) {
-			now = "read again"
+			now, id = "read again", 0
 		}
-		out = append(out, resultLog{Name: u.Name, Samples: u.Samples, Now: now})
+		out = append(out, resultLog{Name: u.Name, Samples: u.Samples, Now: now, ID: id})
 	}
 	return out
 }

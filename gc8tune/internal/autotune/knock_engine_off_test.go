@@ -33,13 +33,13 @@ func TestRowsWithTheEngineNotRunningAreNotRowsWithoutAReading(t *testing.T) {
 		{"the fine knock learning reads -1.4° while the engine is off", -1.4},
 	} {
 		var b bytes.Buffer
-		b.WriteString("Time,Engine Speed (rpm),Mass Airflow (g/s),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+		b.WriteString("Time,Engine Speed (rpm),Mass Airflow (g/s),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM,Front O2 Sensor #1 (V),Manifold Absolute Pressure (kPa),Target Boost (kPa)\r\n")
 		for i := 0; i < 900; i++ {
 			if i < 300 {
-				fmt.Fprintf(&b, "%.1f,0,0.00,0,90,0,%.1f,1\r\n", float64(i)*0.1, tc.fineOff)
+				fmt.Fprintf(&b, "%.1f,0,0.00,0,90,0,%.1f,1,0.00,100,0\r\n", float64(i)*0.1, tc.fineOff)
 				continue
 			}
-			fmt.Fprintf(&b, "%.1f,%.0f,%.2f,70,90,0,0,1\r\n", float64(i)*0.1, rpm, load*rpm/60)
+			fmt.Fprintf(&b, "%.1f,%.0f,%.2f,70,90,0,0,1,0.88,160,160\r\n", float64(i)*0.1, rpm, load*rpm/60)
 		}
 		l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
 		if err != nil {

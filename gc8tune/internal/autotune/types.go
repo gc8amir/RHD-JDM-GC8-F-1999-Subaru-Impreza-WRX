@@ -75,6 +75,10 @@ type MapChange struct {
 	Quantity string       `json:"quantity"` // what Evidence.Mean measures, e.g. "fuel trim %"
 	Cells    []CellChange `json:"cells"`
 	Evidence [][]Evidence `json:"evidence"` // rows × cols, same shape as the map
+	// Held lists the changes the data asks for that are not suggested,
+	// because something speaks against them: see against.go. They are not
+	// among Cells, so nothing that accepts suggestions can apply them.
+	Held []HeldChange `json:"held,omitempty"`
 }
 
 // Proposal is the output of one auto-tune module.
