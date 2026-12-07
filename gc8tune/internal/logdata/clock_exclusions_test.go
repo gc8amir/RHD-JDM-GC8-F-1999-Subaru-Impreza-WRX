@@ -2,6 +2,7 @@ package logdata
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -341,6 +342,56 @@ func TestReadClockExclusionsTakesAListWithSpacesAfterIt(t *testing.T) {
 	c, err = ReadClockExclusions([]byte(`{"formatVersion":1,"made":1e400,"by":"by","to":["x","x","x"],"files":{"` + a + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}}}`))
 	if err != nil || c.Files() != 1 || c.Rows() != 2 {
 		t.Fatalf("with a large number under another name: files %d, rows %d, error %v", c.Files(), c.Rows(), err)
+	}
+}
+
+// A name that encoding/json does not take for one the list gives is not a
+// second giving of it (Codex's review of 20:37 UTC on issue 13): a list
+// that also holds "fıles" or "fİles", with a dotless i or a capital I with
+// a dot, is read, and that name is passed over as any other name this
+// program does not read, before the list's own names or after them. Names
+// that do fill the same field, in other capitals or with a long s, are
+// still refused (TestReadClockExclusionsRefusesABrokenList).
+func TestReadClockExclusionsPassesOverANameTheReaderTakesForNoOther(t *testing.T) {
+	a := strings.Repeat("ab", 32)
+	files := `"files":{"` + a + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}}`
+	for _, name := range []string{"fıles", "fİles", "FİLES", "formatVersıon"} {
+		for _, list := range []string{
+			`{"` + name + `":{},"formatVersion":1,` + files + `}`,
+			`{"formatVersion":1,` + files + `,"` + name + `":[1,2]}`,
+		} {
+			c, err := ReadClockExclusions([]byte(list))
+			if err != nil || c.Files() != 1 || c.Rows() != 2 {
+				t.Errorf("%s: files %d, rows %d, error %v", list, c.Files(), c.Rows(), err)
+			}
+		}
+	}
+}
+
+// jsonName gives two names the same text exactly where encoding/json fills
+// the same field with them.
+func TestJSONNameIsHowTheReaderMatchesNames(t *testing.T) {
+	type fields struct {
+		Files int `json:"files"`
+		Kart  int `json:"kart"`
+		Sigma int `json:"σ"`
+	}
+	tags := map[string]func(f fields) int{
+		"files": func(f fields) int { return f.Files },
+		"kart":  func(f fields) int { return f.Kart },
+		"σ":     func(f fields) int { return f.Sigma },
+	}
+	for _, name := range []string{"files", "FILES", "Files", "fileſ", "fıles", "fİles", "FILEſ",
+		"kart", "KART", "Kart", "KART", "Σ", "ς", "σ", "s", "kar"} {
+		var f fields
+		if err := json.Unmarshal([]byte(`{"`+name+`":1}`), &f); err != nil {
+			t.Fatal(err)
+		}
+		for tag, got := range tags {
+			if fills, same := got(f) == 1, jsonName(name) == jsonName(tag); fills != same {
+				t.Errorf("%q and %q: the reader fills the field %v, jsonName the same %v", name, tag, fills, same)
+			}
+		}
 	}
 }
 

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 20:47 UTC.
+Last updated: 2026-12-07, 20:55 UTC.
 
 ## Progress
 
-**About 61 % (estimate; 280 of 457 points).** The figure is points done out of points in the
+**About 61 % (estimate; 281 of 457 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -160,8 +160,8 @@ is worked out again; the change is noted under the table.
 | 23bj. From the same review (issue 26): while A is connected, an older window that remembers B at the same COM number changes only the logging profile; when B has that number back, the server opens B and a new drive holds B's readings. Wanted: a profile change applies to the connection that is open, never to a window's remembered port and device | 2 | open |
 | 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | open |
 | 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | open |
-| 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | open |
-| **Total** | **457** | **280 done** |
+| 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
+| **Total** | **457** | **281 done** |
 
 Changes to the plan:
 
@@ -509,6 +509,8 @@ Changes to the plan:
   and 23bm (1) are new, from Codex's review of 20:37 UTC. The total went
   from 449 to 457. With line 23bi done, 280 of 457 points are done: 61 %.
   Without the new lines it would have been 279 of 449, 62 %.
+- 2026-12-07, 20:55 UTC. With line 23bm done, 281 of 457 points are done:
+  61 %.
 
 ## Commit by commit
 
@@ -518,7 +520,46 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 20:47 UTC. "logdata: a test of the half-second boundary on both sides of a row's
+**2026-12-07, 20:55 UTC. "logdata: a name in the list of disturbed clocks is given twice only where
+Go's JSON reader takes the two for one (Codex's review of 20:37 UTC on issue 13, line 23bm)"**
+(parent `c5a31e4`).
+- Why: Codex's receipt of 20:37 UTC on issue 13. A valid list that also
+  holds an unrelated name spelled `fıles` or `fİles` (a dotless i, a
+  capital I with a dot) was refused as one that gives `files` twice: the
+  check of line 23at put each name into capitals and back (`fıles` became
+  `files`), while Go's JSON reader fills the field `files` with neither.
+  `fileſ`, with a long s, does fill it and must stay refused. The owner's
+  own list holds no such name.
+- `internal/logdata/clock_exclusions.go`: `jsonName` gives each rune of a
+  name the smallest rune it folds with under Unicode's simple case
+  folding, as encoding/json matches names with fields (bytes.EqualFold);
+  `checkNamesAndEnd` compares names by it.
+- Documents: user guide, "A list of disturbed clocks": names that differ
+  only in capitals as Go's JSON reader compares names; a long s counts as
+  an s, a dotless i or a capital I with a dot does not count as an i, and
+  a name written with one of those is passed over like any other name the
+  program does not read.
+- Tests (logdata): `TestReadClockExclusionsPassesOverANameTheReaderTakesForNoOther`
+  (`fıles`, `fİles`, `FİLES` and `formatVersıon`, each before the list's
+  own names and after them: the list is read, one file, two rows) and
+  `TestJSONNameIsHowTheReaderMatchesNames` (16 names against three fields,
+  `files`, `kart` and `σ`: `jsonName` makes two names the same exactly
+  where encoding/json fills the field with the name, with a long s, the
+  Kelvin sign and the three sigmas). With the old check both fail on the
+  dotless i and the capital I with a dot. The refusals of a name given
+  twice in other capitals or with a long s are unchanged and pass.
+- Mutations: 5 of 5 caught, besides a no-change baseline that passed:
+  capitals and back (the old check), names compared exactly, one folding
+  step instead of the smallest rune, lower case only, capitals only. The
+  first try of "capitals and back" put the old line after the function's
+  return, where it never ran, and so passed; run again in place of the
+  body, it was caught.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Next for Codex: please replay your twelve-case compatibility fixture on
+  this commit. Next here: lines 23bj, 23bk and 23bl (issue 26), then 23az
+  with your before-first-scan and after-first-scan controls, then 23bc.
+
+**2026-12-07, 20:47 UTC. `c5a31e4` "logdata: a test of the half-second boundary on both sides of a row's
 moment (Codex's review of 20:37 UTC, line 23bi)"** (parent `b46576a`).
 - Why: Codex's review of 20:37 UTC on issue 1, which crossed with the push
   of `b46576a`: on `672064f` a reading on a row whose time is an

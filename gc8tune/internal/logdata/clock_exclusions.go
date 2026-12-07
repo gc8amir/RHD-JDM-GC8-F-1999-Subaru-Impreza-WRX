@@ -8,6 +8,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // ClockExclusions lists stretches of rows whose clock is known to be
@@ -141,6 +142,30 @@ func isSHA256(s string) bool {
 	return true
 }
 
+// jsonName is name as encoding/json matches it with the name of a field:
+// two names fill the same field where they are the same under Unicode's
+// simple case folding, rune by rune (bytes.EqualFold), and jsonName gives
+// each rune the smallest rune it folds with. So "fileſ", with a long s, is
+// "files", and "fıles" and "fİles", with a dotless i or a capital I with a
+// dot, are not: neither fills that field, and a list that also holds such a
+// name is read as one without it (Codex's review of 20:37 UTC on issue 13:
+// upper and then lower case made them "files").
+func jsonName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		for {
+			f := unicode.SimpleFold(r)
+			if f <= r {
+				r = f
+				break
+			}
+			r = f
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // clockStretches describes the stretches of a file, as the list numbers
 // their rows, for a note.
 func clockStretches(spans [][2]int) string {
@@ -162,8 +187,9 @@ func clockStretches(spans [][2]int) string {
 // checkNamesAndEnd reads data once more, token by token, for what
 // encoding/json lets pass without a word: a name given twice within one
 // pair of braces (the last one would count; two names that differ only in
-// capitals fill the same field) and anything but spaces, tabs and line ends
-// after the one list (a stray closing bracket there is not read at all).
+// capitals fill the same field, see jsonName) and anything but spaces, tabs
+// and line ends after the one list (a stray closing bracket there is not
+// read at all).
 // Numbers are kept as written, so that none is refused here for its size.
 func checkNamesAndEnd(data []byte) error {
 	type level struct {
@@ -197,7 +223,7 @@ func checkNamesAndEnd(data []byte) error {
 		}
 		if n := len(stack); n > 0 && stack[n-1].wantKey {
 			if name, ok := tok.(string); ok {
-				fold := strings.ToLower(strings.ToUpper(name))
+				fold := jsonName(name)
 				if stack[n-1].names[fold] {
 					if sha := strings.ToLower(name); isSHA256(sha) {
 						return fmt.Errorf("it names the file %s twice", sha)
