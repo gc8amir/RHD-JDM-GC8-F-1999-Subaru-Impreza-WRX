@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -668,20 +669,11 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		}
 	}
 	k := 1.0
+	// dates is what the dates in front of the clock times gave (see
+	// clockTimes); it stays empty for a column of numbers.
+	var dates datesRead
 	if clock > 0 && clock >= min(rows, 50)/2 {
-		// A time of day starts again at midnight; carry the day over.
-		day, last := 0.0, math.NaN()
-		for i := 0; i < rows; i++ {
-			if v, ok := parseClock(timeText[i]); ok {
-				if !math.IsNaN(last) && v < last-43200 {
-					day += 86400
-				}
-				last = v
-				raw[i] = v + day
-			} else {
-				raw[i] = math.NaN()
-			}
-		}
+		dates = clockTimes(raw, timeText)
 	} else {
 		switch canonicalClockUnit(units[tcol]) {
 		case "ms":
@@ -738,7 +730,15 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	// Normalise: start at zero, never decrease, mark discontinuities.
 	var steps []float64
 	for i := 1; i < rows; i++ {
-		if dv := (raw[i] - raw[i-1]) * k; dv > 0 {
+		dv := (raw[i] - raw[i-1]) * k
+		if (dates.unread != nil && dates.unread[i]) || (dates.read && longStep(dv)) {
+			// Not a step of the logging rate: where the dates are read, two
+			// rows twelve hours or more apart have a pause between them,
+			// and how long lies between two rows where the date changed in
+			// a way that could not be read is not known.
+			continue
+		}
+		if dv > 0 {
 			steps = append(steps, dv)
 		}
 	}
@@ -748,7 +748,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		typical = steps[len(steps)/2]
 	}
 	if bad > 0 {
-		filled := fillTimes(raw, typical/k)
+		filled := fillTimes(raw, typical/k, dates.read)
 		note := "they were given times in step with the rows around them"
 		if filled < bad {
 			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
@@ -775,9 +775,13 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			continue
 		}
 		cur := v + offset
+		unread := dates.unread != nil && dates.unread[i]
 		switch {
-		case cur < prev:
+		case cur < prev, unread:
 			// Time went backwards: a new recording appended to the file.
+			// Or the date in front of the time changed in a way that could
+			// not be read, or jumped by more than farDays. Either way, how
+			// long lies between this row and the row before is not known.
 			offset += prev - cur + typical
 			cur = prev + typical
 			gap[i] = true
@@ -785,8 +789,17 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 				l.Restart = make([]bool, rows)
 			}
 			l.Restart[i] = true
-			back++
+			if !unread {
+				back++
+			}
 		case cur-prev > 10*typical && cur-prev > 1.0:
+			gap[i] = true
+		case dates.read && longStep(cur-prev):
+			// The dates show these two rows to be twelve hours or more
+			// apart. That is a pause whatever the usual step of the file
+			// is: in a file whose rows are written two hours apart it would
+			// not stand out by itself, and would count as time the engine
+			// ran.
 			gap[i] = true
 		}
 		t[i] = cur
@@ -795,6 +808,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	if back > 0 {
 		l.Warnings = append(l.Warnings, fmt.Sprintf("time restarts %d time(s) in this file; the recordings were joined end to end", back))
 	}
+	l.Warnings = append(l.Warnings, dates.notes...)
 	// A time column coarser than the logging rate: a clock that counts
 	// whole seconds, written ten times a second, in the whole file or in a
 	// part of it. The step of the clock is only known where it moves.
@@ -1061,8 +1075,10 @@ func spreadStamps(t []float64, gap []bool, step float64) spread {
 // between two rows that are no further apart than three typical steps per
 // row is spread evenly between them, and a run at the start or the end of
 // the file continues at the typical step. Runs that lie in a pause stay
-// without a time. It returns the number of rows filled.
-func fillTimes(raw []float64, typical float64) int {
+// without a time; where the dates of the file are read (dated), so does a
+// run between two rows twelve hours or more apart, whatever the typical
+// step. It returns the number of rows filled.
+func fillTimes(raw []float64, typical float64, dated bool) int {
 	n, filled := len(raw), 0
 	if !(typical > 0) {
 		return 0
@@ -1093,7 +1109,7 @@ func fillTimes(raw []float64, typical float64) int {
 			}
 		default:
 			span, parts := raw[j]-raw[a], float64(j-a)
-			if span > 0 && span <= 3*typical*parts {
+			if span > 0 && span <= 3*typical*parts && !(dated && longStep(span)) {
 				for m := i; m < j; m++ {
 					raw[m] = raw[a] + span*float64(m-a)/parts
 					filled++
@@ -1108,13 +1124,52 @@ func fillTimes(raw []float64, typical float64) int {
 // A zone at the end of a time: "+02:00", "-0500", "+02".
 var zoneSuffix = regexp.MustCompile(`[+-]\d{2}(:?\d{2})?$`)
 
+// halfDay is twelve hours, in seconds. A time of day without a date that
+// falls by more than this from one row to the next is read as midnight
+// passed. Two rows that their dates show to be this far apart, or further,
+// have a pause between them.
+const halfDay = 43200
+
+// longStep reports whether a step from one row to the next is twelve hours
+// or more. The times of the rows are sums of decimal fractions, which do
+// not come out exact: two rows written exactly twelve hours apart can come
+// out a few trillionths of a second short of it. A step short of twelve
+// hours by no more than a microsecond counts as twelve hours.
+func longStep(d float64) bool {
+	return d >= halfDay-1e-6
+}
+
+// farDays is how many days the date in front of a clock time may move by
+// from one row to the next and still be taken as written. A larger jump,
+// forward or back, is a clock that was set: a device that does not know the
+// date yet may write one such as 1970-01-01 until it is set, and how long
+// lies between the two rows is then not known.
+const farDays = 366
+
+// clockStamp is one field of a column of clock times.
+type clockStamp struct {
+	tod    float64 // the time of day, or an elapsed time written with colons, in seconds
+	date   string  // what stands in front of the time, as written; "" when nothing does
+	zone   bool    // a zone stands at the end
+	offset float64 // that zone, in seconds east of UTC
+}
+
 // parseClock reads a time of day or an elapsed time written with colons and
-// returns it in seconds. It accepts minutes:seconds and
-// hours:minutes:seconds, a fraction after a point, a comma or a third colon
-// ("15:30:20:100"), a date in front, "AM"/"PM" behind, and a zone ("Z",
-// "+02:00") at the end, which is dropped: only differences between rows
-// matter.
+// returns it in seconds, without what stands around it (see readStamp).
 func parseClock(s string) (float64, bool) {
+	st, ok := readStamp(s)
+	return st.tod, ok
+}
+
+// readStamp reads a time of day or an elapsed time written with colons. It
+// accepts minutes:seconds and hours:minutes:seconds, a fraction after a
+// point, a comma or a third colon ("15:30:20:100"), a date in front,
+// "AM"/"PM" behind, and a zone ("Z", "+02:00") at the end. Two parts are
+// minutes and seconds, except with "AM"/"PM" or behind a date written in
+// numbers, where they are hours and minutes. The date is returned as it is
+// written and the zone as an offset; what they do to the time of a row is
+// for clockTimes to say.
+func readStamp(s string) (st clockStamp, ok bool) {
 	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), `"`))
 	// A twelve-hour clock.
 	twelve, pm := false, false
@@ -1129,19 +1184,22 @@ func parseClock(s string) (float64, bool) {
 	if !twelve {
 		if strings.HasSuffix(s, "Z") || strings.HasSuffix(s, "z") {
 			s = strings.TrimSpace(s[:len(s)-1])
+			st.zone = true
 		} else if strings.Contains(s, ":") {
 			if m := zoneSuffix.FindStringIndex(s); m != nil && strings.Contains(s[:m[0]], ":") {
+				st.zone, st.offset = true, zoneOffset(s[m[0]:])
 				s = strings.TrimSpace(s[:m[0]])
 			}
 		}
 	}
-	// Drop a leading date ("2026-06-01 12:34:56.7" or "2026-06-01T12:34:56").
+	// A date in front ("2026-06-01 12:34:56.7" or "2026-06-01T12:34:56").
 	if i := strings.LastIndexAny(s, " T"); i >= 0 {
+		st.date = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(s[:i]), ","))
 		s = s[i+1:]
 	}
 	p := strings.Split(s, ":")
 	if len(p) < 2 || len(p) > 4 {
-		return 0, false
+		return st, false
 	}
 	frac := 0.0
 	if len(p) == 4 {
@@ -1150,11 +1208,11 @@ func parseClock(s string) (float64, bool) {
 		// digits behind the point.
 		d := p[3]
 		if d == "" || len(d) > 9 || strings.Trim(d, "0123456789") != "" {
-			return 0, false
+			return st, false
 		}
 		v, err := strconv.ParseFloat("0."+d, 64)
 		if err != nil {
-			return 0, false
+			return st, false
 		}
 		frac, p = v, p[:3]
 	}
@@ -1163,14 +1221,14 @@ func parseClock(s string) (float64, bool) {
 		part = strings.Replace(part, ",", ".", 1)
 		v, err := strconv.ParseFloat(part, 64)
 		if err != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
-			return 0, false
+			return st, false
 		}
 		if i < len(p)-1 && v != math.Trunc(v) {
-			return 0, false
+			return st, false
 		}
 		if twelve && i == 0 {
 			if v < 1 || v > 12 {
-				return 0, false
+				return st, false
 			}
 			if v == 12 {
 				v = 0
@@ -1181,10 +1239,305 @@ func parseClock(s string) (float64, bool) {
 		}
 		total = total*60 + v
 	}
-	if twelve && len(p) == 2 {
-		total *= 60 // "3:30 PM" is hours and minutes, not minutes and seconds
+	if len(p) == 2 && (twelve || dateNumbers.MatchString(st.date)) {
+		// "3:30 PM" is hours and minutes, not minutes and seconds. So is
+		// "23:58" behind a date: what follows a date is a time of day,
+		// not an elapsed time.
+		total *= 60
 	}
-	return total + frac, true
+	st.tod = total + frac
+	return st, true
+}
+
+// zoneOffset turns a zone as zoneSuffix finds it ("+02:00", "-0500", "+02")
+// into seconds east of UTC.
+func zoneOffset(z string) float64 {
+	digits := strings.Replace(z[1:], ":", "", 1)
+	hours, _ := strconv.Atoi(digits[:2])
+	minutes := 0
+	if len(digits) == 4 {
+		minutes, _ = strconv.Atoi(digits[2:])
+	}
+	offset := float64(hours*3600 + minutes*60)
+	if z[0] == '-' {
+		return -offset
+	}
+	return offset
+}
+
+// A date in front of a clock time, as three numbers with "-", "/" or "."
+// between them.
+var dateNumbers = regexp.MustCompile(`^(\d{1,4})([-/.])(\d{1,2})([-/.])(\d{1,4})$`)
+
+// Whether a date could be read.
+const (
+	dateRead  = iota // it names a day
+	dateForm         // not a date this program reads, or not a day of the calendar
+	dateOrder        // the year stands last, and which of the two numbers before it is the day cannot be told
+)
+
+// dateBook reads the dates of one clock column.
+//
+// A date with a four-digit year first is year, month, day ("2026-12-05",
+// "2026/12/05"): nobody writes the day before the month behind the year.
+// A date with the year last is written day first in most of the world and
+// month first in the United States, and "05/12/2026" does not say which.
+// A number above 12 does: it can only be the day. Where the dates of the
+// file hold such a number in one of the two places, and never in the other,
+// every date of the file is read that way. Where they do not, the order is
+// not guessed: such a date names no day.
+type dateBook struct {
+	looked                bool // the dates of the file were looked through
+	firstOver, secondOver bool // a date with the year last holds a number above 12 in its first, its second place
+}
+
+// yearLast returns the numbers of a date that is written with the year
+// last: the two in front of the year, in the order written, and the year.
+func yearLast(text string) (first, second, year int, ok bool) {
+	m := dateNumbers.FindStringSubmatch(text)
+	if m == nil || m[2] != m[4] || len(m[5]) != 4 || len(m[1]) > 2 {
+		return 0, 0, 0, false
+	}
+	first, _ = strconv.Atoi(m[1])
+	second, _ = strconv.Atoi(m[3])
+	year, _ = strconv.Atoi(m[5])
+	return first, second, year, true
+}
+
+// day returns the number of the day a date names (see dayNumber), or why
+// it names none. column is the clock column the date stands in.
+func (b *dateBook) day(text string, column []string) (int, int) {
+	m := dateNumbers.FindStringSubmatch(text)
+	if m == nil || m[2] != m[4] {
+		return 0, dateForm
+	}
+	if len(m[1]) == 4 && len(m[5]) <= 2 {
+		year, _ := strconv.Atoi(m[1])
+		month, _ := strconv.Atoi(m[3])
+		day, _ := strconv.Atoi(m[5])
+		return dayNumber(year, month, day)
+	}
+	first, second, year, ok := yearLast(text)
+	if !ok {
+		return 0, dateForm
+	}
+	if !b.looked {
+		b.looked = true
+		last := ""
+		for _, s := range column {
+			st, ok := readStamp(s)
+			if !ok || st.date == last {
+				continue
+			}
+			last = st.date
+			if f, s, _, ok := yearLast(st.date); ok {
+				b.firstOver = b.firstOver || f > 12
+				b.secondOver = b.secondOver || s > 12
+			}
+		}
+	}
+	switch {
+	case b.firstOver && !b.secondOver:
+		return dayNumber(year, second, first)
+	case b.secondOver && !b.firstOver:
+		return dayNumber(year, first, second)
+	}
+	return 0, dateOrder
+}
+
+// dayNumber counts the days from 1 January 1970 to a day of the calendar,
+// or says that the calendar has no such day.
+func dayNumber(year, month, day int) (int, int) {
+	if month < 1 || month > 12 || day < 1 || day > 31 {
+		return 0, dateForm
+	}
+	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	if t.Day() != day {
+		return 0, dateForm // the month has no such day
+	}
+	return int(t.Unix() / 86400), dateRead
+}
+
+// datesRead is what the dates in front of the clock times of a file gave.
+type datesRead struct {
+	read   bool     // a date was read, and counts in the times of the rows
+	unread []bool   // the rows before which the date changes in a way that could not be read, or jumps by more than farDays; nil when there is none
+	notes  []string // what the log's notes say about those rows
+}
+
+// clockTimes reads a column of clock times into raw, in seconds: the time
+// of day of each row plus a day for each midnight since the first row. A
+// row that holds no clock time is NaN.
+//
+// A date in front of the time counts. The day a row lies on is then the day
+// its date names, so two rows a day apart are a day apart, and a clock that
+// is set back shows as time that goes backwards. Without a date, only the
+// time of day is known: a fall of more than twelve hours is read as
+// midnight passed, a smaller one is left as time that goes backwards, and a
+// whole day between two rows cannot be seen.
+//
+// Where the date changes from one row to the next and one of the two dates
+// names no day (dateBook), only the time of day tells how far apart the two
+// rows are, as without a date: a fall of more than twelve hours is midnight
+// passed, and the day is carried over. Where the time of day does not fall
+// that far, the change of date shows that a day or more lies between the
+// rows that the time of day does not show, and how long is not known. The
+// row is marked, and buildTime starts a new recording there. So it is where
+// the date jumps by more than farDays, forward or back: the days of the
+// rows that follow are then counted from the date after the jump.
+//
+// A zone at the end counts where it changes: a time is moved by what its
+// zone differs from the first zone of the file, so that a moment written
+// with two offsets is one time. The time of day that passes midnight is
+// then the moved one, the time of day in the first zone. Rows that all carry
+// the same zone, or none, are left as they are written.
+func clockTimes(raw []float64, timeText []string) datesRead {
+	var out datesRead
+	var book dateBook
+	var (
+		day      int          // days from the day of the first row to the day of this one, both in the first zone of the file
+		written  int          // the same by the calendar of the zone each row is written in
+		base     int          // the number of the day the first row was written on, once a date was read
+		last     = math.NaN() // the time of day of the row read last, in the first zone
+		prevDate string       // the date in front of it, "" for none
+		prevDay  int          // the number of the day it names
+		prevWhy  = dateForm   // or why it names none
+		lastRead string       // the last date that named a day, as written
+		zoned    bool         // a row carried a zone
+		zone     float64      // the first zone of the file
+		shift    float64      // the zone that applies now, less that first zone
+	)
+	// lost counts the rows marked because a date names no day, for each
+	// reason; example holds the dates of the first of them. jumps and jumped
+	// do the same for the rows marked because the date jumps by more than
+	// farDays.
+	var lost [dateOrder + 1]int
+	var example [dateOrder + 1][2]string
+	var jumps int
+	var jumped [2]string
+	for i := range raw {
+		st, ok := readStamp(timeText[i])
+		if !ok {
+			raw[i] = math.NaN()
+			continue
+		}
+		if st.zone {
+			if !zoned {
+				zoned, zone = true, st.offset
+			}
+			shift = st.offset - zone
+		}
+		// tod is the time of day in the first zone of the file, and ahead
+		// how many days the calendar of that zone is ahead of the calendar
+		// of the zone the time is written in: 23:00 in a zone nine hours
+		// behind the first is 08:00 there, on the next day.
+		tod, ahead := st.tod, 0
+		if shift != 0 {
+			tod -= shift
+			if st.tod < 86400 { // a time of day, not an elapsed time
+				days := math.Floor(tod / 86400)
+				tod -= 86400 * days
+				ahead = int(days)
+			}
+		}
+		num, why := 0, dateForm
+		switch {
+		case st.date == "":
+		case st.date == prevDate:
+			num, why = prevDay, prevWhy
+		default:
+			num, why = book.day(st.date, timeText)
+		}
+		// midnight is set where the time of day falls by more than twelve
+		// hours: by the time of day alone, this row lies on the day after
+		// the row before.
+		midnight := !math.IsNaN(last) && tod < last-halfDay
+		// unknown is set where how long lies between this row and the row
+		// before is not known: the date changes, this one or the one before
+		// names no day, and the time of day shows no midnight; or the date
+		// jumps by more than farDays (jump).
+		unknown, jump := false, false
+		switch {
+		case st.date != "" && st.date == prevDate:
+			// The date of the row before: written on the same day,
+			// whatever the time of day does.
+			day = written + ahead
+		case why == dateRead && out.read && (prevDate == "" || prevWhy == dateRead):
+			// A date that names a day, after a row whose date names one or
+			// that has none.
+			if w := num - base; w-written > farDays || written-w > farDays {
+				// A clock that was set. The row keeps the day of the row
+				// before, and the days of the rows that follow are counted
+				// from its date.
+				unknown, jump = true, true
+				base = num - written
+			} else {
+				written = w
+			}
+			day = written + ahead
+		case st.date != "" && prevDate != "" && !midnight:
+			// The date changes, this one or the one before names no day,
+			// and the time of day shows no midnight: the change of date
+			// shows a day or more between the two rows that the time of day
+			// does not show. The days of the rows that follow are counted
+			// from this one.
+			unknown = true
+			day = written + ahead
+			if why == dateRead {
+				base, out.read = num-written, true
+			}
+		default:
+			// No date on this row, or none on the row before, or a change
+			// of date that only the time of day can tell: a time of day
+			// starts again at midnight, and the day is carried over.
+			if midnight {
+				day++
+			}
+			written = day - ahead
+			if why == dateRead {
+				base, out.read = num-written, true
+			}
+		}
+		if unknown {
+			if out.unread == nil {
+				out.unread = make([]bool, len(raw))
+			}
+			out.unread[i] = true
+			if jump {
+				if jumps == 0 {
+					jumped = [2]string{lastRead, st.date}
+				}
+				jumps++
+			} else {
+				// The reason is that of the date that names no day.
+				reason := why
+				if reason == dateRead {
+					reason = prevWhy
+				}
+				if lost[reason] == 0 {
+					example[reason] = [2]string{prevDate, st.date}
+				}
+				lost[reason]++
+			}
+		}
+		if why == dateRead {
+			lastRead = st.date
+		}
+		last, prevDate, prevDay, prevWhy = tod, st.date, num, why
+		raw[i] = tod + 86400*float64(day)
+	}
+	const joined = "How long lies between the rows there is not known, so the log has a gap at each such place and the recordings were joined end to end"
+	const noMidnight = "and the time of day does not fall there by more than twelve hours, as it does at midnight. The change of date shows that a day or more lies between the rows, which the time of day does not show"
+	if n := lost[dateOrder]; n > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("the date in the time column changes %d time(s) where its day cannot be told from its month (for example from %q to %q), %s. The year stands last, and only a number above 12 that always stands in the same one of the two places before it would show which of them is the day. %s", n, example[dateOrder][0], example[dateOrder][1], noMidnight, joined))
+	}
+	if n := lost[dateForm]; n > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("the date in the time column changes %d time(s) to or from a date this program cannot read (for example from %q to %q), %s. %s", n, example[dateForm][0], example[dateForm][1], noMidnight, joined))
+	}
+	if jumps > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("the date in the time column jumps by more than %d days %d time(s) (for example from %q to %q), as where the clock of the device was set: one that does not know the date yet may write a date such as 1970-01-01 until it is set. %s", farDays, jumps, jumped[0], jumped[1], joined))
+	}
+	return out
 }
 
 // headerFields splits a header line. A delimiter at the end of the line

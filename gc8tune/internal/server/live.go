@@ -788,7 +788,12 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			switch {
 			case hold != nil:
 			case len(req.Params) > 0:
-				sv.rememberChoice(info.ROMID, ids)
+				// What is kept is what was asked for, not what this
+				// connection could deliver (ids): a value the ECU did not
+				// offer this time is read at a later connect that offers it.
+				if asked := askedFor(req.Params); len(asked) > 0 {
+					sv.rememberChoice(info.ROMID, asked)
+				}
 			case req.Standard:
 				sv.rememberChoice(info.ROMID, nil)
 			}

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 12:59 UTC.
+Last updated: 2026-12-07, 13:07 UTC.
 
 ## Progress
 
-**About 61 % (estimate; 222 of 364 points).** The figure is points done out of points in the
+**About 62 % (estimate; 224 of 364 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -103,19 +103,19 @@ is worked out again; the change is noted under the table.
 | 23o. The owner's two uploads (SubieScope, PROTOCOL; both GPL, so ideas and facts only) and `bad-antics/blackflag-ecu`: what is worth taking for the link and the coach | 2 | done: both studies are in, and what they are worth is in "Open", item 15. The first thing both show is the continuous read (line 23q), which is in. Codex has written its own study of PROTOCOL (`39efe10`) |
 | 23p. Found in the review of line 23b: an answer from the ECU that arrives late was read as the values of the next request (32 values of other addresses in a reading that reported no error). Also the test Codex asked for: a link lost in the middle of a two-request reading | 2 | done: `5c30fc1`, `45edbb5` |
 | 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | done on 2026-12-07 at 05:50 UTC: merged three ways (base `acf2780`, 23 conflicts) with the late-answer handling of line 23p, the reconnect and the marked gaps kept. Added in the merge: a continuous read whose port fails is brought back by "Reconnect by itself"; the recorder on disk writes the gap column; a test that only identify and read requests are written. A continuous read is ended with a serial break, which the rule "identify and read, nothing else" did not cover: it is written into `AGENTS.md` as an exception the owner has not ruled on ("Open", item 13). The whole suite, the race detector on the link and the server, the three Windows builds and a browser check of the Live page (30 of 30) pass. None of it was run on the car |
-| 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
+| 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | done with the commit of 2026-12-07, 13:07 UTC ("Commit by commit"), with four more defects the attack on it found |
 | 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `1ff049a` (this line named `f62aee5` before, which was wrong) | 2 | 1 of 2 done: the fourth point (`9e26dfd`) and the first (the line is checked before the first request of every connection, line 23u); the third is to be built; the second needs the owner |
 | 23t-1. Codex's review of `037da41` (companion repository, `review/2026-12-07-037da41.md` at `59d661f`; issue 1, 05:49 UTC), the reader: an answer as long as the one that is waited for was taken for it. Live values were read from a late answer to the trouble-code request and the other way round, a reading of the same values was an older one, and an answer of a stopped continuous read was read as "no codes" or as the first value of the next continuous read | 4 | done: every read request asks for a size that no answer still on its way has, and when no size is left the ECU identifies itself first ("Open", item 14). Codex's three reader fixtures pass and return the current values in every case. Not tried on the car |
 | 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | done with the commit of 2026-12-07, 12:59 UTC ("Commit by commit"), with two more defects the attack on it found |
 | 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | done: the guard was in the merged tree; its test came with the commit of 2026-12-07, 12:59 UTC (`TestAnOlderRecordingFinishedLateLeavesTheNewerOneInTheStatus`) |
-| 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | open: being written by a background run |
+| 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | done with the commit of 2026-12-07, 13:07 UTC |
 | 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, {now} UTC ("Commit by commit"); Codex's probes replayed there. Not tried on the car |
 | 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
 | 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | open |
 | 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | open |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
-| **Total** | **364** | **222 done** |
+| **Total** | **364** | **224 done** |
 
 Changes to the plan:
 
@@ -394,7 +394,76 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 12:59 UTC. "live: a lost link is brought back within the time
+**2026-12-07, 13:07 UTC. "live, logs: what is remembered for an ECU is what
+was asked for; a date in the time column of a log counts"** (parent
+`3bc1858`).
+- Why: two findings of Codex. Line 23t-4 (review of `037da41`,
+  companion issue 7): what was remembered for an ECU was what one
+  connection delivered, so a value missing once was never asked for
+  again. Line 23r (`review/sources/protocol.md`): two rows a day and
+  250 ms apart, in the form the PROTOCOL logger app writes, were read
+  as 250 ms apart, with the clock called measured. A background run
+  wrote both changes on `b66b4e9`; a second run attacked them and a
+  third repaired what it confirmed.
+- Change:
+    - `internal/server/live.go`, `live_settings.go`: a request by id is
+      remembered as the values asked for that the program knows, in
+      its reading order (`askedFor`), not as what the connection could
+      read. A value the ECU did not offer is listed under "Requested
+      channels omitted" and read at the next Connect at which the ECU
+      offers it. A `live-settings.json` written before is read as
+      before. What is sent to the ECU does not change.
+    - `internal/logdata/csv.go`, `log.go`: a date in front of the time
+      counts; rows a day apart by their dates are a day apart. In a
+      dated log a step of twelve hours or more is a pause: it does not
+      count in the usual step, and rows without a time between two such
+      rows get none. A date that jumps by more than 366 days is a clock
+      that was set: a gap, a new recording, a note. A date with the
+      year last is read only where the file shows which number is the
+      day; otherwise it names no day. A zone at the end of a time counts
+      where it changes within a file.
+    - `internal/autotune/types.go`: the time across a pause is not time
+      the engine ran, nor time with throttle and airflow steady; after
+      a pause a sample counts as steady only once the rows since then
+      show it.
+- Found by the attack, fixed, each with a test that fails without its
+  fix:
+    - F1: the midnight rule where the date changes and the date before
+      or after cannot be read
+      (`TestAClockThatPassesMidnightBehindADateItCannotReadRunsOn`).
+    - F2: a date that jumps by more than a year, as a placeholder date
+      such as 1970-01-01 does
+      (`TestADateThatJumpsByMoreThanAYearIsAClockThatWasSet`,
+      `TestAPlaceholderDateNeitherStretchesTheLogOverYearsNorBlursItsTimes`).
+    - F3: rows exactly twelve hours apart
+      (`TestRowsExactlyTwelveHoursApartAlwaysHaveAPause`,
+      `TestHoursBetweenDatedRowsAreNotTimeTheEngineRan`).
+    - F4: rows without a time spread across a pause, and a pause counted
+      in the usual step (`TestRowsWithoutATimeDoNotTakeAwayAPauseOfADay`,
+      `TestTheNoteOnACoarseClockNamesItsStepNotAPause`).
+- Tests: 22 new and one fuzz target, in `internal/logdata` (5 files),
+  `internal/autotune` (2) and `internal/server`
+  (`live_settings_asked_test.go`). 20 fail without the change or the
+  repair; 2 are guards that pass before and after (a dated clock that
+  runs past midnight; a clock without a date reads as before). The fuzz
+  target ran 484,152 inputs after the repair without a failure.
+- Integration: the patch applied to `3bc1858` with a three-way merge and
+  no conflict. The files of the log import, the analysis and the
+  settings are byte for byte those of the repaired run (none of them
+  changed on this branch since `b66b4e9`), so its checks with each part
+  taken out hold here. The change in `live.go` was taken out again on
+  this tree through a Go overlay: the three server tests fail.
+- Documents: `docs/user-guide.md` ("Which logs work", Time; "Remembered
+  between runs"); `docs/safety-and-limits.md` (how the time between the
+  rows of a log is read; a date in the time column was tested with
+  made-up files only).
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; `go test
+  ./internal/logdata ./internal/autotune -count=1` ok; the three server
+  tests ok; `go test ./... -count=1` ok (the commit's gate).
+- Next for Codex: your fixture `public_preferences_test.go.txt` and the
+  two PROTOCOL fixtures of `review/sources/protocol.md` on this commit.
+
+**2026-12-07, 12:59 UTC. `3bc1858` "live: a lost link is brought back within the time
 shown, and Disconnect stops an identification under way"** (parent
 `2559b6c`).
 - Why: Codex's review of `037da41` (companion repository,

@@ -26,7 +26,7 @@ const maxProfiles = 50
 
 type liveSettings struct {
 	LastPort string              `json:"lastPort,omitempty"`
-	Profiles map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values chosen
+	Profiles map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values asked for (see askedFor)
 }
 
 // loadLiveSettings reads what an earlier run kept. A file that is not there
@@ -129,6 +129,28 @@ func (sv *Server) rememberPort(port string) {
 		s.LastPort = port
 		return true
 	})
+}
+
+// askedFor is what a request for values by id is remembered as: the values
+// asked for that this program knows, each once, in the order this program
+// reads them. A value the connection could not deliver is among them. What
+// is kept for an ECU is what was asked for, and each connect reads of it
+// what the ECU offers then (chooseValues); kept as what one connection
+// delivered, a value the ECU did not offer once would never be read again.
+// An id this program does not know is not kept: nothing can be read for it,
+// and loadLiveSettings would drop it.
+func askedFor(ids []string) []string {
+	asked := map[string]bool{}
+	for _, id := range ids {
+		asked[id] = true
+	}
+	var out []string
+	for _, p := range ssm.Params {
+		if asked[p.ID] {
+			out = append(out, p.ID)
+		}
+	}
+	return out
 }
 
 // rememberChoice keeps the values chosen for the ECU with this firmware id;

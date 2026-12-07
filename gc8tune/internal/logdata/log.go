@@ -39,9 +39,11 @@ type Log struct {
 	WidebandDelay    *float64  // documented sensor and transport delay in seconds
 	Time             []float64 // seconds from the first sample, never decreasing
 	Gap              []bool    // Gap[i] reports a discontinuity between sample i-1 and i
-	// Restart[i] is set where a new recording begins at sample i (the time
-	// in the file went backwards). How long lies between sample i-1 and i
-	// is then not known, whatever Time says. Nil when there is none.
+	// Restart[i] is set where a new recording begins at sample i: the time
+	// in the file went backwards, or the date in front of it changed in a
+	// way that could not be read or jumped by more than 366 days. How long
+	// lies between sample i-1 and i is then not known, whatever Time says.
+	// Nil when there is none.
 	Restart  []bool
 	Channels []*Channel
 	Warnings []string

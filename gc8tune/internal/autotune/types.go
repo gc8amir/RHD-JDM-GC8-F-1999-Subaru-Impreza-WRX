@@ -189,12 +189,13 @@ type prepared struct {
 	log   *logdata.Log
 	n     int
 	dt    []float64 // time represented by each sample, seconds
-	quiet []float64 // seconds since the last transient (throttle or airflow)
+	quiet []float64 // seconds since the last transient (throttle or airflow) or pause
 }
 
 // prepare computes sample durations and time-since-transient. A transient is
 // a throttle movement faster than tpsRate (%/s) or an airflow change faster
-// than airRate (fraction of the reading per second).
+// than airRate (fraction of the reading per second). A pause in the log
+// counts like one: the time since starts again at the first row after it.
 func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 	n := l.Len()
 	p := &prepared{log: l, n: n, dt: make([]float64, n), quiet: make([]float64, n)}
@@ -250,7 +251,10 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 		}
 		if transient {
 			q = 0
-		} else if i > 0 {
+		} else if i > 0 && !l.Gap[i] {
+			// The time across a pause is not time in which throttle and
+			// airflow were steady: what they did meanwhile is not in the
+			// log.
 			q += l.Time[i] - l.Time[i-1]
 		}
 		p.quiet[i] = q
