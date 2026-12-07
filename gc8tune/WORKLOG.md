@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 04:12 UTC.
+Last updated: 2026-12-07, 04:18 UTC.
 
 ## Progress
 
-**About 64 % (estimate).** The figure is points done out of points in the
+**About 58 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -55,7 +55,7 @@ is worked out again; the change is noted under the table.
 | 12. Comparison with RomRaider, FastECU and similar tuning software, asked for on 2026-12-06: a survey of what they do, a list of what gc8tune lacks, and a decision on what is worth building for this car | 3 | the seven surveys are in; the run (`wf_094d0aca-29b`) was ended by the usage limit at about 18:20 UTC before the list of what gc8tune lacks and its counter-check were written; those two agents still have to run |
 | 13a. A channel of the logs laid over a map: the mean, lowest or highest reading on each cell (the "histogram" of other tuning software). Found on the way: a request that named a log twice counted it twice | 2 | done (commit `1cbeedb`) |
 | 13b. Say by hand what a column of a log is, which the importer's own warning asks for: a setting goes by the name of the column, is believed within limits and is kept in the data folder | 4 | the importer part (commit `07c31d0`, 1 point) and the server part with its tests (commit `29db64c`, 1 point) are done; the card on the Logs screen, the documents and a pass in a browser are open |
-| 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 6 | a guess until the comparison is in |
+| 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 3 | a guess. Since the owner's goal of 2026-12-07 (line 23) only what serves the live link, the logs and the coached loop is built, so the line went from 6 to 3 |
 | 14-0. Outside review by ChatGPT, passed on by the owner on 2026-12-06: 27 findings against commit `26e6b0b`, with 25 Go tests and 3 browser checks. Received, kept in `docs/reviews/2026-12-06-chatgpt/`, and its Go tests run on the reviewed commit | 1 | done: all 25 fail there as the review says |
 | 14-1. Review, work item 1: an edit that lands on a map other than the one shown; an old download link that returns a later draft; a suggestion to restore timing that outlives its reference; a file with a ROM id the program does not expect that can be edited and written | 7 | done (commit `30dd6da`): all four findings fixed, each with tests; browser check 37 of 37; 35 deliberate changes each noticed |
 | 14-2a. Review, work item 2, findings 2.1 to 2.3: duty raised beside knock retard and a lean mixture; timing restored beside a lean mixture and boost over target, or with knock learning switched off. The rule for both directions is now written once (`against.go`): a change in them needs the logs to rule out knock, a lean mixture and boost over target on its cell; a held change is listed with its map, counted, and never accepted | 6 | done (commit `73a55dd`); browser check 22 of 22 |
@@ -83,9 +83,22 @@ is worked out again; the change is noted under the table.
 | 22c. What the review of `24b395e` found in the merged tree: 23 findings so far (A1 to A15 in the analyses, L1 to L8 in the log import), more to come from the server and page reviewers | 10 | 4 done with the merge commit: A1 (rows below 400 rpm), A2/L1/L2 (advance multiplier without a unit), A5 (fuel added under a hold), A8 (proportional boost control), A13 and A9 (thresholds), A14 (rich command). Open: A3/L3, A4/L4, A6, A10/L5, A11, A12, A15 (documented only), L6 to L8 |
 | 22d. Codex's two further findings: retyping a cell's original number stores a different number on a row off the grid (issue 6); the cruise picker offers a recording of the installation before (pull request 5) | 2 | open |
 | 22e. The vendor's beta is now 1.7.3.6 (the scan was of 1.7.2.1): download and scan it, bring the scan report and the capability map up to date | 2 | open |
-| 22f. The project thread's Bluetooth branch (holding and finding the link, readings remembered per ECU): merge and review it when it is pushed | 3 | open: pushed as pull request 2 into this branch (`f3db71b`); this branch was merged into it in `cafd114` and again after `18b3592`, so it merges without conflicts |
-| 22g. What the Select Monitor tools show to be worth having: an event marker with history before the event, two time cursors, fast and slow groups of readings with the age of each value, an acquisition record beside each CSV | 5 | open; a guess |
-| **Total** | **285** | **183 done** |
+| 22f. The project thread's Bluetooth branch (holding and finding the link, readings remembered per ECU): merge and review it when it is pushed | 3 | merged on 2026-12-07 at 04:16 UTC (fast-forward to `6a7d12b`); the whole suite passes on it. Looked at before the merge: its search for the tuner sends the identify request and nothing else, and the SSM client still has no request other than identify and read. 2 of the 3 points; the review by agents that did not write it is still to run |
+| 22g. What the Select Monitor tools show to be worth having: an event marker with history before the event, two time cursors, an acquisition record beside each CSV | 3 | open; a guess. The fast and slow groups of readings moved into line 23f, so the line went from 5 to 3 |
+| 23a. The owner's goal of 2026-12-07 (03:55 and 04:00 UTC; "Open", item 11): a coached loop from one of the four 93-octane base maps to a final map checked at full throttle in gears 1 to 5, the program choosing the values to read for each step, projectLAMBDA writing to the ECU. Written into `AGENTS.md` and this log, and passed to Codex | 1 | done |
+| 23b. Codex's stack on the way to that goal (`f5f16a0`, `4bb4cb5`, `acf2780` in the companion repository): a time limit on connecting, the values the ECU does not offer named, every standard value the ECU offers selectable together in one scan with its rate shown. Merged three ways into this branch, and the decoding across frames and the failure cases reviewed as Codex asks | 3 | open; next |
+| 23c. The design of the coach: the stages, the values each one reads, what the driver is told, what counts as a usable pass, what ends a pass early, which analysis builds the revision, what must hold before the next stage | 2 | open |
+| 23d. Knock information on the live link. The link reads a standard knock value and a knock switch whose meaning on this ECU is not confirmed (finding A3/L3 of line 22c); the advance multiplier, fine learning and feedback knock that projectLAMBDA's logs carry are read by the vendor's program at addresses this program does not have. Without it no stage under load can be run from the program's own link | 3 | open; needs the owner (see "Open", item 11) |
+| 23e. The stage engine in the server: the stages, their state kept across restarts, which revision is installed, tests against the simulator | 4 | open; a guess |
+| 23f. The values to read chosen by the program for each stage, in a fast and a slow group, and the rate a stage needs checked against the rate the link gives | 2 | open; a guess |
+| 23g. Passes recognised while driving (the gear from the ratio of road speed to engine speed, throttle, the sweep of engine speed, temperatures) and warnings to lift (knock, a lean mixture, boost over target) | 4 | open; a guess |
+| 23h. The page: what to do next in a few large words, progress per stage and gear, the result of each pass | 4 | open; a guess |
+| 23i. The full-throttle stages: each of gears 1 to 5 covered, only a wideband from 5000 rpm on, gears 4 and 5 marked for the track, the revision from the passes under both sets of rules, a check drive after each flash | 5 | open; a guess |
+| 23j. The start: one of the four base maps opened from the owner's own copy, its boost level read from its own tables, the limits of the loop taken from it | 2 | open; a guess |
+| 23k. Simulated drives for every stage, with knock, a lean mixture, boost over target and a lost link put in, so that the loop can be tested end to end without the car | 3 | open; a guess |
+| 23l. The documents for the loop (user guide, safety and limits), every sentence literal, and a browser check | 3 | open; a guess |
+| 23m. A review of the coach by agents that did not write it, and what it turns up | 4 | a guess until it has run |
+| **Total** | **320** | **186 done** |
 
 Changes to the plan:
 
@@ -298,6 +311,16 @@ Changes to the plan:
   commit). The rest of line 19 keeps 3 points. The total went from 284
   to 285; 183 points are done: 64 %. Without the new line it would have
   been 182 of 284, 64 %.
+- 2026-12-07, 04:18 UTC. The owner set the goal of the program (03:55
+  and 04:00 UTC, quoted under "Open", item 11): a coached loop in
+  several stages from a base map to a final map checked at full
+  throttle in gears 1 to 5, with projectLAMBDA writing to the ECU. That
+  is line 23, 40 points, most of them guesses until the design (23c) is
+  done. Two lines became smaller because of it: line 13 from 6 to 3
+  and line 22g from 5 to 3. Pull request 2 of the project thread is
+  merged (line 22f, 2 of its 3 points). The total went from 285 to
+  320; 186 points are done: 58 %. Without the new goal it would have
+  been 185 of 285, 65 %.
 
 ## Done
 
@@ -2011,8 +2034,9 @@ current tune's text exactly.
       here; this side merges. It edits `internal/server/live.go`,
       `logdata/csv.go` and `live.js`, which the merge and `4bb4cb5`
       change as well. A message cannot be sent from this session to a
-      chat of the owner's project, so the owner was given the text to
-      pass on.
+      chat of the owner's project. The thread merged this branch into
+      its own by itself (`cafd114`, `6a7d12b`), and its pull request 2
+      was taken in at 04:16 UTC.
     - Found in those chats and on GitHub: the vendor's logs of this car
       show the adapter trying CAN first and then SSM2 on the K-line;
       projectLAMBDA reaches the tuner through a Windows Bluetooth
@@ -2020,6 +2044,92 @@ current tune's text exactly.
       drops). The SSM client of this program already skips the K-line
       echo, so a wired cable would use the same serial path; that is
       not tried on hardware.
+11. **The owner's goal of 2026-12-07, and what follows from it** (line
+    23). In the owner's words (03:55 and 04:00 UTC):
+
+    > I'll leave the actual tuning to project lambda, I just want to be able to
+    > have a software that can live read logs and switch log parameters as
+    > needed to be able to build a revision based on live feedback from the ECU.
+    > Ex: 3rd gear pull needs revision, so you give me instructions on how to
+    > get the info you need while driving and autoenable the log parameters you
+    > need to be successful in the revision
+
+    > The software should be able to autotune the adjustments needed and
+    > essentially be able to coach the user from 93 octane base map to fully
+    > tuned and refined final ECU map that safely covers WOT in gears 1, 2, 3,
+    > 4, and 5. The user should be able to select from 1.0, 1.1, 1.2, and 1.3
+    > bar base maps to start, and the software essentially does the tuning
+    > automatically based on the learning it gets from the driving inputs it
+    > provides to the user. A multi stage feedback loop that results in a tune
+    > with more power than stock while still within reasonable limits of the
+    > stock motor.
+
+    Said by the owner the same night: gears 4 and 5 at full throttle
+    are driven on a track ("I'll be on a track", 04:02 UTC, in the
+    project chat). To Codex, by its comment of 03:58 UTC in issue 1:
+    the target for the link is "live display and saved CSV logging with
+    every supported parameter selectable together", and projectLAMBDA
+    handles the writes.
+
+    How it is read here (the owner can correct any of it):
+
+    - projectLAMBDA writes to the ECU. gc8tune reads the ECU live, records,
+      tells the driver what to drive next, turns on the values that step needs
+      by itself, works out the revision, and writes it as a draft `.tune` file
+      that the owner flashes with projectLAMBDA.
+    - The loop starts from the owner's own copy of one of the vendor's four
+      93-octane base maps (1.0, 1.1, 1.2 or 1.3 bar). They are vendor files:
+      the program opens them, and they are never added to a repository.
+    - The loop ends with a map that was checked at full throttle in each of the
+      five gears. The owner drives gears 4 and 5 on a track.
+    - The chosen base map sets how far the tune goes. A revision takes away
+      what the logs show the engine does not tolerate and gives back what they
+      clear. It does not add boost or ignition advance beyond the chosen map.
+
+    - The stages, as a first draft that the design (23c) will fix:
+      (1) the link and the engine's health, with a baseline of idle and
+      cruise; (2) cruise and light load in closed loop, which is Codex's
+      staged cruise loop (line 17); (3) boost at part throttle; (4)
+      full throttle in third gear up to 5000 rpm; (5) full throttle in
+      third gear to the top, with the wideband; (6) full throttle in
+      second and first gear; (7) full throttle in fourth and fifth gear,
+      on a track; (8) a check drive of the final map in every gear, and
+      the report.
+    - There already: the live link with reconnect, the search for the
+      tuner and the values kept per ECU (pull request 2, merged); the
+      recordings; the four analyses with the two sets of rules; the
+      draft with the three-way overlay and its checks. In the companion
+      repository and coming in with 23b: which tune is installed, drives
+      paired with it, every standard value in one scan.
+    - Missing: lines 23c to 23m.
+    - The gap that needs the owner (23d): knock information on the live
+      link. The link reads a standard knock value (address 0x22, shown
+      as "Diagnostic knock signal (unverified)") and a knock switch. What
+      they mean on this ECU is not confirmed, so they are for display
+      only. The program also holds one address for the advance
+      multiplier, marked unverified. Ways to close the gap without the
+      vendor's program being taken apart: the vendor names the three
+      addresses or agrees in writing; the owner's own projectLAMBDA
+      settings file, if it holds his logging profile with addresses in
+      plain text; a comparison of what this program reads at the
+      standard address with the owner's projectLAMBDA logs of the same
+      stretch of road, which can support a meaning but not prove it,
+      because the two programs cannot record at the same time. Until
+      then a stage under load is recorded with projectLAMBDA and read by
+      this program afterwards.
+    - Not done, and why: the addresses are not copied out of the
+      vendor's program. The owner asked the project chat for it (04:01
+      and 04:02 UTC). Both sessions there declined, and this one keeps
+      the same rule: the installer's licence forbids decompiling except
+      where the law expressly permits it (`docs/vendor-software-scan.md`,
+      "About the licence"), and nobody here can say that the law permits
+      it in his case.
+    - `bad-antics/blackflag-ecu`, which the owner asked to have looked
+      through (about 04:11 UTC), holds nothing for this car. Its 23
+      files hold no source code; the program itself is a download of
+      163 MB that was not fetched and not run; its vehicle lists begin
+      in 2014 for Subaru; the rest are general tables of connectors and
+      protocols.
 
 ## Not verified
 
@@ -2078,6 +2188,8 @@ logger input and program updates. See [docs/capabilities.md](docs/capabilities.m
   `main` by the owner on 2026-12-07 at 01:45 UTC. The branch was started
   again from that merge and holds the work since. No new pull request is
   opened from here unless the owner asks.
+- The goal changed on 2026-12-07: read "What the program is for" in
+  `AGENTS.md` and "Open", item 11, first.
 - Codex's work is in the companion repository; read its `HANDOFF.md` and
   issue 1 there first (see "Open", item 9).
 - Before every commit: `gofmt -l .`, `go vet ./...`, `go test ./... -count=1`
