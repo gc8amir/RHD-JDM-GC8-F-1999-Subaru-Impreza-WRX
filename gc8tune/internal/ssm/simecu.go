@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/model"
 	"gc8tune/internal/sim"
 )
@@ -261,6 +262,16 @@ func Encode(mem map[uint32]byte, p Param, v float64) {
 	}
 }
 
+// simOnly names the value of the simulated engine that fills a parameter
+// which has no log key. What such a parameter reports on the real ECU is
+// not verified, so a recording does not use it as evidence and it carries
+// no key; the simulated car still has to show something a car could show.
+// Left empty, both would read -64 degrees for good.
+var simOnly = map[string]string{
+	"knock":       logdata.Knock,
+	"ign_learned": logdata.FineKnock,
+}
+
 // NewSimCar returns a simulated ECU driven by the engine simulator running
 // the given tune through a repeating mixed drive in real time. It is what
 // the "simulated car" entry in the port list connects to.
@@ -294,10 +305,14 @@ func NewSimCar(cal *model.Cal, seed int64) *SimECU {
 			smp = eng.Step(inner, rpm, tps, sg.Gear)
 		}
 		for _, p := range Params {
-			if p.Key == "" {
+			key := p.Key
+			if key == "" {
+				key = simOnly[p.ID]
+			}
+			if key == "" {
 				continue
 			}
-			if v, ok := smp[p.Key]; ok {
+			if v, ok := smp[key]; ok {
 				Encode(mem, p, v)
 			}
 		}

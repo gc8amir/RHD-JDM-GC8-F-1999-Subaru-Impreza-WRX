@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 06:41 UTC.
+Last updated: 2026-12-07, 06:53 UTC.
 
 ## Progress
 
-**About 60 % (estimate).** The figure is points done out of points in the
+**About 61 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -99,16 +99,16 @@ is worked out again; the change is noted under the table.
 | 23l. The documents for the loop (user guide, safety and limits), every sentence literal, and a browser check | 3 | open; a guess |
 | 23m. A review of the coach by agents that did not write it, and what it turns up | 4 | a guess until it has run |
 | 23n. Codex's review of the reconnect and port-search code (companion repository, `9d32698`): a port that opens after the search has reported still got a request; a found port was reported while the search still held it; a lost link whose port hung while opening stayed "reconnecting" past its 5 minutes with the recording unsaved | 2 | done: `abb3f63`, `abb7b93`, `81a6f3c`, each with Codex's test taken over and tests of this side beside it |
-| 23o. The owner's two uploads (SubieScope, PROTOCOL; both GPL, so ideas and facts only) and `bad-antics/blackflag-ecu`: what is worth taking for the link and the coach | 2 | open: the study of PROTOCOL is written, the one of SubieScope is running; Codex has written its own (`39efe10`). The first thing both show is the continuous read (line 23q) |
+| 23o. The owner's two uploads (SubieScope, PROTOCOL; both GPL, so ideas and facts only) and `bad-antics/blackflag-ecu`: what is worth taking for the link and the coach | 2 | done: both studies are in, and what they are worth is in "Open", item 15. The first thing both show is the continuous read (line 23q), which is in. Codex has written its own study of PROTOCOL (`39efe10`) |
 | 23p. Found in the review of line 23b: an answer from the ECU that arrives late was read as the values of the next request (32 values of other addresses in a reading that reported no error). Also the test Codex asked for: a link lost in the middle of a two-request reading | 2 | done: `5c30fc1`, `45edbb5` |
 | 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | done on 2026-12-07 at 05:50 UTC: merged three ways (base `acf2780`, 23 conflicts) with the late-answer handling of line 23p, the reconnect and the marked gaps kept. Added in the merge: a continuous read whose port fails is brought back by "Reconnect by itself"; the recorder on disk writes the gap column; a test that only identify and read requests are written. A continuous read is ended with a serial break, which the rule "identify and read, nothing else" did not cover: it is written into `AGENTS.md` as an exception the owner has not ruled on ("Open", item 13). The whole suite, the race detector on the link and the server, the three Windows builds and a browser check of the Live page (30 of 30) pass. None of it was run on the car |
 | 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
-| 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `f62aee5` | 2 | open; the second point needs the owner |
+| 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `1ff049a` (this line named `f62aee5` before, which was wrong) | 2 | open: the fourth point is fixed; the first and the third are to be built; the second needs the owner |
 | 23t-1. Codex's review of `037da41` (companion repository, `review/2026-12-07-037da41.md` at `59d661f`; issue 1, 05:49 UTC), the reader: an answer as long as the one that is waited for was taken for it. Live values were read from a late answer to the trouble-code request and the other way round, a reading of the same values was an older one, and an answer of a stopped continuous read was read as "no codes" or as the first value of the next continuous read | 4 | done: every read request asks for a size that no answer still on its way has, and when no size is left the ECU identifies itself first ("Open", item 14). Codex's three reader fixtures pass and return the current values in every case. Not tried on the car |
 | 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | open: being written by a background run |
 | 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | open: the merged tree has a guard; a test of it is being written |
 | 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | open: being written by a background run |
-| **Total** | **342** | **205 done** |
+| **Total** | **342** | **207 done** |
 
 Changes to the plan:
 
@@ -359,6 +359,10 @@ Changes to the plan:
   went from 334 to 342. Line 23t-1 is done with this commit: 205 of
   342 points, 60 %. Without the new lines it would have been 201 of
   334, 60 %.
+- 2026-12-07, 06:53 UTC. Line 23o is done (2 points): 207 of 342
+  points, 61 %. The total did not change. Of line 23s the simulated
+  car's knock value is fixed; the line stays open for its other three
+  points and no points are counted for it yet.
 
 ## Commit by commit
 
@@ -368,9 +372,56 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 06:41 UTC. "ssm: an answer is told from a late one by
-its size; the ECU identifies itself when no size is left"** (parent
-`ba458cb`).
+**2026-12-07, 06:53 UTC. "sim: the simulated car fills the two ignition
+values that have no log key"** (parent `e4c851a`).
+- Why: R4 of the review of the continuous read ("Open", item 13, line
+  23s). On the Live screen the simulated car showed -64° for
+  "Diagnostic knock signal (unverified)" and for "Learned ignition
+  timing" for as long as it ran. The simulator fills the ECU's memory
+  through each value's log key. The value at 0x22 lost its key in
+  `1ff049a`, when what it reports on this ECU was ruled unverified,
+  and the one at 0x28 never had one. A raw 0 reads (0 - 128) / 2.
+- Change, `internal/ssm/simecu.go`: `simOnly` names the value of the
+  simulated engine that fills a value without a key: its feedback
+  retard for 0x22 and its learned retard for 0x28. Neither gets a log
+  key back, so a recording still does not use them as knock evidence.
+- Test, `internal/ssm/simcar_knock_test.go`: over 30 readings of the
+  simulated car both values stay between -20° and 0.5°. Run against
+  the simulator of `e4c851a` (through an overlay) it fails at the
+  first reading with -64°.
+- Also in this commit, text only:
+    - the hash of the entry below, and what was done after its push;
+    - what the owner's two uploads and the other loggers are worth
+      (line 23o, done; "Open", item 15);
+    - a correction: the knock value lost its key in `1ff049a`, not in
+      `f62aee5` as line 23s and item 13 said.
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; `go test ./...
+  -count=1` ok (the commit's gate).
+- Open on hardware: nothing new.
+- Next for Codex: nothing to do for this one. Item 15 holds two facts
+  that bear on your review of `e4c851a`: RomRaider's logger sends
+  requests that name an address twice, and FastECU ends a continuous
+  read with a single-answer read request.
+
+**2026-12-07, 06:41 UTC. `e4c851a` "ssm: an answer is told from a late
+one by its size; the ECU identifies itself when no size is left"**
+(parent `ba458cb`).
+- After the push (06:48 UTC): Codex's fixtures were replayed on the
+  commit itself with the race detector. `replay.py stream`: both pass;
+  the stopped continuous read returns code 24 with and without a held
+  answer, and every receipt of the second continuous read is 93.
+  `replay.py public`: the six reader tests pass. Where the fixture
+  holds back all three tries of one read, that read ends as "no answer
+  from the ECU" and the operation after it returns the current values;
+  no value and no code list is published from a late answer. The four
+  server tests of the same set fail, as expected until lines 23t-2 to
+  23t-4 are in: `TestReviewRequestedChannelNowAvailable`,
+  `TestReviewReconnectDeadlineCoversOriginalClose`,
+  `TestReviewReconnectRechecksDeadlineBeforePublishing`,
+  `TestReviewReconnectOlderSaveKeepsNewerRecordingStatus`. The SHA,
+  the commands, the outcomes, the three limits and the open hardware
+  checks went to Codex as comment 18 of issue 1 of the companion
+  repository.
 - Why: Codex's review of `037da41` (issue 1 of the companion
   repository, 05:49 UTC; `review/2026-12-07-037da41.md` at `59d661f`).
   An answer carries a command and a size and nothing else. Its three
@@ -2574,7 +2625,10 @@ current tune's text exactly.
           defaults.
         - R4. The simulated car shows -64° as its diagnostic knock
           signal: the simulator fills values by their key, and that
-          value lost its key in `f62aee5`.
+          value lost its key in `1ff049a` (this item named `f62aee5`
+          before, which was wrong). Fixed on 2026-12-07 with the
+          commit "sim: the simulated car fills the two ignition values
+          that have no log key".
     - An idea for the first stage of the coach (line 23c): one parked
       "link test" that measures the polling rate, tries the continuous
       read and its stop, and writes down what it found, so that the
@@ -2623,6 +2677,102 @@ current tune's text exactly.
       studies of the owner's uploads are worth (23o); the review run
       of line 18; the design of the coach (23c).
 
+15. **State on 2026-12-07, 06:53 UTC: what the owner's uploads and the
+    other loggers are worth** (line 23o).
+    - What was read: the two archives the owner uploaded (SubieScope
+      0.7.1, a logger with guided tests; PROTOCOL, a logger for a
+      phone), `bad-antics/blackflag-ecu`, and, for one question, the
+      sources of RomRaider, FreeSSM, LibSSM2 and FastECU. All of it is
+      under the GPL or was treated as if it were: facts and ideas were
+      taken, no code and no text. None of it was run. The two long
+      studies are in the session's scratch folder and are not part of
+      the repository; what follows is what they are worth.
+    - Already in the program: the continuous read (line 23q), a
+      recording written to disk while it is made, the age of the last
+      reading, a damaged answer asked for again at once.
+    - For the coach (lines 23c and 23e), from SubieScope's guided
+      tests:
+        - A test is three things: the values it needs, a list of
+          steps, and one function that judges the recording. A step
+          is an instruction, a goal, the live values to show with the
+          range expected of each, and hints that appear while a
+          condition holds. The verdict of a test is its worst
+          finding. The runner does not change when a test is added.
+        - While a test runs, only its values are read. That is the
+          automatic choice of values the owner asked for, and it is
+          what makes the readings fast: the rate falls as the count
+          of addresses grows.
+        - The judging function selects rows by condition, so it runs
+          on any older recording as well. A rule that changes can be
+          applied to every drive already made.
+        - A pull is judged for quality before anything is concluded
+          from it: where it started and ended, whether the throttle
+          dipped, the rate of readings (SubieScope asks for a repeat
+          below 6 a second), dips in engine speed, its length. Each
+          failure comes with a sentence that tells the driver what to
+          do differently.
+        - A table of faults and the verdict expected of each, run
+          against the simulated car, keeps every threshold from
+          changing by accident.
+    - What SubieScope does not have and the coach needs: a plan
+      across tests (what comes next, what the last verdict was), the
+      gear as a condition a step can test, a count of repetitions, a
+      warning that stays on once raised and ends the step, a check of
+      the rate before a step starts, and any output toward a tune.
+    - For the link (lines 19, 22g and 23s):
+        - A connection message that tells three cases apart: nothing
+          came back; only the program's own request came back; bytes
+          came back that are no answer. The time one reading takes,
+          shown beside the status.
+        - The last few thousand frames in both directions, kept at
+          all times and offered as a download, headed by the ROM id
+          and the port. With an adapter of unknown design that is the
+          evidence for every silent spell.
+        - A value whose address is not confirmed for this ECU, read
+          alone once at connect and dropped if it gets no answer.
+        - Several named sets of values, switched only while nothing
+          is being recorded.
+        - A key that marks the current row of a recording.
+    - A fact about this car from the same reading: its ROM id is not
+      in the RomRaider logger definitions that SubieScope ships
+      (version 370; the oldest entries there are from 2001/02). No
+      address for the advance multiplier, the fine learning or the
+      feedback retard of this ECU comes from that source. What the
+      live link can show of knock stays the two standard values at
+      0x22 and 0x28, both unverified here (line 23d).
+    - How others end a continuous read, which bears on R2 of item 13.
+      RomRaider on a serial port sends a break and then empties the
+      input, as this program does. Through a J2534 interface it
+      writes twenty zero bytes, and so does SubieScope through an
+      OpenPort; SubieScope notes that the stream of one 2009 car
+      stopped on them. FastECU writes a single-answer read request
+      for one address. RomRaider's notes on the protocol say the ECU
+      goes on "until it receives another command". So a read request
+      may end a stream, and that would stay inside "identify and
+      read". Nobody here has tried it: the request would be written
+      while the ECU is transmitting on the same wire. Zero bytes
+      would be something new on the line and are the owner's
+      decision.
+    - How others size a request, which bears on line 23t-1.
+      RomRaider's logger removes duplicates per logged value and not
+      per address, so a value worked out from another one, logged
+      together with it, puts the same address into one request twice.
+      That was read from its code, not seen on a wire, and it says
+      nothing certain about an ECU of 1999. FreeSSM divides a read
+      into 33 addresses and LibSSM2 into 36, "which most control
+      units from year 2002+ should support". Nothing that was read
+      gives a figure for an ECU of 1999. This program stays at 32.
+    - Not to be taken: clearing the ECU's memory (a write), the ROM
+      reader and the flash writer in SubieScope's tree, and
+      PROTOCOL's table of trouble codes, which is the layout of a
+      later ECU family.
+    - `bad-antics/blackflag-ecu` holds nothing for this car (item 11).
+    - Next, in this order: the independent review of line 23t-1; the
+      background run's fixes (23t-2 to 23t-4, 23r); the check of the
+      line before identifying (R1); the review run of line 18; the
+      design of the coach (23c), which starts from the group "For the
+      coach" above.
+
 ## Not verified
 
 - The layout of a real projectLAMBDA log file: no sample log was available,
@@ -2653,7 +2803,9 @@ current tune's text exactly.
   answers a read request that names an address twice, and an identify
   request in the middle of a session, and whether the vendor's
   Bluetooth adapter ever hands an answer over late or out of order.
-  Tested against simulated links only.
+  Tested against simulated links only. RomRaider's logger sends
+  requests that name an address twice ("Open", item 15); that was read
+  from its code and was not seen on this ECU.
 - The program on Windows on an ARM processor. The package builds and
   its executable has the right machine type; it was not run there.
 - The meaning of trouble codes.
