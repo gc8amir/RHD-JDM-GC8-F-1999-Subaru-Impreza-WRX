@@ -693,9 +693,16 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		return evenly()
 	}
 	raw := cols[tcol]
-	// Clock times such as 12:34:56.789.
-	clock := 0
-	for i := 0; i < rows && i < 50; i++ {
+	// Clock times such as 12:34:56.789. The first 50 rows that hold
+	// something in the time column decide. A row that holds nothing there,
+	// as a logger writes before its clock has started, has no say: 26 of
+	// them in front of 24 dated rows once threw every date of a file away.
+	clock, held := 0, 0
+	for i := 0; i < rows && held < 50; i++ {
+		if strings.TrimSpace(timeText[i]) == "" {
+			continue
+		}
+		held++
 		if _, ok := parseClock(timeText[i]); ok {
 			clock++
 		}
@@ -704,7 +711,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	// dates is what the dates in front of the clock times gave (see
 	// clockTimes); it stays empty for a column of numbers.
 	var dates datesRead
-	if clock > 0 && clock >= min(rows, 50)/2 {
+	if clock > 0 && clock >= held/2 {
 		dates = clockTimes(raw, timeText)
 	} else {
 		switch canonicalClockUnit(units[tcol]) {
@@ -745,19 +752,35 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	}
 	// Rows whose time could not be read. A row without a time is still a
 	// row of the recording: to treat each as the start of a new recording
-	// would hide every knock event and every lean stretch next to it.
-	bad, example := 0, ""
+	// would hide every knock event and every lean stretch next to it. The
+	// column cannot be read when no row has a time that can be, or when
+	// most of the rows that hold something in it hold something else.
+	// Rows that hold nothing there do not count against it.
+	bad, empty, example := 0, 0, ""
 	for i := 0; i < rows; i++ {
-		if math.IsNaN(raw[i]) {
-			if bad == 0 {
-				example = strings.TrimSpace(timeText[i])
-			}
-			bad++
+		if !math.IsNaN(raw[i]) {
+			continue
 		}
+		text := strings.TrimSpace(timeText[i])
+		if text == "" {
+			empty++
+		} else if example == "" {
+			example = text
+		}
+		bad++
 	}
-	if bad > rows/2 {
-		l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: %d of %d rows hold neither a number nor a clock time this program knows (for example %q). Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", bad, rows, example))
+	if unread := bad - empty; bad == rows || unread > (rows-empty)/2 {
+		if example == "" {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: none of its %d rows holds a time. Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", rows))
+		} else {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the time column could not be read: %d of %d rows hold neither a number nor a clock time this program knows (for example %q). Samples are assumed to be 0.1 s apart, so anything that depends on rates of change is approximate and a pause in the recording cannot be seen", bad, rows, example))
+		}
 		return evenly()
+	}
+	if example == "" {
+		example = "an empty cell"
+	} else {
+		example = strconv.Quote(example)
 	}
 	// Normalise: start at zero, never decrease, mark discontinuities.
 	var steps []float64
@@ -785,7 +808,16 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		if filled < bad {
 			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
 		}
-		l.Warnings = append(l.Warnings, fmt.Sprintf("the time could not be read on %d of %d rows (for example %q); %s", bad, rows, example, note))
+		if bad > rows/2 {
+			// More rows without a time than with one: what the rows took is
+			// mostly a guess. The times that were read are kept all the
+			// same, so that a pause between them is still seen; one row
+			// with a time in front of 99 without one is not a measurement
+			// of how long the 99 took.
+			l.TimeEstimated = true
+			note += ". That is more than half of the rows, so the times of this log are marked as estimates: rates of change are approximate, and the ignition analysis restores no timing from it. The times that could be read are kept, so a pause between them can still be seen"
+		}
+		l.Warnings = append(l.Warnings, fmt.Sprintf("the time could not be read on %d of %d rows (for example %s); %s", bad, rows, example, note))
 	}
 	var offset, prev float64
 	started := false

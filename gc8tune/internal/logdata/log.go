@@ -57,8 +57,9 @@ type Log struct {
 	// selection for display. Older and third-party CSVs generally omit it.
 	DriveDetails *DriveDetails
 	// TimeEstimated is set when the times of the rows are not what the file
-	// says: it has no usable time column, or one that is coarser than the
-	// logging rate. How long something lasted is then an estimate, and
+	// says: it has no usable time column, one in which more than half of
+	// the rows hold no time that can be read, or one that is coarser than
+	// the logging rate. How long something lasted is then an estimate, and
 	// nothing that needs that as evidence is drawn from the log.
 	TimeEstimated bool
 

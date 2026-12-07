@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 13:39 UTC.
+Last updated: 2026-12-07, 13:54 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 228 of 366 points).** The figure is points done out of points in the
+**About 63 % (estimate; 229 of 366 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -115,9 +115,9 @@ is worked out again; the change is noted under the table.
 | 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | done: pull request 9 with the commit of 2026-12-07, 13:18 UTC (`fe3c027`), pull request 10 with the commit of 2026-12-07, 13:30 UTC (`988ce10`) |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
-| 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | open |
+| 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | done with the commit of 2026-12-07, 13:54 UTC ("Commit by commit") |
 | 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | open |
-| **Total** | **366** | **228 done** |
+| **Total** | **366** | **229 done** |
 
 Changes to the plan:
 
@@ -401,7 +401,67 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 13:39 UTC. "live: a reading that fails on a link that stays up
+**2026-12-07, 13:54 UTC. "logdata: rows without a time in front of dated rows
+no longer throw their dates away (Codex's issue 12)"** (parent `e2e9d35`).
+- Why: line 23ab, Codex's replay `dates` (companion issue 12). A logger
+  that writes rows before its clock has started leaves the time column
+  of those rows empty. The importer decided from the first 50 rows
+  whether the column holds clock times, and the empty rows took part in
+  that vote: 26 of them in front of 24 dated rows were enough for the
+  column to be read as numbers, which no dated row is, and the whole
+  column then counted as unreadable. The rows were taken to be 0.1 s
+  apart, and the MAF analysis took 80 trim readings 13 hours apart for
+  one steady stretch and proposed seven cells.
+- Change, `internal/logdata/csv.go` (`buildTime`):
+    - The vote looks at the first 50 rows that hold something in the
+      time column; an empty row has no say.
+    - The column cannot be read when none of its rows holds a time, or
+      when most of the rows that hold something there hold something
+      else; empty rows do not count against it. Before, more than half
+      of all rows without a readable time, empty or not, were enough.
+    - A log in which more than half of the rows hold no readable time
+      keeps the times that were read, so a pause between them is seen,
+      and is marked as having estimated times, so the ignition analysis
+      restores no timing from it. Before, such a log was read as 0.1 s
+      apart, with the mark. Without this part of the change, a file of
+      99 empty rows and one row with a time would have had 99 made-up
+      times and no mark.
+    - The note names "an empty cell" as its example where the first row
+      without a time is empty (before: `""`).
+    - `log.go`: the comment on `TimeEstimated` names the new case.
+- Documents: user guide, "Which logs work", the time bullet: when the
+  column cannot be read, that empty rows do not count against it, how
+  rows without a readable time are given one, and the half rule; the
+  bullet on a coarse clock now says that its three cases are those of a
+  coarse clock. Safety and limits, the list of logs whose row times are
+  estimates: it gains the half rule, and a time column whose unit is not
+  known, which the code already marked and the list left out.
+- Tests: `internal/logdata/rows_before_the_clock_test.go`: dated rows
+  after 0, 5, 26 and 49 empty rows keep their dates, the day between
+  them and a gap (26 and 49 fail without the fix); 60 empty rows in
+  front of 20 dated rows, a day, and 20 more: dates and pause kept, the
+  60 laid one second apart, the log marked (fails without the fix); 50
+  empty rows of 100: not marked; 40 unreadable cells among the 70 filled
+  ones of 130 rows: the column is not read; only empty and unknown
+  cells: not read. `internal/autotune/trims_hours_apart_test.go`: trim
+  readings 13 hours apart propose no airflow change, with every date,
+  after 26 and after 60 empty rows (the last two fail without the fix);
+  readings 0.1 s apart still do, also after 60 empty rows. Six versions
+  of the code with one part changed through a Go overlay (empty rows back
+  in the vote, empty rows counted as unreadable, the half mark taken
+  out, the half mark at exactly half, the unreadable rule without its
+  second part or with all rows as its measure) each fail at least one
+  test.
+- Checks: `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at
+  the commit's gate.
+- Not tried: no log from a logger that leaves the time column empty
+  before its clock starts is in the repository; the case is Codex's
+  made-up file and these tests.
+- Next for Codex: please replay `dates`
+  (`TestPeerDatedRowsAfterLoggerClockStarts`) on this commit. Line 23ac
+  is next on this side.
+
+**2026-12-07, 13:39 UTC. `e2e9d35` "live: a reading that fails on a link that stays up
 is marked in the recording (Codex's 1090da9)"** (parent `988ce10`).
 - Why: line 23w, Codex's continuity probe. A reading that failed while
   the link stayed up left no trace in the recording: the rows on either
