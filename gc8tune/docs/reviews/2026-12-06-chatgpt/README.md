@@ -141,9 +141,9 @@ what the code does.
 
 | # | Finding | Test of the review | State |
 |---|---|---|---|
-| 2.1 | The boost analysis raises wastegate duty where the same rows show knock retard and a mixture leaner than commanded | `TestIndependentBoostIgnoresMeasuredKnockAndLean` | **fixed** in `ITEM2HASH` |
-| 2.2 | Timing is restored where the same rows show a mixture leaner than commanded and boost over its target | `TestIndependentRestoreDespiteLeanOverboost` | **fixed** in `ITEM2HASH` |
-| 2.3 | Timing is restored although the tune has knock learning switched off (the same result warns about it) | `TestIndependentKnockProtectionDisabled` | **fixed** in `ITEM2HASH` |
+| 2.1 | The boost analysis raises wastegate duty where the same rows show knock retard and a mixture leaner than commanded | `TestIndependentBoostIgnoresMeasuredKnockAndLean` | **fixed** in `73a55dd` |
+| 2.2 | Timing is restored where the same rows show a mixture leaner than commanded and boost over its target | `TestIndependentRestoreDespiteLeanOverboost` | **fixed** in `73a55dd` |
+| 2.3 | Timing is restored although the tune has knock learning switched off (the same result warns about it) | `TestIndependentKnockProtectionDisabled` | **fixed** in `73a55dd` |
 | 2.4 | Fuel is removed from a cell while the same result reports that the two oxygen sensors disagree | `TestReviewFuelHoldsWhereOxygenSensorsDisagree` | open |
 | 2.5 | A column named after a factory air/fuel sensor is taken for a wideband and supports removing fuel | `TestAuditFactoryAFSensorCannotAuthorizeOpenLoopFuelRemoval` | open |
 | 2.6 | Rows of a cell with moving throttle and no long-term trim do not stop fuel from being removed there (the review lists it as a case to look at separately) | `TestReviewFuelMissingTrimOnTransientStillProtectsCell` | open |

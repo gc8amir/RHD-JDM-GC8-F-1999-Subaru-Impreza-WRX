@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 23:26 UTC.
+Last updated: 2026-12-07, 02:39 UTC.
 
 ## Progress
 
-**About 75 % (estimate).** The figure is points done out of points in the
+**About 67 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -58,12 +58,22 @@ is worked out again; the change is noted under the table.
 | 13. The rest of what the comparison shows to be worth having, each part with tests, documents and a browser check | 6 | a guess until the comparison is in |
 | 14-0. Outside review by ChatGPT, passed on by the owner on 2026-12-06: 27 findings against commit `26e6b0b`, with 25 Go tests and 3 browser checks. Received, kept in `docs/reviews/2026-12-06-chatgpt/`, and its Go tests run on the reviewed commit | 1 | done: all 25 fail there as the review says |
 | 14-1. Review, work item 1: an edit that lands on a map other than the one shown; an old download link that returns a later draft; a suggestion to restore timing that outlives its reference; a file with a ROM id the program does not expect that can be edited and written | 7 | done (commit `30dd6da`): all four findings fixed, each with tests; browser check 37 of 37; 35 deliberate changes each noticed |
-| 14-2. Review, work item 2: evidence against a change does not hold it (duty raised beside knock retard and a lean mixture; timing restored beside a lean mixture, boost over target, or with knock learning switched off; fuel removed while the oxygen sensors disagree, or on the word of a factory sensor column; the MAF curve changed from airflow at its limit) | 10 | open |
+| 14-2a. Review, work item 2, findings 2.1 to 2.3: duty raised beside knock retard and a lean mixture; timing restored beside a lean mixture and boost over target, or with knock learning switched off. The rule for both directions is now written once (`against.go`): a change in them needs the logs to rule out knock, a lean mixture and boost over target on its cell; a held change is listed with its map, counted, and never accepted | 6 | done (commit `73a55dd`); browser check 22 of 22 |
+| 14-2b. Review, work item 2, findings 2.4 to 2.7: fuel removed while the oxygen sensors disagree, on the word of a factory sensor column, or where rows with moving throttle lack the long-term trim; the MAF curve changed from airflow at its limit | 4 | open: Codex's branch `codex/oxygen-and-boost` holds an implementation; it is reviewed and merged under line 18 |
+| 14-2c. Found in the browser check of 14-2a: the page writes a time or a duration just under a whole minute as "1:60" or "1 min 60 s" | 1 | done (commit `96c28d5`) |
 | 14-3. Review, work item 3: what counts as measured (a clock unit in a column name; an advance multiplier in a unit or range it cannot have; the same recording opened twice; time across a gap; throttle that moves back and forth; pressure worked out with a stand-in barometer reading; an empty boost-target column; a saved recording opened again without its warning; drives not tied to a tune) | 14 | open |
 | 14-4. Review, work item 4: the fuel-cut warning looks at the highest pressure only; the boost analysis learns from rows it calls inconsistent with the tune | 3 | open |
 | 14-5. Review, work item 5: a knock event that opens another log of the same name; a Start page that is out of date loads the demonstration over unsaved edits; a change report that cannot be written; Connect stays disabled with two ports listed; exactly 4 % lean reported as more than 4 % | 5 | open |
 | 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
-| **Total** | **216** | **161 done** |
+| 15. Tune Lab hand-off, passed on by the owner on 2026-12-06 (23:49 UTC): ChatGPT's comparison of its Tune Lab with this program. Found on the owner's archive: the newer tune files hold `pe_delay` as 1×5 where the definitions expect 1×4, and 16 stored `spark_charge_temp` values do not sit on the step the editor assumes. Also: tie each drive to the tune it was recorded with | 5 | open; a guess. Codex's branch opens a file whose table shapes differ from the definitions for looking only (line 18); what the fifth `pe_delay` entry means is issue 6 of the companion repository and needs the owner's files |
+| 16a. The owner's rule of 2026-12-06: the program reads and tunes with a narrowband or a wideband oxygen sensor, and from 5000 rpm on only with a wideband. In the rule for timing given back and duty raised | 2 | done (commit `73a55dd`) |
+| 16b. The same rule in the fuelling check and the MAF calibration | 2 | open: as 14-2b |
+| 16c. The AEM 30-0310 wideband the owner has: its analog output from AEM's own manual, the tune's wideband calibration checked against it, and a log of it recorded apart and merged by time | 3 | open; a guess |
+| 17. The staged e-tuning loop asked for in issue 2 of the review repository: the closed-loop cruise revisions end to end, with restart and rollback replay | 8 | open; a guess. Codex's branch `codex/staged-cruise` (draft pull request 5 of the companion repository, `f5f16a0`) records which tune is installed and pairs drives with it; the candidate, its installation and the comparison of a fresh drive are still to be written |
+| 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | open |
+| 19. Owner's request of 2026-12-07: everything projectLAMBDA does with this car and its OBD adapter, and what can be improved, the Bluetooth link included. First the comparison against both builds again; then what can be closed without the vendor's flash routines (logging profiles kept, a wideband on a second port, finding and holding the link); what cannot be closed is said plainly | 6 | open; a guess until the comparison is in |
+| 20. Two independent final reviews together with Codex (owner, 2026-12-07): each one a review here by agents that did not write the code, the same commit handed to Codex, and what both turn up fixed | 6 | open; a guess |
+| **Total** | **253** | **170 done** |
 
 Changes to the plan:
 
@@ -225,6 +235,39 @@ Changes to the plan:
 - 2026-12-06, 23:26 UTC. The server part of 13b (commit `29db64c`,
   1 point) and work item 1 of the review (line 14-1, commit `30dd6da`,
   7 points) are done: 161 of 216 points, 75 %. No points were added.
+- 2026-12-07, 02:37 UTC. Findings 2.1 to 2.3 of the review are fixed
+  (commit `73a55dd`). Line 14-2 is split without adding points: 14-2a (2.1
+  to 2.3, 6 points, done) and 14-2b (2.4 to 2.7, 4 points). While this
+  step ran the owner asked that the program read and tune with either a
+  narrowband or a wideband oxygen sensor, with a wideband required from
+  5000 rpm on, said that every log of the car so far is narrowband only,
+  and that the wideband at hand is an AEM 30-0310. The rule is in the
+  gate for timing and duty (line 16a, 2 points, done in the same
+  commit); the fuelling check and the MAF calibration are line 16b (2
+  points); reading the AEM 30-0310 is line 16c (3 points, a guess). The
+  browser check of 2.1 to 2.3 showed the page writing 119.6 s as "1 min
+  60 s"; that is line 14-2c (1 point, done in commit `96c28d5`). Two pieces
+  of work that had come in and were not in the table yet are added as
+  guesses: the Tune Lab hand-off (line 15, 5 points) and the staged
+  e-tuning loop of issue 2 of the review repository (line 17, 5
+  points). The total went from 216 to 234, and 170 points are done:
+  73 %. Without the new work it would have been 167 of 216, 77 %.
+- 2026-12-07, 02:39 UTC. Four things changed the plan while the session
+  was stopped by the usage limit (about 01:10 to 02:20 UTC). (a) The
+  owner merged pull request #1 into `main` at 01:45 UTC; the branch was
+  started again from that merge (`8825e39`), which holds the same files
+  as `ba77885`. (b) Codex took `ba77885` and pushed two branches to the
+  companion repository: `codex/oxygen-and-boost` (pull request 4,
+  `24b395e`) and `codex/staged-cruise` (draft pull request 5,
+  `f5f16a0`); its hand-off gives this side the review turn. (c) The
+  owner asked that this program be finished together with Codex as
+  equals, with two independent final reviews (lines 18 and 20, 4 and 6
+  points). (d) The owner asked that the program do everything
+  projectLAMBDA does with this car and its OBD adapter, and for
+  improvements, the Bluetooth link included (line 19, 6 points, a
+  guess). Line 17 grows from 5 to 8 points now that its parts are
+  known. The total went from 234 to 253; 170 points are done: 67 %.
+  Without today's additions it would have been 170 of 234, 73 %.
 
 ## Done
 
@@ -1773,7 +1816,20 @@ current tune's text exactly.
      car names the same cannot be seen from here. If it does not, the
      Start screen says so and names the ids, and the definitions have
      to be checked against that ROM before it is added.
-   - Next: work item 2 (findings 2.1 to 2.7).
+   - **Findings 2.1 to 2.3 are done** (commit `73a55dd`): timing given back
+     and duty raised are held where the logs show knock, a lean mixture,
+     boost over target or near the fuel cut on the cell (for duty: at its
+     engine speed), or lack a reading that could show it. The rule is in
+     `internal/autotune/against.go`; a held change is listed with its
+     map (`MapChange.Held`), counted on the page and never accepted. The
+     review's three tests are in the suite as received; the review's test
+     of 1.3 had its log given the readings, marked "Changed here:".
+     Browser check `checks/work_item_2.cjs`, 22 of 22.
+   - Next: 2.4 to 2.7. The fuelling check and the MAF calibration are to
+     ask the same file (`stops(lessFuel)` and `stops(lessAirflow)` name
+     knock and a lean mixture so far and are not used yet). What a
+     missing reading means for taking fuel or airflow out is decided
+     with 2.5 and 2.6.
    - Order: work item 1 first, in a commit of its own (the review asks
      for that), then items 2 to 4 one family of failures per commit,
      then item 5. After each family an agent that did not write the
@@ -1788,6 +1844,88 @@ current tune's text exactly.
      documents in the same commit, the table in the review folder.
    - The uploaded `…-main.zip` holds the README of the `main` branch
      and nothing else; the program is on this branch only.
+
+7. **Oxygen sensors: the owner's rule** (given 2026-12-06): the program
+   reads and tunes with either a narrowband or a wideband; tuning from
+   5000 rpm on only with a wideband. Every log of the car so far is
+   narrowband only; the wideband at hand is an AEM 30-0310.
+   - Done (line 16a, commit `73a55dd`): in the rule for timing given back and
+     duty raised, a front oxygen sensor reading counts as a reading of
+     the mixture on cells the ECU reads below 5000 rpm, and from 5000 rpm
+     on only a wideband does (`wideOnlyRPM` and `reachesHigh` in
+     `against.go`). The reason of a suggested change says when only the
+     narrowband read its cell.
+   - Put to the owner: the staged e-tuning document of the review
+     repository (`review/staged-etuning.md`) asks for a qualified
+     wideband before any power-oriented change under load and says that
+     a stock narrowband alone cannot establish a rich mixture. The code
+     follows the owner's rule. If the owner wants the stricter one, it
+     is a change of `wideOnlyRPM`, its tests and the documents.
+   - Open (16b): the fuelling check and the MAF calibration. The
+     fuelling check suggests fuel only from a wideband already; the MAF
+     calibration still takes closed-loop trims at any engine speed.
+   - Open (16c): the AEM 30-0310. Its analog output (volts to lambda)
+     is taken from AEM's own manual before anything relies on it; then
+     the tune's wideband calibration (`wideband_cal`, used when
+     `wideband_enable` is on) is checked against it, and a log of the
+     AEM recorded apart (for example through the auxiliary input of the
+     vendor's adapter) is merged by time.
+8. **Tune Lab hand-off and staged e-tuning** (lines 15 and 17). The
+   owner passed on ChatGPT's comparison of its Tune Lab with this
+   program (2026-12-06, 23:49 UTC); the review repository
+   (`gc8amir/gc8amir-GC8-Tune-Lab-Review`) holds the same comparison
+   and an issue for staged e-tuning. The hand-off asks that the owner's
+   tune files and drive logs stay out of Git.
+   - First: the shape of `pe_delay` (1×5 in the owner's newer files,
+     1×4 in the definitions) and the `spark_charge_temp` values that do
+     not sit on the assumed step. Until that is settled an edit to such
+     a file must not be offered as if nothing were in doubt.
+   - Then: tie each drive to the tune it was recorded with (also finding
+     3.9 of the review), the duty-mismatch quarantine (4.2) and the fuel
+     cut at each row's barometric pressure in the warning (4.1, with the
+     fourth probe of the review's ignition file).
+   - Staged e-tuning (issue 2 of the review repository): the closed-loop
+     cruise revisions end to end, with restart and rollback replay.
+     Sized when started.
+   - Issue 1 of the review repository asks for an entry after each
+     pushed step. The owner said on 2026-12-07 to work with Codex as
+     equals, so the entries are posted there from now on.
+9. **Work with Codex** (lines 17, 18 and 20). Codex and this side are
+   equal partners; the owner chooses whose turn it is; each pushed step
+   is reviewed by the other. The companion repository
+   (`gc8amir/gc8amir-GC8-Tune-Lab-Review`, private) holds a copy of
+   this folder that started from the files of `ba77885`.
+   - State on 2026-12-07: the turn is here. Codex's two branches are
+     checked out beside this repository for reading. Neither is merged.
+   - Both sides wrote a rule for what holds more duty and more timing:
+     `internal/autotune/against.go` here (commit `73a55dd`) and
+     `protection_evidence.go` with `wideband_source.go` there. They
+     differ where the owner's rule and the staged e-tuning document
+     differ (open item 7): here the front oxygen sensor counts below
+     5000 rpm; there no narrowband reading rules out a lean mixture
+     under load. One rule has to come out of the two.
+   - First actions: review `24b395e` by agents that did not write it,
+     each finding with a second agent that tries to refute it; apply
+     its changes to this folder with a three-way merge; settle the
+     rule; run both sides' tests and Codex's replay
+     (`review/probes/replay-checkpoint.py`); post the review and the
+     pushed commit in issue 1 of the companion repository.
+   - Left over from 14-2a: the check of the new document text against
+     the code, sentence by sentence (run `wf_19a5cd04-f63`), was ended
+     by the usage limit before either agent reported. The text changes
+     again with the merge, so the check is run on the merged text.
+   - Seen once: `TestFaultOnTheLinkKeepsTheRecording` failed in a full
+     run (the test asked for the outcome of the recording before the
+     server had put it away) and passed 30 times out of 30 on its own,
+     on this commit and on `ba77885`. Codex's branch changes the test to
+     wait for the outcome; that comes with the merge.
+   - Another session of the owner (the project thread) asked at 00:38
+     UTC that this work be handed over to it. The owner then wrote here
+     and asked this session to finish, so the work stays here; the
+     other session was told.
+   - Only in this session's scratch folder, lost with it: the seven
+     surveys of other tuning software (step 12). What they show to be
+     missing goes into the repository with line 19.
 
 ## Not verified
 
@@ -1837,9 +1975,13 @@ logger input and program updates. See [docs/capabilities.md](docs/capabilities.m
 
 ## Picking the work up again
 
-- Branch `claude/blissful-faraday-mdz5n1`. Pull request #1 is open on it
-  (opened from the owner's account on 2026-12-04, not by this work). Nothing
-  about the pull request is changed from here unless the owner asks.
+- Branch `claude/blissful-faraday-mdz5n1`. Pull request #1 (opened from
+  the owner's account on 2026-12-04, not by this work) was merged into
+  `main` by the owner on 2026-12-07 at 01:45 UTC. The branch was started
+  again from that merge and holds the work since. No new pull request is
+  opened from here unless the owner asks.
+- Codex's work is in the companion repository; read its `HANDOFF.md` and
+  issue 1 there first (see "Open", item 9).
 - Before every commit: `gofmt -l .`, `go vet ./...`, `go test ./... -count=1`
   in this folder; all three were clean at the last push.
 - Try the program without a car or a file: `go run ./cmd/gc8tune`, then
