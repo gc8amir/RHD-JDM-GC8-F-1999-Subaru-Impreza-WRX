@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"gc8tune/internal/logdata"
 )
 
 const recordingPageSize = 25
@@ -236,6 +238,17 @@ func (sv *Server) hRecordingDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 		http.ServeContent(w, r, name, info.ModTime(), file)
+	})
+}
+
+func (sv *Server) hRecordingDetails(w http.ResponseWriter, r *http.Request) {
+	sv.withSavedRecording(w, r, func(_ *os.Root, _ string, f *os.File, _ fs.FileInfo) {
+		details, err := logdata.ReadDriveDetails(f)
+		if err != nil {
+			fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("Cannot read drive details: %v", err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"details": details})
 	})
 }
 

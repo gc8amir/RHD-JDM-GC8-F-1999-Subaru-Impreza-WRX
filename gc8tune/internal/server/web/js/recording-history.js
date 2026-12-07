@@ -2,9 +2,28 @@
 import * as api from './api.js';
 import { compareSHA256 } from './checksum.js';
 import { add, clear, fmtBytes, h } from './util.js';
+import { driveDetailsView } from './drive-details.js';
 
 function recordingRow(file, signal) {
   const result = h('div');
+  const detailsPanel = h('div', { hidden: true });
+  const detailsButton = h('button', { class: 'small quiet', text: 'Drive details', 'aria-expanded': 'false',
+    on: { click: async () => {
+      detailsPanel.hidden = !detailsPanel.hidden;
+      detailsButton.setAttribute('aria-expanded', String(!detailsPanel.hidden));
+      if (detailsPanel.hidden || detailsPanel.firstElementChild) return;
+      detailsButton.disabled = true;
+      detailsPanel.textContent = 'Reading drive details…';
+      try {
+        const query = new URLSearchParams({ name: file.name });
+        const { details } = await api.get('/api/live/history/details?' + query, signal);
+        if (!signal.aborted) detailsPanel.replaceChildren(driveDetailsView(details));
+      } catch (err) {
+        if (!signal.aborted) detailsPanel.textContent = err.message;
+      } finally {
+        if (!signal.aborted) detailsButton.disabled = false;
+      }
+    } } });
   const button = h('button', { class: 'small quiet', text: 'Show SHA-256', on: { click: showHash } });
   async function showHash() {
     button.disabled = true;
@@ -32,7 +51,7 @@ function recordingRow(file, signal) {
     download: file.name, 'aria-label': 'Download ' + file.name });
   return h('tr', null,
     h('td', { text: file.name }), h('td', { text: new Date(file.modified).toLocaleString() }),
-    h('td', { text: fmtBytes(file.bytes) }), h('td', null, h('div', { class: 'row' }, download, button), result));
+    h('td', { text: fmtBytes(file.bytes) }), h('td', null, h('div', { class: 'row' }, download, detailsButton, button), detailsPanel, result));
 }
 
 export function recordingHistory() {

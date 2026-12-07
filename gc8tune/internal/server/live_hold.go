@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/ssm"
 )
 
@@ -24,10 +25,11 @@ import (
 // whose request does not come back, is not ended. Its port is closed, and
 // the link is started again on the same port after a wait, again and again
 // until it comes back or the hold runs out. It takes only an ECU that
-// reports the same firmware id, and reads the same values in the same
-// order, so that a recording that was running goes on with the same
-// columns. The time without readings is a gap in the recording, and the
-// log made from it says when and for how long the link was lost.
+// reports the same firmware id and SSM system id, and reads the same
+// values in the same order, so that a recording that was running goes on
+// with the same columns. The time without readings is a gap in the
+// recording, and the log made from it says when and for how long the link
+// was lost.
 //
 // When the hold runs out is fixed at the moment the link is lost, and it is
 // the time the status shows from then on. It is not moved. It is the limit
@@ -59,21 +61,24 @@ const defaultHoldFor = 5 * time.Minute
 
 // linkInfo is what the link that is up was asked for and found.
 type linkInfo struct {
-	req    connectRequest
-	romID  string   // the firmware id the ECU reported
-	params []string // ids of the values read, in the order of the plan
+	req         connectRequest
+	details     *logdata.DriveDetails // fixed at identification for the life of this link
+	profileNote string
+	omitted     []omittedLiveParam
 }
 
 // holding is a lost link being brought back. There is one for each time the
 // link is lost, made at that moment (see loseLocked) and kept in live.hold
 // until the link is back, given up or ended.
 type holding struct {
-	req    connectRequest // what the link that was lost was asked for
-	romID  string         // only an ECU reporting this firmware id is taken
-	params []string       // the values to read, in this order
-	why    string         // what happened to the link
-	lost   time.Time
-	until  time.Time // when trying stops: fixed when the link is lost
+	req connectRequest // what the link that was lost was asked for
+	// link is the link that was lost. Only an ECU reporting its firmware
+	// id and SSM system id is taken, and the values of its drive details
+	// are read, in their order (details.Recorded).
+	link  *linkInfo
+	why   string // what happened to the link
+	lost  time.Time
+	until time.Time // when trying stops: fixed when the link is lost
 	// timer gives the link up at until, whatever is going on then (see
 	// expireHold). It runs from the moment the link is lost.
 	timer *time.Timer
@@ -198,7 +203,7 @@ func (sv *Server) holdFor() time.Duration {
 // status is the status of a link being brought back.
 func (h *holding) status(req connectRequest, restored int) liveStatus {
 	return liveStatus{
-		State: "reconnecting", Port: req.Port, Sim: req.Port == SimPort, Reconnect: true, Restored: restored, ROMID: h.romID,
+		State: "reconnecting", Port: req.Port, Sim: req.Port == SimPort, Reconnect: true, Restored: restored, ROMID: h.link.details.ROMID, SSMID: h.link.details.SSMID,
 		Error: "The link to the tuner was lost: " + h.why + ". Reconnecting by itself. A recording that was running goes on once the link is back, with a gap where there are no readings. Disconnect to stop trying.",
 		Retry: &retryStatus{Tries: h.tries, Since: unixMS(h.lost), Until: unixMS(h.until), Last: h.last},
 	}
@@ -315,7 +320,7 @@ func (sv *Server) loseLocked(why string) *holding {
 	if l.hold != nil {
 		return l.hold
 	}
-	h := &holding{req: l.cur.req, romID: l.cur.romID, params: l.cur.params, why: why, lost: now, until: now.Add(sv.holdFor())}
+	h := &holding{req: l.cur.req, link: l.cur, why: why, lost: now, until: now.Add(sv.holdFor())}
 	h.timer = time.AfterFunc(h.until.Sub(now), func() { sv.expireHold(h) })
 	l.hold = h
 	l.st = h.status(h.req, l.restored)

@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -199,6 +200,22 @@ func (sv *Server) liveMemory() (liveSettings, string) {
 	return out, sv.liveSetNote
 }
 
+type liveChoice struct {
+	mode      string
+	requested []string
+	params    []ssm.Param
+	note      string
+	omitted   []omittedLiveParam
+}
+
+func paramIDs(params []ssm.Param) []string {
+	ids := make([]string, len(params))
+	for i, p := range params {
+		ids[i] = p.ID
+	}
+	return ids
+}
+
 // chooseValues picks what a new link reads from what the ECU offers (avail,
 // with unconfirmed values only when the owner asked for them). The profile
 // "all-supported" reads every one of them. Values asked for by id are read
@@ -207,67 +224,75 @@ func (sv *Server) liveMemory() (liveSettings, string) {
 // for this ECU and the request does not ask for the standard set. The note
 // says where the choice came from when it is not the one asked for or the
 // standard set.
-func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen []ssm.Param, note string, omitted []omittedLiveParam) {
-	byID := map[string]ssm.Param{}
+func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (choice liveChoice) {
+	byID := make(map[string]ssm.Param, len(avail))
 	for _, p := range avail {
 		byID[p.ID] = p
 	}
 	switch {
 	case req.Profile == allSupportedProfile:
-		return avail, "", nil
+		return liveChoice{mode: "all-supported", params: avail, requested: paramIDs(avail)}
 	case len(req.Params) > 0:
-		want := map[string]bool{}
+		choice.mode = "explicit"
+		seen := map[string]bool{}
 		for _, id := range req.Params {
-			want[id] = true
-		}
-		for _, p := range avail {
-			if want[p.ID] {
-				chosen = append(chosen, p)
-				delete(want, p.ID)
-			}
-		}
-		for _, id := range req.Params {
-			if !want[id] {
+			if seen[id] {
 				continue
 			}
-			delete(want, id)
-			item := omittedLiveParam{ID: id, Name: id, Reason: "Unknown channel ID."}
-			if p, ok := ssm.ParamByID(id); ok {
-				item.Name = p.Name
-				item.Reason = "The ECU did not advertise this channel."
-				if p.CapByte == 0 && !req.Unverified {
-					item.Reason = "Unconfirmed channels are turned off."
+			seen[id] = true
+			choice.requested = append(choice.requested, id)
+			if _, offered := byID[id]; !offered {
+				item := omittedLiveParam{ID: id, Name: id, Reason: "Unknown channel ID."}
+				if p, ok := ssm.ParamByID(id); ok {
+					item.Name = p.Name
+					item.Reason = "The ECU did not advertise this channel."
+					if p.CapByte == 0 && !req.Unverified {
+						item.Reason = "Unconfirmed channels are turned off."
+					}
+				} else if id == "" {
+					item.Name = "(empty channel ID)"
 				}
-			} else if id == "" {
-				item.Name = "(empty channel ID)"
+				choice.omitted = append(choice.omitted, item)
 			}
-			omitted = append(omitted, item)
 		}
-		return chosen, "", omitted
+		for _, p := range avail {
+			if seen[p.ID] {
+				choice.params = append(choice.params, p)
+			}
+		}
+		return choice
 	case !req.Standard && len(kept) > 0:
+		choice.mode = "saved"
+		choice.requested = slices.Clone(kept)
 		var missing []string
 		for _, id := range kept {
 			if p, ok := byID[id]; ok {
-				chosen = append(chosen, p)
+				choice.params = append(choice.params, p)
 			} else {
 				missing = append(missing, id)
 			}
 		}
-		if len(chosen) > 0 {
-			note = "Reading the values chosen for this ECU last time. \"Back to the standard set\" forgets that choice."
+		if len(choice.params) > 0 {
+			choice.note = "Reading the values chosen for this ECU last time. \"Back to the standard set\" forgets that choice."
 			if len(missing) > 0 {
-				note += fmt.Sprintf(" %d of them %s not offered now and %s left out: %s (unconfirmed values are switched off, or the ECU does not report them).", len(missing), plural3(len(missing), "is", "are"), plural3(len(missing), "is", "are"), names(missing))
+				choice.note += fmt.Sprintf(" %d of them %s not offered now and %s left out: %s (unconfirmed values are switched off, or the ECU does not report them).", len(missing), plural3(len(missing), "is", "are"), plural3(len(missing), "is", "are"), names(missing))
 			}
-			return chosen, note, nil
+			return choice
 		}
-		note = fmt.Sprintf("None of the values chosen for this ECU last time is offered now (%s), so the standard set is read.", names(missing))
+		choice.mode = "saved-fallback-standard"
+		choice.note = fmt.Sprintf("None of the values chosen for this ECU last time is offered now (%s), so the standard set is read.", names(missing))
+	default:
+		choice.mode = "standard"
 	}
 	for _, p := range avail {
 		if p.Core {
-			chosen = append(chosen, p)
+			choice.params = append(choice.params, p)
 		}
 	}
-	return chosen, note, nil
+	if choice.mode == "standard" {
+		choice.requested = paramIDs(choice.params)
+	}
+	return choice
 }
 
 func plural3(n int, one, many string) string {

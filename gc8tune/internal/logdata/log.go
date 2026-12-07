@@ -47,6 +47,10 @@ type Log struct {
 	Restart  []bool
 	Channels []*Channel
 	Warnings []string
+
+	// DriveDetails holds the original recorder identification and parameter
+	// selection for display. Older and third-party CSVs generally omit it.
+	DriveDetails *DriveDetails
 	// TimeEstimated is set when the times of the rows are not what the file
 	// says: it has no usable time column, or one that is coarser than the
 	// logging rate. How long something lasted is then an estimate, and

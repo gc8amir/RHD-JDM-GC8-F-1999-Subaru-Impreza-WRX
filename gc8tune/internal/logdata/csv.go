@@ -147,7 +147,7 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 	var lines []string
 	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	sc.Buffer(make([]byte, 0, 1<<20), maxCSVLine)
 	for sc.Scan() {
 		lines = append(lines, strings.TrimRight(sc.Text(), "\r"))
 	}
@@ -155,7 +155,11 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		return nil, fmt.Errorf("reading %s: %w", name, err)
 	}
 
-	l := &Log{Name: name, SourceSHA: sourceSHA}
+	details, detailsErr := ReadDriveDetails(bytes.NewReader(data))
+	l := &Log{Name: name, SourceSHA: sourceSHA, DriveDetails: details}
+	if detailsErr != nil {
+		l.Warnings = append(l.Warnings, "The saved drive details could not be read: "+detailsErr.Error())
+	}
 	// Locate the header: the first line that splits into at least two fields
 	// and is followed, within two lines, by a mostly numeric row with the
 	// same number of fields.
@@ -1684,7 +1688,7 @@ func WriteCSV(w io.Writer, l *Log) error {
 	for i := 1; i < len(l.Gap) && i < len(l.Time); i++ {
 		gaps = gaps || l.Gap[i]
 	}
-	chans := writeCSVHeading(bw, l, gaps)
+	chans := writeCSVHeading(bw, l, gaps, "") // a normalized export can have a different channel layout
 	var stamp float64
 	for i := range l.Time {
 		if l.sourceRepeats == nil || !l.sourceRepeats[i] {
@@ -1709,25 +1713,32 @@ func WriteCSV(w io.Writer, l *Log) error {
 	return bw.Flush()
 }
 
-// WriteCSVHeading writes what WriteCSV writes before its first row: the
-// marker lines and the heading, ending in the column named GapColumn when
-// gaps is set. A recorder that writes its rows as they arrive starts its
-// file with it. A row then is the time with three decimals, one value per
-// channel (empty where there is none) and, with gaps, 1 or 0.
+// WriteCSVHeading begins the recorder's original file, including any
+// capture-time drive details. Rows follow in channel order with a trailing
+// GapColumn flag when gaps is set.
 func WriteCSVHeading(w io.Writer, l *Log, gaps bool) error {
 	bw := bufio.NewWriter(w)
-	writeCSVHeading(bw, l, gaps)
+	var comment string
+	if l.DriveDetails != nil {
+		var err error
+		comment, err = l.DriveDetails.comment(len(l.Channels))
+		if err != nil {
+			return err
+		}
+	}
+	writeCSVHeading(bw, l, gaps, comment)
 	return bw.Flush()
 }
 
 // writeCSVHeading writes the marker lines and the heading, and returns the
 // channels that have a column, in the order of their columns.
-func writeCSVHeading(bw *bufio.Writer, l *Log, gaps bool) []*Channel {
+func writeCSVHeading(bw *bufio.Writer, l *Log, gaps bool, driveComment string) []*Channel {
 	if l.TimeEstimated {
 		bw.WriteString(estimatedTimeMarker + "\r\n")
 	}
 	if l.SSMRecording {
 		bw.WriteString(ssmMarker + "\r\n")
+		bw.WriteString(driveComment)
 	}
 	bw.WriteString("Time (s)")
 	var chans []*Channel

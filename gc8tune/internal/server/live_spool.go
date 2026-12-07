@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"bytes"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -71,6 +70,20 @@ func captureDir(dir string) error {
 // reconnects by itself can lose readings in its middle, and the heading
 // is written before anybody knows whether it will.
 func newCaptureSpool(root string, start time.Time, params []ssm.Param, gapColumn bool) (*captureSpool, error) {
+	return newCaptureSpoolWithDetails(root, start, params, gapColumn, nil)
+}
+
+func newCaptureSpoolWithDetails(root string, start time.Time, params []ssm.Param, gapColumn bool, details *logdata.DriveDetails) (*captureSpool, error) {
+	if details != nil {
+		if len(details.Recorded) != len(params) {
+			return nil, errors.New("recorded parameters differ from the polling plan")
+		}
+		for i, p := range params {
+			if details.Recorded[i] != p.ID {
+				return nil, errors.New("recorded parameter order differs from the polling plan")
+			}
+		}
+	}
 	dir := filepath.Join(root, "live-spool")
 	if err := captureDir(dir); err != nil {
 		return nil, err
@@ -98,7 +111,9 @@ func newCaptureSpool(root string, start time.Time, params []ssm.Param, gapColumn
 		return nil, err
 	}
 	var header bytes.Buffer
-	if err = logdata.WriteCSVHeading(&header, captureLayout(params), gapColumn); err == nil {
+	layout := captureLayout(params)
+	layout.DriveDetails = details
+	if err = logdata.WriteCSVHeading(&header, layout, gapColumn); err == nil {
 		_, err = s.file.Write(header.Bytes())
 	}
 	if err == nil {
@@ -313,29 +328,14 @@ func (sv *Server) finishCapture(s *captureSpool, warn string) (*logEntry, string
 // only removable fragment is the unterminated tail of an interrupted write.
 func (s *captureSpool) inspect() error {
 	r := bufio.NewReaderSize(s.file, 128<<10) // bounded by one native numeric scan
-	var marker bytes.Buffer
-	if err := logdata.WriteCSV(&marker, captureLayout(nil)); err != nil {
+	_, columns, size, err := logdata.ReadRecordingHeading(r)
+	if err != nil {
 		return err
 	}
-	wantMarker, _, _ := bytes.Cut(marker.Bytes(), []byte("\n"))
-	line, err := r.ReadSlice('\n')
-	if err != nil || !bytes.Equal(bytes.TrimSuffix(line, []byte("\n")), wantMarker) {
-		return errors.New("incomplete or unrecognized SSM source header")
-	}
-	s.size = int64(len(line))
-	line, err = r.ReadSlice('\n')
-	if err != nil {
-		return errors.New("incomplete channel header")
-	}
-	fields, err := csv.NewReader(bytes.NewReader(line)).Read()
-	if err != nil || len(fields) < 2 || fields[0] != "Time (s)" {
-		return errors.New("invalid channel header")
-	}
-	s.columns = len(fields)
-	s.size += int64(len(line))
+	s.columns, s.size = columns, size
 	var previous float64
 	for {
-		line, err = r.ReadSlice('\n')
+		line, err := r.ReadSlice('\n')
 		if err == io.EOF {
 			return nil
 		}

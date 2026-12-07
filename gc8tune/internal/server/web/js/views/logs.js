@@ -4,6 +4,7 @@ import * as api from '../api.js';
 import { h, clear, add, icon, TUNES, tuneKey, fmtSig, signed, fmtTime, fmtDuration, plural } from '../util.js';
 import { TimePanels } from '../charts.js';
 import { oxygenPanel } from '../oxygen.js';
+import { driveDetailsView } from '../drive-details.js';
 
 const DEFAULT_MEASURED = ['rpm', 'tps', 'load', 'map', 'knock', 'stft'];
 const DEFAULT_PROJECTED = ['spark', 'fuel', 'boostTarget'];
@@ -163,6 +164,8 @@ export default {
         h('span', { class: 'chip', text: `${fmtDuration(data.duration)} · ${data.samples.toLocaleString('en-US')} samples${rate ? ' · ' + fmtSig(rate, 2) + ' per second' : ''}` }),
         h('span', { class: 'spacer' }),
         h('button', { class: 'small quiet', text: 'Close this log', on: { click: async () => { const n = await app.run(() => api.post('/api/logs/remove', { id: data.id })); if (n) { mem.id = 0; app.setState(n); } } } })));
+      if (data.driveDetails) head.append(h('details', null,
+        h('summary', { text: 'Drive details' }), driveDetailsView(data.driveDetails)));
       head.append(oxygenPanel(data, app.state.current, async (body) => {
         const state = await app.run(() => api.post('/api/logs/oxygen', body));
         if (state) app.setState(state);

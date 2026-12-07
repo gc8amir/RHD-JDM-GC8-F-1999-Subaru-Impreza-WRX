@@ -682,18 +682,18 @@ func TestALinkLostInTheMiddleOfAReadingLeavesNoPartOfItInTheRecording(t *testing
 	}
 	defer f.Close()
 	rd := csv.NewReader(f)
-	rd.FieldsPerRecord = -1 // the file begins with a line that says what it is
+	rd.Comment = '#'
 	rows, err := rd.ReadAll()
 	if err != nil {
 		t.Fatal(err)
-	}
-	for len(rows) > 0 && rows[0][0] != "Time (s)" {
-		rows = rows[1:]
 	}
 	if len(rows) < 7 {
 		t.Fatalf("the file holds %d rows from its heading on", len(rows))
 	}
 	head, rows := rows[0], rows[1:]
+	if head[0] != "Time (s)" {
+		t.Fatalf("unexpected time heading %q", head[0])
+	}
 	if len(head) != len(before.Params)+2 || head[len(head)-1] != logdata.GapColumn {
 		t.Fatalf("the file has %d columns ending in %q; want the time, %d values and %q", len(head), head[len(head)-1], len(before.Params), logdata.GapColumn)
 	}

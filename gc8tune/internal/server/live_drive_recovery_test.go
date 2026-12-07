@@ -1,0 +1,89 @@
+package server
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"gc8tune/internal/logdata"
+	"gc8tune/internal/ssm"
+)
+
+func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
+	details := &logdata.DriveDetails{ROMID: "0102030405", SSMID: "AABBCC", Selection: "explicit",
+		Requested: []string{"future", "rpm"}, Recorded: []string{"rpm"}}
+	rpm, _ := ssm.ParamByID("rpm")
+	for _, mode := range []string{"stopped", "crash", "storage-fault"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			s, err := newCaptureSpoolWithDetails(dir, time.Now(), []ssm.Param{rpm}, true, details)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				if err := s.append(float64(i), []float64{float64(1000 + i)}, i == 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prefix, err := os.ReadFile(s.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved string
+			if mode == "crash" {
+				if _, err := s.file.WriteString("2.000,19"); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.file.Close(); err != nil {
+					t.Fatal(err)
+				}
+				s.file = nil
+				s.release(false) // the crashed process no longer owns its OS lease
+				if err := recoverCapture(dir, filepath.Base(s.path), s.stem); err != nil {
+					t.Fatal(err)
+				}
+				saved = filepath.Join(dir, "logs", s.stem+"-recovered.csv")
+			} else {
+				if mode == "storage-fault" {
+					if _, err := s.file.WriteString("2.000,19"); err != nil {
+						t.Fatal(err)
+					}
+					s.fault = os.ErrPermission
+				}
+				sv := &Server{s: newSession(nil)}
+				var entry *logEntry
+				entry, saved, _, err = sv.finishCapture(s, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "stopped" && (entry == nil || !reflect.DeepEqual(entry.Log.DriveDetails, details)) {
+					t.Fatal("auto-opened drive lost the snapshot")
+				}
+				if mode == "storage-fault" && (entry != nil || !strings.HasSuffix(saved, "-interrupted.csv")) {
+					t.Fatal("storage fault lost its interrupted disposition")
+				}
+			}
+			got, err := os.ReadFile(saved)
+			if err != nil || !bytes.Equal(got, prefix) {
+				t.Fatalf("saved bytes differ from the complete prefix: %v", err)
+			}
+			reopened, err := logdata.ReadDriveDetails(bytes.NewReader(got))
+			if err != nil || !reflect.DeepEqual(reopened, details) {
+				t.Fatalf("saved metadata %+v, err %v", reopened, err)
+			}
+		})
+	}
+}
+
+func TestDriveDetailsMustMatchPlanOrder(t *testing.T) {
+	details := &logdata.DriveDetails{ROMID: "0102030405", SSMID: "AABBCC", Selection: "standard",
+		Requested: []string{"rpm", "maf"}, Recorded: []string{"maf", "rpm"}}
+	_, err := newCaptureSpoolWithDetails(t.TempDir(), time.Now(), ssm.Params[:2], false, details)
+	if err == nil {
+		t.Fatal("recorder accepted a parameter list that did not match the physical column order")
+	}
+}

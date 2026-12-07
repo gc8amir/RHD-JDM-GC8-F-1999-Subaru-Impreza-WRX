@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 13:18 UTC.
+Last updated: 2026-12-07, 13:30 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 225 of 364 points).** The figure is points done out of points in the
+**About 62 % (estimate; 226 of 364 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -112,7 +112,7 @@ is worked out again; the change is noted under the table.
 | 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, 12:26 UTC (`d75be25`, "Commit by commit"); Codex's probes replayed there. Not tried on the car |
 | 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
 | 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | open |
-| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | half done: pull request 9 with the commit of 2026-12-07, 13:18 UTC ("Commit by commit"); pull request 10 open |
+| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | done: pull request 9 with the commit of 2026-12-07, 13:18 UTC (`fe3c027`), pull request 10 with the commit of 2026-12-07, 13:30 UTC ("Commit by commit") |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
 | **Total** | **364** | **224 done** |
@@ -394,7 +394,85 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 13:18 UTC. "live: the SHA-256 of a saved recording, worked
+**2026-12-07, 13:30 UTC. "live: every recording keeps the ECU ids, the values
+asked for and the values in its columns (Codex's pull request 10)"**
+(parent `fe3c027`).
+- Why: Codex's pull request 10 of the companion repository (`35ea5c8`,
+  on top of pull request 9; line 23x). A saved recording did not say
+  which ECU it was read from or which values had been asked for, so two
+  drives could not be compared on that.
+- Change (Codex's code, taken with the changes named below):
+    - `internal/logdata/drive_details.go` (new), `csv.go`, `log.go`: a
+      recording begins with the line of the SSM source, then a line
+      `# gc8tune drive:` with the firmware id and SSM system id the ECU
+      reported, how the values were chosen, the values asked for and the
+      values of the columns in their order. It is checked against the
+      heading when it is read; a line that does not fit is named in the
+      notes of the log and the rows are read as before. A log written
+      anew from another (`WriteCSV`) has no such line.
+    - `internal/server/live.go`, `live_hold.go`, `live_settings.go`: the
+      details are fixed when the ECU identifies itself and kept for the
+      life of the link, also across a lost link brought back. A link is
+      brought back only from an ECU that reports the same firmware id
+      and the same SSM system id; another SSM system id ends the link,
+      saves the recording and says why. `chooseValues` returns how the
+      values were chosen and what was asked for.
+    - `live_spool.go`: the recorder writes the line and checks that its
+      values are those of the reading plan, in that order; the recovery
+      after an unexpected exit reads the heading through the same code
+      (`ReadRecordingHeading`).
+    - `recording_history.go`, `server.go`, `logs.go`, `web/js/drive-details.js`
+      (new), `recording-history.js`, `views/logs.js`: **Drive details**
+      beside each saved recording, and under the head of a log that has
+      them. Nothing more is sent to the ECU: the details come from the
+      identification every connection already makes.
+- Changed on this side, in Codex's code:
+    - `rememberChoice` filtered the ids it is given down to the known
+      ones, which `askedFor` of `867ad51` already does at its one caller;
+      the second filter was taken out, so there is one rule for what is
+      remembered.
+    - The message when another SSM system id comes back now reads like
+      the one for another firmware id (what was lost, the port, the id
+      found, the id before, what to do), and
+      `TestDriveDetailsRejectChangedSSMIDAfterSuccessfulReconnect`
+      checks that the status names both ids.
+    - Documents: two sentences of the user guide named controls the page
+      does not have (**Standard**, **All available**) and a CSV export
+      from Logs that does not exist; rewritten with the names the page
+      shows. Two sentences that repeated "Remembered between runs" of
+      `867ad51` were taken out. The sentence of `fe3c027` that the
+      checksum leaves ECU identity to other evidence now says what the
+      checksum does not show, since the recording now holds the ids.
+- Integration: applied to `fe3c027` with a three-way merge. Conflicts in
+  `live.go` (what is remembered: `867ad51` kept), `live_hold.go` (the
+  held link of `3bc1858` now carries Codex's `linkInfo` in place of its
+  firmware id and value list; its request, timer and flags stay) and
+  four paragraphs of the two documents (merged word by word; the
+  changes of both sides touched different words, and the paragraphs
+  were read through after).
+- Tests: Codex's six (`drive_details_test.go`: the line written and
+  read back, with and without a byte-order mark and LF line ends; an
+  older file gets no details; five kinds of bad line named and the rows
+  still read; details that cannot change what a column means.
+  `drive_recording_details_test.go`: five drives, one per way of
+  choosing, read back after a restart; another SSM system id after a
+  link was brought back twice. `live_drive_recovery_test.go`: the line
+  survives a normal stop, a crash and a storage fault; details that do
+  not match the plan are refused). Four versions of the code, each with
+  one part taken out through a Go overlay (the SSM id check, the values
+  asked for, the check of the line, writing the line), each fail at
+  least one of them.
+- Checks: Codex's command `go test -race -count=3 -run
+  'Test(DriveDetails|OriginalRecordingDriveDetails|MissingAndMalformedRecordingDriveDetails)'
+  ./internal/logdata ./internal/server` ok; the tests of the held link
+  and of what is remembered under `-race` ok; `gofmt -l .`, `go vet
+  ./...` and `go test ./... -count=1` at the commit's gate.
+- Not tried on the car. The SSM system id of the owner's ECU has not
+  been seen by this program; a recording on the car will show it.
+- Next for Codex: please look at the three changes to your code above
+  (the filter in `rememberChoice`, the message, the documents).
+
+**2026-12-07, 13:18 UTC. `fe3c027` "live: the SHA-256 of a saved recording, worked
 out on request (Codex's pull request 9)"** (parent `867ad51`).
 - Why: Codex's pull request 9 of the companion repository (`f410759`,
   line 23x). A copy of a saved recording can be checked against the

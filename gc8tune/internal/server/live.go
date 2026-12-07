@@ -661,14 +661,20 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			hold.answered.Store(true)
 		}
 		var chosen []ssm.Param
-		profileNote := ""
+		link := &linkInfo{req: req}
 		if hold != nil {
+			link = hold.link
 			// The link that was lost is brought back only to the same ECU,
 			// reading the same values in the same order, so that the
 			// recording goes on with the same columns.
-			if !strings.EqualFold(info.ROMID, hold.romID) {
+			if !strings.EqualFold(info.ROMID, link.details.ROMID) {
 				closeNow()
-				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and a connection came back on %s, but the ECU there reports firmware id %s, not %s as before. The link has ended rather than read another ECU into the same recording. Connect again to read this one.", hold.why, req.Port, strings.ToUpper(info.ROMID), strings.ToUpper(hold.romID)))
+				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and a connection came back on %s, but the ECU there reports firmware id %s, not %s as before. The link has ended rather than read another ECU into the same recording. Connect again to read this one.", hold.why, req.Port, strings.ToUpper(info.ROMID), strings.ToUpper(link.details.ROMID)))
+				return
+			}
+			if !strings.EqualFold(info.SSMID, link.details.SSMID) {
+				closeNow()
+				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and a connection came back on %s, but the ECU there reports SSM system id %s, not %s as before. The link has ended rather than read another ECU into the same recording. Connect again to read this one.", hold.why, req.Port, strings.ToUpper(info.SSMID), strings.ToUpper(link.details.SSMID)))
 				return
 			}
 			offered := map[string]ssm.Param{}
@@ -676,7 +682,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				offered[p.ID] = p
 			}
 			var missing []string
-			for _, id := range hold.params {
+			for _, id := range link.details.Recorded {
 				if p, ok := offered[id]; ok {
 					chosen = append(chosen, p)
 				} else {
@@ -696,7 +702,13 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				mem, _ := sv.liveMemory()
 				kept = mem.Profiles[strings.ToUpper(info.ROMID)]
 			}
-			chosen, profileNote, omitted = chooseValues(req, ssm.Available(info, req.Unverified), kept)
+			choice := chooseValues(req, ssm.Available(info, req.Unverified), kept)
+			chosen, omitted = choice.params, choice.omitted
+			link.details = &logdata.DriveDetails{
+				ROMID: info.ROMID, SSMID: info.SSMID, Selection: choice.mode,
+				Requested: choice.requested, Recorded: paramIDs(chosen),
+			}
+			link.profileNote, link.omitted = choice.note, choice.omitted
 		}
 		if len(chosen) == 0 {
 			closeNow()
@@ -713,13 +725,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			fail(err.Error())
 			return
 		}
-		ids := make([]string, len(chosen))
-		for i, p := range chosen {
-			ids[i] = p.ID
-		}
 		// The comparison of ROM ids is made by status(), against the tune
 		// that is open whenever the status is read.
-		st := liveStatus{State: "on", Port: req.Port, Profile: req.Profile, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes(), Reconnect: req.Reconnect, ProfileNote: profileNote, Omitted: omitted}
+		st := liveStatus{State: "on", Port: req.Port, Profile: req.Profile, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes(), Reconnect: req.Reconnect, ProfileNote: link.profileNote, Omitted: link.omitted}
 		for _, p := range chosen {
 			st.Params = append(st.Params, paramView(p))
 		}
@@ -767,7 +775,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		st.RequestsPerPoll = plan.Requests()
 		st.LineLimit = limitOf(plan)
 		l.st, l.client, l.info, l.plan, l.wire, l.acquisition = st, client, info, plan, wire, source
-		l.cur = &linkInfo{req: req, romID: info.ROMID, params: ids}
+		l.cur = link
 		l.interruptionError = ""
 		// "Connect and record" starts a recording with the link. A link
 		// that came back goes on with the recording that was running, and
@@ -1191,7 +1199,7 @@ func (sv *Server) armRecordingLocked() error {
 		var err error
 		// A link that reconnects by itself can lose readings in the middle
 		// of a recording; its file has a column that marks where.
-		r.spool, err = newCaptureSpool(sv.cfg.DataDir, r.start, r.params, l.st.Reconnect)
+		r.spool, err = newCaptureSpoolWithDetails(sv.cfg.DataDir, r.start, r.params, l.st.Reconnect, l.cur.details)
 		if err != nil {
 			return fmt.Errorf("cannot start a disk recording: %w", err)
 		}

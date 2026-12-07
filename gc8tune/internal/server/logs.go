@@ -71,9 +71,10 @@ func displayName(c *logdata.Channel) string {
 
 type logData struct {
 	logSummary
-	Time Floats     `json:"time"`
-	Gap  []bool     `json:"gap"`
-	Data []chanData `json:"data"`
+	DriveDetails *logdata.DriveDetails `json:"driveDetails,omitempty"`
+	Time         Floats                `json:"time"`
+	Gap          []bool                `json:"gap"`
+	Data         []chanData            `json:"data"`
 }
 
 type chanData struct {
@@ -83,7 +84,7 @@ type chanData struct {
 }
 
 func logView(e *logEntry) *logData {
-	ld := &logData{logSummary: summarise(e), Time: e.Log.Time, Gap: e.Log.Gap}
+	ld := &logData{logSummary: summarise(e), Time: e.Log.Time, Gap: e.Log.Gap, DriveDetails: e.Log.DriveDetails}
 	for _, c := range e.Log.Channels {
 		ld.Data = append(ld.Data, chanData{chanInfo: infoOf(c), Column: c.Name, Values: c.Data})
 	}
