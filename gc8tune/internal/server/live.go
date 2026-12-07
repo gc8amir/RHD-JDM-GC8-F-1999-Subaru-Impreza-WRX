@@ -67,7 +67,13 @@ type portInfo struct {
 	// Device is the Bluetooth address of the paired device an outgoing
 	// Bluetooth port connects to.
 	Device string `json:"device,omitempty"`
-	usb    bool
+	// Known is set where Windows' records said what the port is: one of
+	// the ports of its Bluetooth serial service (Bluetooth says which), or
+	// none of them. It is not set where Windows could not be asked, or
+	// where the records of the port could not be read: a port without a
+	// Bluetooth mark may then be any.
+	Known bool `json:"known,omitempty"`
+	usb   bool
 }
 
 const (
@@ -87,16 +93,24 @@ func (sv *Server) listPorts() []portInfo {
 func (sv *Server) portList() (ports []portInfo, inv btInventory) {
 	inv = sv.btInventory()
 	if sv.cfg.ListPorts != nil {
-		return availablePorts(nil, sv.cfg.ListPorts(), inv.ports), inv
+		ports = availablePorts(nil, sv.cfg.ListPorts(), inv.ports)
+	} else {
+		details, detailErr := enumerator.GetDetailedPortsList()
+		var names []string
+		// Windows exposes registered COM names and device descriptions
+		// through separate APIs. A successful description lookup can omit a
+		// paired port.
+		if detailErr != nil || runtime.GOOS == "windows" {
+			names, _ = serial.GetPortsList()
+		}
+		ports = availablePorts(details, names, inv.ports)
 	}
-	details, detailErr := enumerator.GetDetailedPortsList()
-	var names []string
-	// Windows exposes registered COM names and device descriptions through
-	// separate APIs. A successful description lookup can omit a paired port.
-	if detailErr != nil || runtime.GOOS == "windows" {
-		names, _ = serial.GetPortsList()
+	for i := range ports {
+		if !ports[i].Sim {
+			ports[i].Known = inv.identify(ports[i].Name).known
+		}
 	}
-	return availablePorts(details, names, inv.ports), inv
+	return ports, inv
 }
 
 // btInventory reads which ports Windows lists as ports of its own

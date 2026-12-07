@@ -14,8 +14,10 @@ import (
 // asked for before a port was chosen by hand changes nothing; a note on
 // the remembered port is not shown with another choice; Connect sends the
 // device the list showed the port as the outgoing port of; the result of
-// "Find the tuner" is shown while its port is the one chosen. (Needs node;
-// skipped without it.)
+// "Find the tuner" is shown while its port is the one chosen, with the
+// device it answered through. A device chosen with a port is not
+// forgotten when a list cannot say what the port is. (Needs node; skipped
+// without it.)
 func TestThePortChosenOnThePageIsTheOneConnectSends(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -103,9 +105,12 @@ async function mount(lists, find) {
 const A = '00:11:22:33:AA:BB';
 const B = '66:77:88:99:00:11';
 const sim = { name: 'sim', detail: 'Simulated car', sim: true };
-const out = (name, device) => ({ name, detail: 'Standard Serial over Bluetooth link (' + name + ')', bluetooth: 'outgoing', device });
-const inc = (name) => ({ name, detail: 'Standard Serial over Bluetooth link (' + name + ')', bluetooth: 'incoming' });
+const out = (name, device) => ({ name, detail: 'Standard Serial over Bluetooth link (' + name + ')', bluetooth: 'outgoing', device, known: true });
+const inc = (name) => ({ name, detail: 'Standard Serial over Bluetooth link (' + name + ')', bluetooth: 'incoming', known: true });
+// plain is a port the list cannot say anything of; usb one it says is none
+// of Windows' Bluetooth serial ports.
 const plain = (name) => ({ name, detail: '' });
+const usb = (name) => ({ name, detail: 'USB 0403:6001', known: true });
 
 const select = (root) => nodes(root).find((n) => n.tag === 'select' && n.attrs['aria-label'] === 'Serial port');
 const chosen = (root) => { const o = select(root).kids.find((k) => k.attrs && k.attrs.selected); return o ? o.attrs.value : ''; };
@@ -212,6 +217,150 @@ for (const [what, now, note] of [['another device', out('COM5', B), gone], ['the
   await press(root, 'Look again');
   check(JSON.stringify(lists(calls).slice(1)) === JSON.stringify([asked('COM7', ''), '/api/live/ports']), 'plain: asked ' + JSON.stringify(lists(calls)));
   check(chosen(root) === 'COM8', 'plain: chosen afresh ' + chosen(root));
+}
+
+// Codex's review of line 23ay: A on COM5 is chosen, and a list comes that
+// cannot say what COM5 is (Windows could not be asked). The page does not
+// forget A: no port is chosen, the note says why, nothing can be sent, and
+// the next Look again asks about COM5 with A. A is on COM9 by then and
+// COM5 is B's: COM9 is chosen, and Connect and record sends COM9 with A.
+const outage = 'COM5, chosen on this page, was listed as the outgoing port of a Bluetooth device. Windows could not be asked now which device each port belongs to, so whether COM5 is still that device\'s cannot be checked, and no port is chosen. Choose "Look again" or "Find the tuner".';
+{
+  const { root, calls } = await mount([
+    { ports: [out('COM5', A), sim], last: '' },
+    { ports: [plain('COM5'), plain('COM9'), sim], last: '', lastNote: outage },
+    { ports: [out('COM5', B), out('COM9', A), sim], last: 'COM9', lastNote: moved },
+  ]);
+  check(chosen(root) === 'COM5', 'outage: A on COM5 chosen first, not ' + chosen(root));
+  await press(root, 'Look again');
+  check(lists(calls)[1] === asked('COM5', A), 'outage: asked ' + lists(calls)[1]);
+  check(chosen(root) === '' && texts(root).includes(outage), 'outage: chosen ' + chosen(root) + ', note shown: ' + texts(root).includes(outage));
+  check(!(await press(root, 'Connect')) && !(await press(root, 'Connect and record')) && connects(calls).length === 0, 'outage: sent ' + JSON.stringify(connects(calls)));
+  await press(root, 'Look again');
+  check(lists(calls)[2] === asked('COM5', A), 'outage: then asked ' + lists(calls)[2]);
+  check(chosen(root) === 'COM9' && texts(root).includes(moved), 'outage: then chosen ' + chosen(root));
+  await press(root, 'Connect and record');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM9' && c[0].device === A, 'outage: sent ' + JSON.stringify(c));
+}
+
+// During the outage COM5 is chosen again by hand: the list cannot say what
+// COM5 is, so A goes with it, for the program to check when it opens the
+// port. Another port chosen by hand goes without A, and ends it: COM5
+// chosen after it goes without a device.
+{
+  const { root, calls } = await mount([
+    { ports: [out('COM5', A), sim], last: '' },
+    { ports: [plain('COM5'), plain('COM9'), sim], last: '', lastNote: outage },
+  ]);
+  await press(root, 'Look again');
+  await choose(root, 'COM5');
+  check(!texts(root).includes(outage), 'chosen again: the note is still shown');
+  await press(root, 'Connect');
+  let c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM5' && c[0].device === A, 'chosen again: sent ' + JSON.stringify(c));
+  await choose(root, 'COM9');
+  await press(root, 'Connect');
+  c = connects(calls);
+  check(c.length === 2 && c[1].port === 'COM9' && !('device' in c[1]), 'another port: sent ' + JSON.stringify(c[1]));
+  await choose(root, 'COM5');
+  await press(root, 'Connect');
+  c = connects(calls);
+  check(c.length === 3 && c[2].port === 'COM5' && !('device' in c[2]), 'another port in between: sent ' + JSON.stringify(c[2]));
+}
+
+// During the outage COM9 is the first port chosen by hand: the list
+// cannot say what COM9 is either, and A, kept with COM5, does not go with
+// it; COM5 chosen after it goes without A too.
+{
+  const { root, calls } = await mount([
+    { ports: [out('COM5', A), sim], last: '' },
+    { ports: [plain('COM5'), plain('COM9'), sim], last: '', lastNote: outage },
+  ]);
+  await press(root, 'Look again');
+  await choose(root, 'COM9');
+  await press(root, 'Connect');
+  let c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM9' && !('device' in c[0]), 'another port first: sent ' + JSON.stringify(c));
+  await choose(root, 'COM5');
+  await press(root, 'Connect');
+  c = connects(calls);
+  check(c.length === 2 && c[1].port === 'COM5' && !('device' in c[1]), 'another port first, then COM5: sent ' + JSON.stringify(c[1]));
+}
+
+// A list that says COM5 is none of Windows' Bluetooth serial ports (a USB
+// adapter has the number now): COM5 chosen again by hand goes without A.
+{
+  const { root, calls } = await mount([
+    { ports: [out('COM5', A), sim], last: '' },
+    { ports: [usb('COM5'), sim], last: '', lastNote: gone },
+  ]);
+  await press(root, 'Look again');
+  await choose(root, 'COM5');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM5' && !('device' in c[0]), 'USB on the number: sent ' + JSON.stringify(c));
+}
+
+// Codex's review of line 23ay: the result of "Find the tuner" (the ECU
+// answered on COM7, through A) is not shown once COM7 is chosen while the
+// list shows it as B's.
+{
+  const found = { found: 'COM7', foundDevice: A, note: 'The ECU answered on COM7. It is chosen, and remembered for next time.', results: [] };
+  const followed = 'COM7 was chosen on this page. Windows now lists the outgoing port of the same Bluetooth device as COM9, so COM9 is chosen.';
+  const { root, calls } = await mount([
+    { ports: [out('COM7', A), sim], last: '' },
+    { ports: [out('COM7', A), sim], last: 'COM7' },
+    { ports: [out('COM7', B), out('COM9', A), sim], last: 'COM9', lastNote: followed },
+  ], found);
+  await press(root, 'Find the tuner');
+  check(chosen(root) === 'COM7' && texts(root).includes(found.note), 'find on A: chosen ' + chosen(root));
+  await press(root, 'Look again');
+  check(chosen(root) === 'COM9' && !texts(root).includes(found.note), 'find, then A followed: chosen ' + chosen(root));
+  await choose(root, 'COM7');
+  check(!texts(root).includes(found.note), 'find: its result is shown beside B on COM7');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM7' && c[0].device === B, 'find, then B chosen: sent ' + JSON.stringify(c));
+}
+
+// A is followed to COM9 after the outage, and the next list cannot read
+// the records of COM5: COM5 chosen by hand then goes without A, which the
+// list found on COM9.
+{
+  const { root, calls } = await mount([
+    { ports: [out('COM5', A), sim], last: '' },
+    { ports: [plain('COM5'), plain('COM9'), sim], last: '', lastNote: outage },
+    { ports: [out('COM5', B), out('COM9', A), sim], last: 'COM9', lastNote: moved },
+    { ports: [plain('COM5'), out('COM9', A), sim], last: 'COM9' },
+  ]);
+  await press(root, 'Look again');
+  await press(root, 'Look again');
+  await press(root, 'Look again');
+  check(lists(calls)[3] === asked('COM9', A) && chosen(root) === 'COM9', 'followed, then partly read: asked ' + lists(calls)[3] + ', chosen ' + chosen(root));
+  await choose(root, 'COM5');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM5' && !('device' in c[0]), 'followed, then COM5 by hand: sent ' + JSON.stringify(c));
+}
+
+// "Find the tuner" during the outage: the ECU answers on COM9 and Windows
+// cannot say which device that is. COM9 is chosen, and that ends A, also
+// when the list asked for after the search does not come: COM5 chosen by
+// hand then goes without A.
+{
+  const found = { found: 'COM9', foundDevice: '', note: 'The ECU answered on COM9. It is chosen, and remembered for next time.', results: [] };
+  const { root, calls } = await mount([
+    { ports: [out('COM5', A), sim], last: '' },
+    { ports: [plain('COM5'), plain('COM9'), sim], last: '', lastNote: outage },
+  ], found);
+  await press(root, 'Look again');
+  await press(root, 'Find the tuner');
+  check(chosen(root) === 'COM9' && lists(calls).length === 3, 'find in the outage: chosen ' + chosen(root) + ', lists asked ' + lists(calls).length);
+  await choose(root, 'COM5');
+  await press(root, 'Connect');
+  const c = connects(calls);
+  check(c.length === 1 && c[0].port === 'COM5' && !('device' in c[0]), 'find in the outage, then COM5 by hand: sent ' + JSON.stringify(c));
 }
 
 process.exit(bad ? 1 : 0);

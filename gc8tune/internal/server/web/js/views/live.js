@@ -113,13 +113,19 @@ export default {
     // of: Windows may since have given that device another number, or that
     // number to another device (see rememberedPort). The program's answer
     // chooses that port, the device's port under its new number, or none
-    // with a note. A chosen port that is no longer listed, and of which
-    // nothing is said, is chosen afresh, as on a page just opened (own
-    // false).
+    // with a note. Where it chooses none, the port and its device are kept
+    // as mem.unconfirmed and asked about again by the next list, until a
+    // list chooses a port for them, or a port is chosen by hand or by
+    // "Find the tuner" (Codex's review of line 23ay). A chosen port that is
+    // no longer listed, and of which nothing is said, is chosen afresh, as
+    // on a page just opened (own false).
     async function loadPorts(own = true) {
       const seq = ++portsSeq;
-      const kept = own && mem.port && mem.port !== 'sim' ? mem.port : '';
-      const device = kept ? mem.portDevice || '' : '';
+      const pick = !own ? null
+        : mem.port ? (mem.port !== 'sim' ? { port: mem.port, device: mem.portDevice || '' } : null)
+        : mem.unconfirmed || null;
+      const kept = pick ? pick.port : '';
+      const device = pick ? pick.device : '';
       const query = kept ? '?port=' + encodeURIComponent(kept) + (device ? '&device=' + encodeURIComponent(device) : '') : '';
       try {
         const r = await api.get('/api/live/ports' + query);
@@ -130,9 +136,9 @@ export default {
         lastNote = '';
         if (kept) {
           const real = ports.filter((p) => !p.sim);
-          if (r.last && real.some((p) => p.name === r.last)) { mem.port = r.last; lastNote = r.lastNote || ''; }
-          else if (r.lastNote) { mem.port = ''; lastNote = r.lastNote; }
-          else { mem.port = ''; mem.portDevice = ''; return loadPorts(false); }
+          if (r.last && real.some((p) => p.name === r.last)) { mem.port = r.last; lastNote = r.lastNote || ''; mem.unconfirmed = null; }
+          else if (r.lastNote) { mem.port = ''; lastNote = r.lastNote; mem.unconfirmed = device ? { port: kept, device } : null; }
+          else { mem.port = ''; mem.portDevice = ''; mem.unconfirmed = null; return loadPorts(false); }
         } else if (!mem.port || !ports.some((p) => p.name === mem.port)) {
           // The port the tuner last answered on comes first; it is
           // remembered by the program between runs, and looked for by its
@@ -152,6 +158,23 @@ export default {
         if (dead || seq !== portsSeq) return;
         app.toast('danger', e.message);
       }
+      drawConnect();
+    }
+
+    // choosePort is a port chosen by hand. The Bluetooth device the list
+    // shows it as the outgoing port of goes with it. Where the list cannot
+    // say what the port is (Windows could not be asked, or its records
+    // could not be read) and it is the port kept as mem.unconfirmed, the
+    // device kept with it goes with it, for the program to check when the
+    // port is opened. Any choice by hand ends mem.unconfirmed.
+    function choosePort(port) {
+      portsSeq++;
+      const p = ports.find((q) => q.name === port);
+      const carried = mem.unconfirmed && mem.unconfirmed.port === port && p && !p.sim && !p.known ? mem.unconfirmed.device : '';
+      mem.port = port;
+      mem.portDevice = deviceOf(port) || carried;
+      mem.unconfirmed = null;
+      lastNote = '';
       drawConnect();
     }
 
@@ -283,7 +306,7 @@ export default {
       if (dead) return;
       if (r) {
         mem.find = r;
-        if (r.found) { mem.port = r.found; mem.portDevice = r.foundDevice || ''; }
+        if (r.found) { mem.port = r.found; mem.portDevice = r.foundDevice || ''; mem.unconfirmed = null; }
       }
       await loadPorts();
     }
@@ -303,9 +326,10 @@ export default {
         return h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'),
           h('div', { text: 'Asking every serial port to identify the ECU, all at the same time. A Bluetooth port whose device is out of reach can take up to 20 s to answer.' }));
       }
-      // The result says which port it chose: it is shown while that port
-      // is the one chosen.
-      if (!r || (r.found && r.found !== mem.port)) return null;
+      // The result says which port it chose, and the Bluetooth device the
+      // ECU answered through there: it is shown while that port is the one
+      // chosen, with that device (Codex's review of line 23ay).
+      if (!r || (r.found && (r.found !== mem.port || (r.foundDevice || '') !== (mem.portDevice || '')))) return null;
       const kind = r.found ? 'ok' : 'warn';
       return h('div', { class: 'notice ' + kind, style: { marginTop: '10px' } }, icon(kind), h('div', null,
         h('div', { text: r.note }),
@@ -349,7 +373,7 @@ export default {
       const namedBlocked = isNamed && (!named || selectedSim);
       const ownTune = app.state.current && !app.state.current.demo;
       const simBlocked = ownTune && ports.some((p) => p.name === displayPort && p.sim);
-      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { portsSeq++; mem.port = e.target.value; mem.portDevice = deviceOf(mem.port); lastNote = ''; drawConnect(); } } },
+      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => choosePort(e.target.value) } },
         h('option', { value: '', text: 'Choose a port…', selected: !displayPort }),
         ports.map((p) => h('option', { value: p.name, text: portLabel(p), title: p.device ? 'Bluetooth device ' + p.device : null, selected: p.name === displayPort })));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });

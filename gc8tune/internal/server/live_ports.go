@@ -57,12 +57,16 @@ func (c portChoice) lead() string {
 // of them, when c's number now belongs to another device, to an incoming
 // Bluetooth port or to a USB port, when no outgoing port of the device is
 // listed, or when the records that would tell could not be read, no port is
-// chosen, and note says why. Where Windows could not be asked which device
-// each port belongs to, or c has no device, the port is given by its name
-// (the page chooses it if it lists it).
+// chosen, and note says why; so too where Windows could not be asked which
+// device each port belongs to: a device's port is chosen only where the
+// records say it is that device's. Where c has no device, the port is
+// given by its name (the page chooses it if it lists it).
 func rememberedPort(c portChoice, ports []portInfo, inv btInventory) (name, note string) {
-	if c.port == "" || c.device == "" || !inv.known {
+	if c.port == "" || c.device == "" {
 		return c.port, ""
+	}
+	if !inv.known {
+		return "", fmt.Sprintf("%s Windows could not be asked now which device each port belongs to, so whether %s is still that device's cannot be checked, and no port is chosen. Choose \"Look again\" or \"Find the tuner\".", c.lead(), c.port)
 	}
 	if id := inv.identify(c.port); id.side == btOutgoing && id.device == c.device {
 		for _, p := range ports {

@@ -65,9 +65,42 @@ type markedPortsReply struct {
 		Name      string `json:"name"`
 		Bluetooth string `json:"bluetooth"`
 		Device    string `json:"device"`
+		Known     bool   `json:"known"`
 	} `json:"ports"`
 	Last     string `json:"last"`
 	LastNote string `json:"lastNote"`
+}
+
+// The list says of each port whether Windows' records said what it is: a
+// port without a Bluetooth mark is then none of Windows' Bluetooth serial
+// ports; otherwise it may be any. The page keeps a device it chose a port
+// by across a list that cannot say (Codex's review of line 23ay).
+func TestThePortListSaysOfWhichPortsTheRecordsSaidWhatTheyAre(t *testing.T) {
+	out := btPort{Outgoing: true, Address: "00:11:22:33:AA:BB"}
+	for _, c := range []struct {
+		name  string
+		inv   btInventory
+		known map[string]bool
+	}{
+		{"all read", btInventory{ports: map[string]btPort{"COM7": out}, known: true, complete: true}, map[string]bool{"COM3": true, "COM7": true}},
+		{"some unread", btInventory{ports: map[string]btPort{"COM7": out}, known: true}, map[string]bool{"COM3": false, "COM7": true}},
+		{"Windows not to be asked", btInventory{}, map[string]bool{"COM3": false, "COM7": false}},
+	} {
+		a := newAppWith(t, func(cfg *Config) {
+			cfg.ListPorts = func() []string { return []string{"COM3", "COM7"} }
+			cfg.btInventory = func() btInventory { return c.inv }
+		})
+		var got markedPortsReply
+		a.must("GET", "/api/live/ports", nil, &got)
+		if len(got.Ports) != 3 {
+			t.Fatalf("%s: %+v", c.name, got.Ports)
+		}
+		for _, p := range got.Ports {
+			if want := c.known[p.Name]; p.Known != want {
+				t.Errorf("%s: %s known %v, want %v", c.name, p.Name, p.Known, want)
+			}
+		}
+	}
 }
 
 // fullInventory is what Windows' records say when every one of them was
@@ -123,8 +156,9 @@ func TestARenumberedTunerIsFoundByItsDevice(t *testing.T) {
 // The number the tuner last answered on is not chosen when it now belongs
 // to another device, to the incoming port, to a USB port or to a port of
 // no Bluetooth device, nor is any port when the device has no outgoing
-// port listed. Where Windows cannot be asked, the remembered name is given
-// as before.
+// port listed. Nor is any where Windows cannot be asked which device each
+// port belongs to: which device has the number cannot be checked then
+// (Codex's review of line 23ay).
 func TestANumberNowOfAnotherDeviceIsNotChosen(t *testing.T) {
 	const kept = `{"lastPort": "COM5", "lastDevice": "00:11:22:33:AA:BB"}`
 	for _, c := range []struct {
@@ -138,7 +172,7 @@ func TestANumberNowOfAnotherDeviceIsNotChosen(t *testing.T) {
 		{"incoming port", map[string]btPort{"COM5": {}}, "", "incoming Bluetooth port", false},
 		{"device gone", map[string]btPort{"COM9": {Outgoing: true, Address: "66:77:88:99:00:11"}}, "", "no outgoing port of that device", false},
 		{"a port of no Bluetooth device", map[string]btPort{}, "", "belongs to another device", false},
-		{"Windows cannot be asked", nil, "COM5", "", false},
+		{"Windows cannot be asked", nil, "", "Windows could not be asked now which device each port belongs to, so whether COM5 is still that device's cannot be checked, and no port is chosen.", false},
 	} {
 		names := []string{"COM5"}
 		if c.name == "device gone" {

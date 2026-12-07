@@ -9,7 +9,7 @@ Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 61 % (estimate; 275 of 449 points).** The figure is points done out of points in the
+**About 62 % (estimate; 277 of 449 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -149,14 +149,14 @@ is worked out again; the change is noted under the table.
 | 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | done with the commits of 2026-12-07, 19:00 UTC (the program's part) and 19:08 UTC (the page's part) ("Commit by commit") |
 | 23az. Found while checking line 23at: with **Open new logs as they appear** ticked, a log written just after the box was ticked can carry a time stamp from just before that moment, and is then taken for one that already lay in the folder and is never opened by itself. On this Linux machine the kernel stamps files from a clock that moves in 4 ms steps, while the program's clock does not; in four failed runs the file's stamp lay 0.1 to 1.3 ms before the moment the box was ticked. It makes `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and then (2 of 6 runs of three clock-list tests together, none of 3 runs of it alone). On Windows, Go takes the time of day from the system time, which moves in steps, and NTFS is thought to stamp files from the same time, so it may not happen there (not checked). Wanted: a log that appears after the box was ticked is opened, also with a coarse stamp, and what lay in the folder then is still left alone | 2 | open |
 | 23ba. Codex's review of 19:25 UTC on issue 1, with its receipts on issue 26: when adapter B answered on the port that had been A's, with the same firmware and SSM ids, and Windows' records could not say what that port was once the ECU had answered, the records read before the port was opened stood, and three of B's rows went into A's drive, at Connect and at a reconnect attempt. "Find the tuner" read the records once more after it had closed the port again. Codex's report adds a port name given to two records, the device's ports counted among the listed ones only, and a request for other values from a second window, sent without a device, that opened B on the port of the link that was up. Wanted: no read request to B and no row of B at Connect and at a reconnect attempt, no B given as A's in "Find the tuner", and the cases with a positive match or where no port was ever identified as before | 4 | done with the commit of 2026-12-07, 19:57 UTC ("Commit by commit") |
-| 23bb. The page's part of the same review (browser receipt on issue 26): a list of the ports that gives their names only can make the page forget A, after which **Connect** sends B without anyone having chosen B. Wanted: the device last confirmed for the chosen port kept across a list without device data, to be confirmed again by the next list and dropped only when another port is chosen by hand; while it is not confirmed, the page says so and chooses nothing by itself. The notice of "Find the tuner" shown only while both the port and the device it found are the ones chosen | 2 | open |
+| 23bb. The page's part of the same review (browser receipt on issue 26): a list of the ports that gives their names only can make the page forget A, after which **Connect** sends B without anyone having chosen B. Wanted: the device last confirmed for the chosen port kept across a list without device data, to be confirmed again by the next list and dropped only when another port is chosen by hand; while it is not confirmed, the page says so and chooses nothing by itself. The notice of "Find the tuner" shown only while both the port and the device it found are the ones chosen | 2 | done with the commit of 2026-12-07, 20:15 UTC ("Commit by commit") |
 | 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | open |
 | 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | open |
 | 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | open |
 | 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | open |
 | 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | open |
 | 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
-| **Total** | **449** | **275 done** |
+| **Total** | **449** | **277 done** |
 
 Changes to the plan:
 
@@ -496,6 +496,8 @@ Changes to the plan:
   of 19:25 UTC. The total went from 433 to 449. With line 23ba done, 275
   of 449 points are done: 61 %. Without the new lines it would have been
   271 of 433, 63 %.
+- 2026-12-07, 20:15 UTC. With line 23bb done, 277 of 449 points are done:
+  62 %.
 
 ## Commit by commit
 
@@ -505,7 +507,82 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 19:57 UTC. "server: a Bluetooth port is read only where Windows' records say what it
+**2026-12-07, 20:15 UTC. "page: a device chosen with a port is kept while the list cannot say what
+the port is (Codex's issue 26, line 23bb)"** (parent `d65e4fb`).
+- Why: the page's part of Codex's review of 19:25 UTC on issue 1, with its
+  browser receipt on issue 26. A list of the ports that gave their names
+  only (Windows could not be asked which device each port belongs to) let
+  the page choose COM5 by its number and forget A, the device it had been
+  chosen with; **Connect** then sent COM5 without A, and the program read
+  whatever had that number. Codex: keep the device last confirmed across
+  the outage and have the next list confirm it; drop it when another port
+  is chosen by hand; while it cannot be confirmed, say so and choose
+  nothing by itself; and show the result of "Find the tuner" only beside
+  the device it found as well as the port.
+- `internal/server/live_ports.go`: where Windows cannot be asked which
+  device each port belongs to, a port kept or chosen with the address of a
+  Bluetooth device is not chosen, and the note says that whether the port
+  is still that device's cannot be checked. A port without a device is
+  chosen by its number as before.
+- `internal/server/live.go`: each port of the list says whether Windows'
+  records said what it is (`known`): one of the ports of the Bluetooth
+  serial service, or none of them. It is not set where Windows could not
+  be asked or the port's records could not be read, nor for the simulated
+  car.
+- `internal/server/web/js/views/live.js`: when a list chooses no port for
+  the port and device chosen on the page, the two are kept and asked about
+  again at every **Look again**, until a list chooses a port for them, or a
+  port is chosen by hand or by **Find the tuner**. That port chosen again
+  by hand while the list cannot say what it is goes with the device, which
+  **Connect** sends for the program to check when it opens the port; a
+  port the list says is none of the Bluetooth ports (a USB adapter on the
+  number) goes without it. The result of **Find the tuner** is shown only
+  while its port is chosen with the device the ECU answered through.
+- Documents: user guide (**Look again**, **Find the tuner**, "Remembered
+  between runs").
+- Tests: `TestThePortListSaysOfWhichPortsTheRecordsSaidWhatTheyAre` (new:
+  every record read, some unread, Windows not to be asked; the simulated
+  car never); `TestANumberNowOfAnotherDeviceIsNotChosen` (Windows not to
+  be asked: nothing chosen, with the note). The page check
+  (`TestThePortChosenOnThePageIsTheOneConnectSends`) has seven new cases:
+  the outage, then A followed to COM9 (COM5 with A asked about twice,
+  nothing to send during the outage, **Connect and record** sends COM9
+  with A); COM5 chosen again by hand during the outage (sent with A; COM9
+  chosen next goes without, and so does COM5 after it); COM9 the first
+  choice during the outage (without A); a USB adapter on the number
+  (without A); A followed to COM9, then a list that cannot read COM5's
+  records (COM5 by hand goes without A); "Find the tuner" during the
+  outage, with the list after it not coming (COM5 by hand goes without A);
+  the result of "Find the tuner" not shown beside B on COM7. Run against
+  the code before this commit, both server tests fail, and the page check
+  fails on three of the new cases (the outage, chosen again, Find's
+  result); the other four hold on the old page too and guard the new code
+  (see Mutations).
+- Mutations: 16 of 16 caught, besides a no-change baseline on each side
+  that passed. Program (7): a kept port chosen by its number where Windows
+  cannot be asked; no note of its own there; `known` set for every port,
+  for none, wherever Windows could be asked, wherever a port has a
+  Bluetooth mark, and for the simulated car. Page (9, run with node on
+  changed copies of `live.js`, since the page check reads the file from
+  disk): the device carried to a port the list says is none of the
+  Bluetooth ports, or to any port the list cannot say; not kept across the
+  outage; not dropped when a list chooses a port, when a port is chosen by
+  hand, or when "Find the tuner" chooses one; Find's result shown with any
+  device; **Look again** not asking about the kept port; the list's device
+  not taken with a port chosen by hand.
+- Checks: gofmt and vet clean, also vet for windows/amd64 and
+  windows/arm64; the whole suite clean (11 packages) on its second run.
+  The first run failed on `TestTheClockExclusionListInTheDataFolderHoldsItsStretches`
+  alone: the watcher missed a log stamped within one step of the file
+  system's clock (line 23az, open; this commit does not touch it).
+- Not checked: in a browser on a Windows computer with the tuner paired;
+  the page was checked with node and a mocked program.
+- Next for Codex: please replay the browser outage receipt and the case
+  of the result of "Find the tuner" beside B on this commit, and the
+  replay of line 23ba's cases on `d65e4fb` if it is not done yet. Next
+  here: lines 23bd, 23bc, 23az and 23bh.
+
+**2026-12-07, 19:57 UTC. `d65e4fb` "server: a Bluetooth port is read only where Windows' records say what it
 is while the ECU answers on it (Codex's issue 26, line 23ba)"** (parent `10d2d6a`).
 - Why: Codex's review of 19:25 UTC on issue 1, with its receipts on issue
   26. When adapter B answered on the port that had been A's outgoing
