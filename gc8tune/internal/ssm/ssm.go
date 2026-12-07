@@ -110,8 +110,12 @@ func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
 		if c.Trace != nil {
 			c.Trace("tx", req)
 		}
-		if _, err := c.port.Write(req); err != nil {
+		n, err := c.port.Write(req)
+		if err != nil {
 			return nil, &PortError{Op: "write", Err: err}
+		}
+		if n != len(req) {
+			return nil, &PortError{Op: "write", Err: io.ErrShortWrite}
 		}
 		p, err := c.readAnswer(want)
 		if err == nil {

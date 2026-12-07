@@ -59,7 +59,7 @@ func (sv *Server) listPorts() []portInfo {
 		}
 	} else if det, err := enumerator.GetDetailedPortsList(); err == nil {
 		for _, d := range det {
-			p := portInfo{Name: d.Name}
+			p := portInfo{Name: d.Name, Detail: strings.TrimSpace(d.Product)}
 			if d.IsUSB {
 				p.Detail = strings.TrimSpace(fmt.Sprintf("USB %s:%s %s", d.VID, d.PID, d.Product))
 			}
@@ -96,24 +96,33 @@ func paramView(p ssm.Param) liveParam {
 	return liveParam{ID: p.ID, Name: p.Name, Units: p.Units, Key: p.Key, Switch: p.Bit > 0, Core: p.Core, Unverified: p.Unverified}
 }
 
+// omittedLiveParam explains the disposition of an explicitly requested channel.
+type omittedLiveParam struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
 type liveStatus struct {
-	State      string      `json:"state"` // off, connecting, on, silent, reconnecting
-	Port       string      `json:"port"`
-	Sim        bool        `json:"sim"`
-	Error      string      `json:"error,omitempty"`
-	ROMID      string      `json:"romId,omitempty"`
-	SSMID      string      `json:"ssmId,omitempty"`
-	ROMCheck   string      `json:"romCheck,omitempty"` // match, mismatch, none
-	ROMNote    string      `json:"romNote,omitempty"`
-	Params     []liveParam `json:"params"`    // being read
-	Available  []liveParam `json:"available"` // what the ECU says it supports
-	Rate       float64     `json:"rate"`      // readings per second
-	Polls      int         `json:"polls"`
-	Errors     int         `json:"errors"`
-	Recording  bool        `json:"recording"`
-	RecSamples int         `json:"recSamples"`
-	RecSeconds float64     `json:"recSeconds"`
-	CodeFormat bool        `json:"codeFormat"` // trouble codes can be decoded
+	State      string             `json:"state"`             // off, connecting, on, silent, reconnecting
+	Profile    string             `json:"profile,omitempty"` // the profile asked for: "" or "all-supported"
+	Port       string             `json:"port"`
+	Sim        bool               `json:"sim"`
+	Error      string             `json:"error,omitempty"`
+	ROMID      string             `json:"romId,omitempty"`
+	SSMID      string             `json:"ssmId,omitempty"`
+	ROMCheck   string             `json:"romCheck,omitempty"` // match, mismatch, none
+	ROMNote    string             `json:"romNote,omitempty"`
+	Params     []liveParam        `json:"params"`            // being read
+	Available  []liveParam        `json:"available"`         // what the ECU says it supports, and the unconfirmed definitions
+	Omitted    []omittedLiveParam `json:"omitted,omitempty"` // asked for by id and not read, each with the reason
+	Rate       float64            `json:"rate"`              // readings per second
+	Polls      int                `json:"polls"`
+	Errors     int                `json:"errors"`
+	Recording  bool               `json:"recording"`
+	RecSamples int                `json:"recSamples"`
+	RecSeconds float64            `json:"recSeconds"`
+	CodeFormat bool               `json:"codeFormat"` // trouble codes can be decoded
 	// Reconnect says that the link reconnects by itself when its port
 	// fails or stops answering (see live_hold.go).
 	Reconnect bool `json:"reconnect,omitempty"`
@@ -121,12 +130,14 @@ type liveStatus struct {
 	Retry *retryStatus `json:"retry,omitempty"`
 	// Restored counts the times the link came back by itself since Connect.
 	Restored int `json:"restored,omitempty"`
-	// Profile says where the values being read came from, when they were
-	// not the ones asked for or the standard set.
-	Profile string `json:"profile,omitempty"`
+	// ProfileNote says where the values being read came from, when they
+	// were not the ones asked for or the standard set.
+	ProfileNote string `json:"profileNote,omitempty"`
 	// LastRecording says what became of the recording that ended last,
 	// however it ended: by "Stop", with the link, or with a fault on it.
-	LastRecording *lastRecording `json:"lastRecording,omitempty"`
+	LastRecording   *lastRecording `json:"lastRecording,omitempty"`
+	RequestsPerPoll int            `json:"requestsPerPoll,omitempty"` // planned read requests, before any retries
+	LastPollMS      float64        `json:"lastPollMs,omitempty"`      // elapsed time inside the last successful Poll
 }
 
 // lastRecording is the outcome of a recording.
@@ -263,6 +274,7 @@ func (l *live) unsubscribe(ch chan []byte) {
 
 type connectRequest struct {
 	Port       string   `json:"port"`
+	Profile    string   `json:"profile"`
 	Params     []string `json:"params"`
 	Unverified bool     `json:"unverified"`
 	// Standard asks for the standard set of values, and forgets the values
@@ -272,6 +284,8 @@ type connectRequest struct {
 	// or stops answering, instead of ending (see live_hold.go).
 	Reconnect bool `json:"reconnect"`
 }
+
+const allSupportedProfile = "all-supported"
 
 // romCheck compares the firmware id the ECU reported with the ROM id of the
 // tune that is open as the current tune (open is false when none is).
@@ -325,6 +339,12 @@ func (sv *Server) showTune() {
 func (sv *Server) connect(req connectRequest) error {
 	if req.Port == "" {
 		return errors.New("choose a port")
+	}
+	if req.Profile != "" && req.Profile != allSupportedProfile {
+		return fmt.Errorf("unknown live profile %q", req.Profile)
+	}
+	if req.Profile == allSupportedProfile && (req.Params != nil || req.Unverified) {
+		return errors.New("omit params and leave unverified off when using the all-supported profile")
 	}
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
@@ -424,7 +444,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	stop, ended := make(chan struct{}), make(chan struct{})
 	l.mu.Lock()
 	if hold == nil {
-		l.st = liveStatus{State: "connecting", Port: req.Port, Sim: req.Port == SimPort, Reconnect: req.Reconnect}
+		l.st = liveStatus{State: "connecting", Port: req.Port, Profile: req.Profile, Sim: req.Port == SimPort, Reconnect: req.Reconnect}
 	} else {
 		l.st = hold.status(req, l.restored)
 	}
@@ -432,17 +452,22 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	l.mu.Unlock()
 	l.publish("status", l.status())
 
+	startupTimer := time.AfterFunc(sv.cfg.ConnectTimeout, func() {
+		l.expireStartup(stop, req.Port)
+	})
 	go func() {
+		defer startupTimer.Stop()
 		defer close(ended)
 		// current reports whether this loop is still the link. Hold l.mu.
 		current := func() bool { return l.stop == stop }
+		var omitted []omittedLiveParam
 		fail := func(msg string) {
 			l.mu.Lock()
 			if !current() {
 				l.mu.Unlock()
 				return
 			}
-			l.st = liveStatus{State: "off", Port: req.Port, Error: msg}
+			l.st = liveStatus{State: "off", Port: req.Port, Profile: req.Profile, Error: msg, Omitted: omitted}
 			l.client, l.cur = nil, nil
 			l.mu.Unlock()
 			l.publish("status", l.status())
@@ -509,7 +534,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		}
 		client, info, closeNow := d.client, d.info, d.closeNow
 		var chosen []ssm.Param
-		profile := ""
+		profileNote := ""
 		if hold != nil {
 			// The link that was lost is brought back only to the same ECU,
 			// reading the same values in the same order, so that the
@@ -537,16 +562,22 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				return
 			}
 		} else {
+			// A choice kept for this ECU stands in only where neither a
+			// profile nor values were asked for.
 			var kept []string
-			if req.Port != SimPort {
+			if req.Port != SimPort && req.Profile == "" {
 				mem, _ := sv.liveMemory()
 				kept = mem.Profiles[strings.ToUpper(info.ROMID)]
 			}
-			chosen, profile = chooseValues(req, ssm.Available(info, req.Unverified), kept)
+			chosen, profileNote, omitted = chooseValues(req, ssm.Available(info, req.Unverified), kept)
 		}
 		if len(chosen) == 0 {
 			closeNow()
-			fail("The ECU answered, but reports none of the requested values as supported.")
+			if req.Profile == allSupportedProfile {
+				fail("The ECU did not advertise any standard channel this logger knows how to read.")
+			} else {
+				fail("The ECU answered, but none of the requested channels can be read.")
+			}
 			return
 		}
 		plan, err := ssm.NewPlan(chosen)
@@ -561,7 +592,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		}
 		// The comparison of ROM ids is made by status(), against the tune
 		// that is open whenever the status is read.
-		st := liveStatus{State: "on", Port: req.Port, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes(), Reconnect: req.Reconnect, Profile: profile}
+		st := liveStatus{State: "on", Port: req.Port, Profile: req.Profile, Sim: req.Port == SimPort, ROMID: info.ROMID, SSMID: info.SSMID, CodeFormat: info.SubaruCodes(), Reconnect: req.Reconnect, ProfileNote: profileNote, Omitted: omitted}
 		for _, p := range chosen {
 			st.Params = append(st.Params, paramView(p))
 		}
@@ -579,9 +610,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			l.restored++
 		}
 		st.Restored = l.restored
+		st.RequestsPerPoll = plan.Requests()
 		l.st, l.client, l.info, l.plan, l.wire = st, client, info, plan, wire
 		l.cur = &linkInfo{req: req, romID: info.ROMID, params: ids}
 		l.mu.Unlock()
+		startupTimer.Stop()
 		l.publish("status", l.status())
 		if req.Port != SimPort {
 			sv.rememberPort(req.Port)
@@ -662,9 +695,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			turn.Add(1)
 			// The lock is released on the way out whatever happens inside,
 			// so a fault while reading cannot leave the link locked.
+			var pollStart time.Time
 			vals, err := func() ([]float64, error) {
 				wire.lock()
 				defer wire.unlock()
+				pollStart = time.Now()
 				return client.Poll(plan)
 			}()
 			now := time.Now()
@@ -702,6 +737,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				misses, portFaults = 0, 0
 				l.st.State, l.st.Error = "on", ""
 				l.st.Polls++
+				l.st.LastPollMS = now.Sub(pollStart).Seconds() * 1000
 				if dt := now.Sub(lastPoll).Seconds(); dt > 0 {
 					inst := 1 / dt
 					if l.st.Rate == 0 {
@@ -723,7 +759,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					}
 					recN = len(l.rec.t)
 				}
-				sample = map[string]any{"t": now.Sub(start).Seconds(), "v": Floats(vals), "n": l.st.Polls, "rate": l.st.Rate, "rec": recN}
+				sample = map[string]any{"t": now.Sub(start).Seconds(), "v": Floats(vals), "n": l.st.Polls, "rate": l.st.Rate, "lastPollMs": l.st.LastPollMS, "rec": recN}
 				return true, recovered
 			}()
 			if !mine {
@@ -767,6 +803,30 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			l.publish("sample", sample)
 		}
 	}()
+}
+
+// expireStartup detaches the attempt even if the OS has not returned from
+// opening the port or the first request. The worker closes a late-opened
+// handle itself. Once connected, the polling watchdog owns timeouts.
+func (l *live) expireStartup(stop chan struct{}, port string) {
+	l.mu.Lock()
+	if l.stop != stop || l.st.State != "connecting" {
+		l.mu.Unlock()
+		return
+	}
+	closePort := l.closePort
+	why := fmt.Sprintf("The serial port %s did not open before the connection timed out. Check that the tuner is powered and paired, then connect again using its outgoing port.", port)
+	if closePort != nil {
+		why = fmt.Sprintf("ECU identification on %s did not finish before the connection timed out. Check the ignition and the outgoing port, then connect again.", port)
+	}
+	l.stop, l.ended, l.closePort = nil, nil, nil
+	l.st = liveStatus{State: "off", Port: port, Profile: l.st.Profile, Error: why}
+	close(stop)
+	l.mu.Unlock()
+	if closePort != nil {
+		go closePort()
+	}
+	l.publish("status", l.status())
 }
 
 // disconnect stops reading and closes the port. A recording that is still

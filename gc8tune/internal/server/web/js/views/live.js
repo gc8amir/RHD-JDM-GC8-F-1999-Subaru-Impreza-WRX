@@ -14,6 +14,11 @@ function collect(app) {
   collecting = true;
   app.onLive((kind, msg) => {
     const st = app.state && app.state.live;
+    if (kind === 'status' && (st?.state === 'connecting' || st?.state === 'off')) {
+      hist.clear();
+      histFor = '';
+      return;
+    }
     if (kind !== 'sample' || !st || !st.params) return;
     const sig = st.params.map((p) => p.id).join();
     if (sig !== histFor) { hist.clear(); histFor = sig; }
@@ -42,8 +47,9 @@ export default {
   title: 'Live',
   mount(host, app) {
     collect(app);
-    const mem = app.memory.live || (app.memory.live = { port: '', unverified: false, reconnect: true, codes: null, find: null });
+    const mem = app.memory.live || (app.memory.live = { port: '', unverified: false, reconnect: true, params: null, codes: null, find: null });
     if (mem.reconnect === undefined) mem.reconnect = true;
+    mem.profile ??= mem.params?.length ? 'selected' : 'standard';
     const page = h('div', { class: 'page' });
     host.append(page);
     const connectCard = h('div', { class: 'card' });
@@ -77,16 +83,27 @@ export default {
       drawConnect();
     }
 
-    // connect starts the link. Without values the program reads what was
-    // chosen for this ECU last time, or the standard set; standard asks for
-    // the standard set and forgets that choice.
-    async function connect(params, standard) {
-      if (!mem.port) { app.toast('info', 'Choose a port first.'); return; }
+    // connect starts the link. The profile 'standard' reads what was chosen
+    // for this ECU last time, or the standard set; with forget it asks for
+    // the standard set and forgets that choice. 'selected' reads the values
+    // ticked on this page, 'all-supported' every standard value the ECU
+    // advertises.
+    async function connect(profile = mem.profile, forget = false) {
+      const current = st();
+      const port = current.state === 'on' || current.state === 'silent' ? current.port : mem.port;
+      if (!port) { app.toast('info', 'Choose a port first.'); return; }
+      const params = profile === 'selected' ? mem.params || [] : [];
+      // Another tab may have enabled an unconfirmed channel that is still checked here.
+      // Keep it only when this tab explicitly applies the checked manual selection.
+      const retainUnconfirmed = (current.params || []).some((p) => p.unverified && params.includes(p.id));
+      const request = profile === 'all-supported'
+        ? { port, profile, reconnect: mem.reconnect }
+        : { port, params, unverified: mem.unverified || retainUnconfirmed, reconnect: mem.reconnect, standard: !!forget };
       busy = true;
       drawConnect();
-      const s = await app.run(() => api.post('/api/live/connect', { port: mem.port, params: params || [], unverified: mem.unverified, reconnect: mem.reconnect, standard: !!standard }));
+      const s = await app.run(() => api.post('/api/live/connect', request));
       busy = false;
-      if (s) { app.state.live = s; }
+      if (s) { mem.port = port; mem.profile = profile; app.state.live = s; }
       drawAll();
     }
 
@@ -191,14 +208,20 @@ export default {
       // up is any state in which the link holds or wants its port.
       const up = on || s.state === 'connecting' || s.state === 'reconnecting';
       clear(connectCard);
+      const displayPort = up ? s.port : mem.port;
       const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; drawConnect(); } } },
-        h('option', { value: '', text: 'Choose a port…', selected: !mem.port }),
-        ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === mem.port })));
+        h('option', { value: '', text: 'Choose a port…', selected: !displayPort }),
+        ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === displayPort })));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
       const label = { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', silent: 'Connected, but the ECU is not answering', reconnecting: 'Link lost, reconnecting by itself…' }[s.state] || s.state;
       add(connectCard, [
         h('div', { class: 'row' }, h('h2', { text: 'Live link to the ECU' }), h('span', { class: 'status' }, dot, label), s.sim && on ? h('span', { class: 'chip', text: 'simulated car: made-up values' }) : null),
         h('div', { class: 'row', style: { marginTop: '10px' } }, select,
+          !up ? h('label', null, 'Channels ',
+            h('select', { 'aria-label': 'Logging profile', disabled: finding, on: { change: (e) => { mem.profile = e.target.value; drawConnect(); } } },
+              h('option', { value: 'standard', selected: mem.profile === 'standard', text: 'Standard set, or the values kept for this ECU' }),
+              h('option', { value: 'all-supported', selected: mem.profile === 'all-supported', text: 'All ECU-advertised standard channels' }),
+              mem.params?.length ? h('option', { value: 'selected', selected: mem.profile === 'selected', text: 'My selected channels' }) : null)) : null,
           h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: loadPorts } }),
           h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding, title: 'Ask every serial port to identify the ECU, and choose the one that answers. Nothing else is sent.', on: { click: findTuner } }),
           up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : h('button', { class: 'primary', disabled: busy || finding || !mem.port, text: 'Connect', on: { click: () => connect() } })),
@@ -207,10 +230,17 @@ export default {
             h('input', { type: 'checkbox', checked: mem.reconnect, disabled: up, on: { change: (e) => { mem.reconnect = e.target.checked; } } }), 'Reconnect by itself if the link drops'),
           h('label', { class: 'check small', title: 'A few values are read from addresses taken from open-source definitions for related ECUs that could not be confirmed for this one. They may show nonsense.' },
             h('input', { type: 'checkbox', checked: mem.unverified, disabled: up, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too')),
+        (up ? s.profile : mem.profile) === 'all-supported' ? h('p', { class: 'small muted',
+          text: 'Includes every standard channel this app defines and the ECU advertises. Tuning analyses still require verified measurements.' }) : null,
         settingsNote ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: settingsNote })) : null,
         up ? null : findResult(),
         s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', null, h('div', { text: s.error }), s.state === 'reconnecting' ? h('div', { class: 'small', style: { marginTop: '4px' }, text: retryText(s) }) : null)) : null,
-        on && s.profile ? h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'), h('div', { text: s.profile })) : null,
+        on && s.profileNote ? h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'), h('div', { text: s.profileNote })) : null,
+        s.omitted?.length ? h('div', { class: 'notice', role: 'status' }, icon('warn'), h('div', null,
+          h('strong', { text: 'Requested channels omitted' }),
+          h('ul', null, s.omitted.map((p) => h('li', { text: p.name + ' — ' + p.reason }))),
+          !up ? h('button', { class: 'quiet small', disabled: busy || finding || !mem.port,
+            text: 'Connect using standard channels', on: { click: () => { mem.params = null; connect('standard', true); } } }) : null)) : null,
         lastRecording(s),
         on ? h('dl', { class: 'kv small' },
           h('dt', { text: 'ECU firmware id' }), h('dd', null, h('code', { text: s.romId || '–' }), ' ', s.romCheck === 'match' ? h('span', { class: 'status' }, icon('ok'), s.romNote) : s.romCheck === 'mismatch' ? h('span', { class: 'status' }, icon('danger'), s.romNote) : h('span', { class: 'muted', text: s.romNote || '' })),
@@ -225,12 +255,15 @@ export default {
             h('li', { text: 'Close projectLAMBDA first. Only one program can hold the port at a time; flashing and live tuning stay in projectLAMBDA.' }),
             h('li', { text: 'Choose the port above and connect.' })),
           h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
-          h('p', { class: 'small muted', text: 'At this speed about four or five complete readings arrive per second. Logs recorded by projectLAMBDA itself are faster and carry more channels, so prefer those for the analyses.' }),
+          h('p', { class: 'small muted', text: 'The reading rate depends on the channels you select. After connecting, check the measured readings per second shown above.' }),
           h('p', { class: 'small muted', text: 'The diagnostic knock signal and front A/F reading are displayed for inspection. Their interpretation on this ECU is unverified, so recordings cannot supply feedback knock retard or calibrated wideband lambda. A vendor log can supply identified feedback retard and a separately verified controller can supply measured lambda.' }))]);
     }
 
-    function rateText(s) {
-      return `${plural((s.params || []).length, 'value')} at ${fmtSig(s.rate || 0, 2)} readings per second · ${(s.polls || 0).toLocaleString('en-US')} readings, ${plural(s.errors || 0, 'missed answer')}`;
+    function rateText(s, sample) {
+      const ms = sample?.lastPollMs ?? s.lastPollMs;
+      const elapsed = ms > 0 ? ` · last scan ${Math.round(ms)} ms` : '';
+      const requests = s.requestsPerPoll ? ` · ${plural(s.requestsPerPoll, 'request')} per scan` : '';
+      return `${plural((s.params || []).length, 'value')} at ${fmtSig(sample?.rate ?? s.rate ?? 0, 2)} scans/s${requests}${elapsed} · ${(sample?.n ?? s.polls ?? 0).toLocaleString('en-US')} scans, ${plural(s.errors || 0, 'missed scan')}`;
     }
 
     function chooser(s) {
@@ -238,13 +271,17 @@ export default {
       const chosen = new Set(reading);
       const avail = (s.available || []).filter((p) => mem.unverified || !p.unverified || reading.has(p.id));
       return h('details', { class: 'acc', style: { marginTop: '10px' } },
-        h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} the ECU offers; every extra value slows the readings down.${s.sim ? '' : ' The choice is remembered for this ECU (by its firmware id).'}` })),
+        h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} shown. More channels can lower the reading rate.${s.sim ? '' : ' The choice is remembered for this ECU (by its firmware id).'}` })),
         h('div', { class: 'opts' }, avail.map((p) => h('label', { class: 'check small' },
           h('input', { type: 'checkbox', checked: reading.has(p.id), on: { change: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); } } }),
           h('span', null, p.name, p.units ? h('span', { class: 'muted', text: ' ' + p.units }) : null, p.unverified ? h('span', { class: 'muted', text: ' (unconfirmed)' }) : null)))),
         h('div', { class: 'row', style: { marginTop: '8px' } },
-          h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } connect([...chosen]); } } }),
-          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => connect([], true) } })));
+          h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } mem.params = [...chosen]; connect('selected'); } } }),
+          h('button', { class: 'quiet', disabled: busy || s.profile === 'all-supported',
+            text: s.profile === 'all-supported' ? 'Reading all ECU-advertised standard channels' :
+              s.recording ? 'End recording and read all ECU-advertised standard channels' : 'Read all ECU-advertised standard channels',
+            on: { click: () => connect('all-supported') } }),
+          h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => { mem.params = null; connect('standard', true); } } })));
     }
 
     function drawTiles() {
@@ -277,7 +314,7 @@ export default {
         if (t.canvas) sparkline(t.canvas, hist.get(t.p.id) || []);
       });
       const rate = document.getElementById('live-rate');
-      if (rate) rate.textContent = `${plural(s.params.length, 'value')} at ${fmtSig(sample.rate || 0, 2)} readings per second · ${(sample.n || 0).toLocaleString('en-US')} readings, ${plural(s.errors || 0, 'missed answer')}`;
+      if (rate) rate.textContent = rateText(s, sample);
       const rec = document.getElementById('live-rec');
       if (rec && sample.rec) rec.textContent = `${sample.rec.toLocaleString('en-US')} samples`;
     }

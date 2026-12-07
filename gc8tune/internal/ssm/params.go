@@ -2,6 +2,7 @@ package ssm
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"gc8tune/internal/logdata"
@@ -59,6 +60,16 @@ var Params = []Param{
 	{ID: "batt", Name: "Battery voltage", Key: logdata.Battery, Units: "V", Addr: 0x1C, Size: 1, CapByte: 3, CapBit: 8, Conv: func(v float64) float64 { return v * 0.08 }},
 	{ID: "speed", Name: "Vehicle speed", Key: logdata.Speed, Units: "km/h", Addr: 0x10, Size: 1, CapByte: 2, CapBit: 8, Conv: func(v float64) float64 { return v }},
 	{ID: "idle_duty", Name: "Idle valve duty", Key: logdata.IdleDuty, Units: "%", Addr: 0x35, Size: 1, CapByte: 6, CapBit: 7, Conv: func(v float64) float64 { return v / 2 }},
+	// Optional ECU-reported values. Keep the standard diagnostic labels and units
+	// distinct from vendor-specific log channels or measurements of the hardware.
+	// https://github.com/RomRaider/RomRaider/blob/ae70bd8687d4634d837f1cac289da293bb77a726/definitions/log_defs.xml#L93-L114
+	{ID: "idle_steps", Name: "Idle speed control valve step count", Units: "steps", Addr: 0x38, Size: 1, CapByte: 6, CapBit: 4, Conv: func(v float64) float64 { return v }},
+	{ID: "purge_duty", Name: "Canister purge valve duty", Units: "%", Addr: 0x32, Size: 1, CapByte: 5, CapBit: 2, Conv: func(v float64) float64 { return v * 100 / 255 }},
+	{ID: "alternator_duty", Name: "Alternator duty", Units: "%", Addr: 0x3A, Size: 1, CapByte: 6, CapBit: 2, Conv: func(v float64) float64 { return v }},
+	{ID: "fuel_pump_duty", Name: "Fuel pump duty", Units: "%", Addr: 0x3B, Size: 1, CapByte: 6, CapBit: 1, Conv: func(v float64) float64 { return v * 100 / 255 }},
+	// https://github.com/RomRaider/RomRaider/blob/ae70bd8687d4634d837f1cac289da293bb77a726/definitions/log_defs.xml#L231-L234
+	{ID: "radiator_fan_1", Name: "Radiator fan relay #1", Addr: 0x65, Size: 1, CapByte: 16, CapBit: 6, Bit: 6},
+	{ID: "radiator_fan_2", Name: "Radiator fan relay #2", Addr: 0x65, Size: 1, CapByte: 16, CapBit: 5, Bit: 5},
 	{ID: "load_pct", Name: "Engine load (calculated)", Units: "%", Addr: 0x07, Size: 1, CapByte: 1, CapBit: 8, Conv: func(v float64) float64 { return v * 100 / 255 }},
 	{ID: "tps_v", Name: "Throttle sensor voltage", Units: "V", Addr: 0x1E, Size: 1, CapByte: 3, CapBit: 6, Conv: func(v float64) float64 { return v * 0.02 }},
 	{ID: "gear", Name: "Gear position", Key: logdata.Gear, Units: "", Addr: 0x4A, Size: 1, CapByte: 9, CapBit: 6, Conv: func(v float64) float64 { return v + 1 }},
@@ -105,62 +116,92 @@ func Available(info *ECUInfo, includeUnverified bool) []Param {
 type Plan struct {
 	Params []Param
 	addrs  []uint32
+	ends   []int // exclusive end of each request in addrs
 	offs   []int
 }
 
-// NewPlan lays out the addresses for a set of parameters. Addresses shared by
-// several parameters (switches of one byte) are read once.
+// NewPlan groups selected addresses into reads. A two-byte value always
+// comes from one ECU reply. Values are returned in the caller's order.
 func NewPlan(ps []Param) (*Plan, error) {
-	pl := &Plan{Params: ps}
-	seen := map[uint32]int{}
+	pl := &Plan{Params: slices.Clone(ps)}
+	offsets := make(map[uint32]int)
+	words := make(map[uint32]bool) // addresses that start a two-byte value
 	for _, p := range ps {
 		if p.Size != 1 && p.Size != 2 {
 			return nil, fmt.Errorf("ssm: parameter %s has size %d", p.ID, p.Size)
 		}
-		first := -1
-		for b := 0; b < p.Size; b++ {
-			a := p.Addr + uint32(b)
-			i, ok := seen[a]
-			if !ok {
-				i = len(pl.addrs)
-				seen[a] = i
-				pl.addrs = append(pl.addrs, a)
-			}
-			if b == 0 {
-				first = i
-			} else if i != first+b {
-				return nil, fmt.Errorf("ssm: parameter %s overlaps another parameter", p.ID)
-			}
+		if p.Addr > 0xFFFFFF-uint32(p.Size-1) {
+			return nil, fmt.Errorf("ssm: parameter %s at %#x exceeds the address range", p.ID, p.Addr)
 		}
-		pl.offs = append(pl.offs, first)
+		if p.Size == 2 {
+			words[p.Addr] = true
+		}
+		for b := 0; b < p.Size; b++ {
+			offsets[p.Addr+uint32(b)] = 0
+		}
+	}
+	var addresses []uint32
+	for addr := range offsets {
+		addresses = append(addresses, addr)
+	}
+	slices.Sort(addresses)
+	for first := 0; first < len(addresses); {
+		end := min(first+maxPerFrame, len(addresses))
+		// Prefer a boundary between independent values. A chain of
+		// overlapping two-byte values can be longer than a whole frame.
+		cut := end
+		for cut > first && words[addresses[cut-1]] {
+			cut--
+		}
+		if cut > first {
+			end = cut
+		}
+		for _, addr := range addresses[first:end] {
+			offsets[addr] = len(pl.addrs)
+			pl.addrs = append(pl.addrs, addr)
+		}
+		pl.ends = append(pl.ends, len(pl.addrs))
+		first = end
+		if words[addresses[end-1]] {
+			// The last byte starts the next word. Reread it with its
+			// low byte so a changing word is never spliced across replies.
+			first--
+		}
+	}
+	for _, p := range ps {
+		pl.offs = append(pl.offs, offsets[p.Addr])
 	}
 	return pl, nil
 }
 
-// Bytes is the number of bytes one poll reads.
+// Bytes is the number of ECU data bytes requested in one complete poll.
 func (pl *Plan) Bytes() int { return len(pl.addrs) }
 
-// Poll reads every parameter of the plan once and returns the converted
-// values in plan order.
+// Requests is the number of sequential requests in one poll before retries.
+func (pl *Plan) Requests() int { return len(pl.ends) }
+
 // MaxPoll is the longest Poll can take on a port that works: every request
 // of the reading tried as often as allowed, and every try waiting out its
 // time. A Poll that is out for longer is not waiting for the ECU; it is
 // stuck in the port.
 func (c *Client) MaxPoll(pl *Plan) time.Duration {
-	requests := (len(pl.addrs) + maxPerFrame - 1) / maxPerFrame
-	if requests < 1 {
-		requests = 1
-	}
+	requests := max(1, pl.Requests())
 	// A try drains what an earlier one left over, writes, and reads until
 	// its time is up; the last read can overrun that by one read timeout.
 	perTry := c.Timeout + 250*time.Millisecond
 	return time.Duration(requests*(c.Retries+1)) * perTry
 }
 
+// Poll returns one value per selected parameter, in plan order, after all
+// requests succeed. Different requests can observe different ECU instants.
 func (c *Client) Poll(pl *Plan) ([]float64, error) {
-	raw, err := c.ReadBytes(pl.addrs)
-	if err != nil {
-		return nil, err
+	raw := make([]byte, 0, pl.Bytes())
+	for _, end := range pl.ends {
+		part, err := c.ReadBytes(pl.addrs[len(raw):end])
+		if err != nil {
+			return nil, err
+		}
+		raw = append(raw, part...)
 	}
 	return pl.decode(raw), nil
 }

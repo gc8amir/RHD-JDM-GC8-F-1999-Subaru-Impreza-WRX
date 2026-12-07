@@ -13,10 +13,10 @@ import (
 )
 
 type profileStatus struct {
-	State   string `json:"state"`
-	Polls   int    `json:"polls"`
-	Profile string `json:"profile"`
-	Params  []struct {
+	State       string `json:"state"`
+	Polls       int    `json:"polls"`
+	ProfileNote string `json:"profileNote"`
+	Params      []struct {
 		ID string `json:"id"`
 	} `json:"params"`
 }
@@ -62,14 +62,14 @@ func TestTheValuesChosenForAnECUAreReadAgain(t *testing.T) {
 	ports := &bluetoothPorts{}
 	a := newAppWith(t, func(cfg *Config) { cfg.OpenPort = ports.open })
 	chosen := connectFor(t, a, map[string]any{"port": "COM7", "params": []string{"batt", "rpm", "boost"}})
-	if chosen.ids() != "rpm,boost,batt" || chosen.Profile != "" {
-		t.Fatalf("values asked for: %q (%q)", chosen.ids(), chosen.Profile)
+	if chosen.ids() != "rpm,boost,batt" || chosen.ProfileNote != "" {
+		t.Fatalf("values asked for: %q (%q)", chosen.ids(), chosen.ProfileNote)
 	}
 	a.must("POST", "/api/live/disconnect", nil, nil)
 
 	again := connectFor(t, a, map[string]any{"port": "COM7"})
-	if again.ids() != chosen.ids() || !strings.Contains(again.Profile, "chosen for this ECU last time") {
-		t.Fatalf("the next connect read %q (%q), want %q", again.ids(), again.Profile, chosen.ids())
+	if again.ids() != chosen.ids() || !strings.Contains(again.ProfileNote, "chosen for this ECU last time") {
+		t.Fatalf("the next connect read %q (%q), want %q", again.ids(), again.ProfileNote, chosen.ids())
 	}
 	var pr portsReply
 	a.must("GET", "/api/live/ports", nil, &pr)
@@ -90,16 +90,16 @@ func TestTheValuesChosenForAnECUAreReadAgain(t *testing.T) {
 	}
 
 	std := connectFor(t, a, map[string]any{"port": "COM7", "standard": true})
-	if std.ids() != coreIDs() || std.Profile != "" {
-		t.Errorf("the standard set: %q (%q), want %q", std.ids(), std.Profile, coreIDs())
+	if std.ids() != coreIDs() || std.ProfileNote != "" {
+		t.Errorf("the standard set: %q (%q), want %q", std.ids(), std.ProfileNote, coreIDs())
 	}
 	a.must("POST", "/api/live/disconnect", nil, nil)
 	if mem, _ := a.sv.liveMemory(); len(mem.Profiles) != 0 {
 		t.Errorf("the choice was not forgotten: %+v", mem.Profiles)
 	}
 	plain := connectFor(t, a, map[string]any{"port": "COM7"})
-	if plain.ids() != coreIDs() || plain.Profile != "" {
-		t.Errorf("after forgetting: %q (%q)", plain.ids(), plain.Profile)
+	if plain.ids() != coreIDs() || plain.ProfileNote != "" {
+		t.Errorf("after forgetting: %q (%q)", plain.ids(), plain.ProfileNote)
 	}
 }
 
@@ -112,8 +112,8 @@ func TestTheChoiceIsKeptPerECU(t *testing.T) {
 	a.must("POST", "/api/live/disconnect", nil, nil)
 	ports.romID.Store([5]byte{0x16, 0x04, 0x68, 0x04, 0x99})
 	other := connectFor(t, a, map[string]any{"port": "COM7"})
-	if other.ids() != coreIDs() || other.Profile != "" {
-		t.Errorf("another ECU read %q (%q), want the standard set", other.ids(), other.Profile)
+	if other.ids() != coreIDs() || other.ProfileNote != "" {
+		t.Errorf("another ECU read %q (%q), want the standard set", other.ids(), other.ProfileNote)
 	}
 }
 

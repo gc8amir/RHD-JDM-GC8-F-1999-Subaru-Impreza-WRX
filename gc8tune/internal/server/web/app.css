@@ -349,3 +349,10 @@ details.acc > summary::-webkit-details-marker { display: none; }
 .ok-list li { display: grid; grid-template-columns: 20px 1fr; gap: 8px; margin: 4px 0; }
 .ok-list .ico { width: 16px; height: 16px; margin-top: 2px; }
 .empty { color: var(--text-2); padding: 40px 20px; text-align: center; }
+
+.cruise-ledger { display: grid; gap: 12px; max-width: 800px; margin: 16px auto; padding: 0 12px; }
+.cruise-ledger code { overflow-wrap: anywhere; }
+.cruise-ledger form { display: grid; gap: 12px; }
+.cruise-ledger form button { justify-self: start; }
+.cruise-field { display: grid; gap: 4px; }
+.cruise-field select { max-width: 100%; }

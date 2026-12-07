@@ -6,10 +6,11 @@ import start from './views/start.js';
 import maps from './views/maps.js';
 import logs from './views/logs.js';
 import auto from './views/auto.js';
+import cruise from './views/cruise.js';
 import review from './views/review.js';
 import live from './views/live.js';
 
-const VIEWS = [start, maps, logs, auto, review, live];
+const VIEWS = [start, maps, logs, auto, cruise, review, live];
 
 export const app = {
   state: null,
@@ -185,6 +186,7 @@ function openStream() {
     try { s = JSON.parse(e.data); } catch (err) { return; }
     if (!app.state) return;
     const before = app.state.live;
+    if (s.state === 'connecting' || s.state === 'off') app.liveSample = null;
     app.state.live = s;
     if (!before || before.state !== s.state || before.recording !== s.recording) renderTop();
     for (const fn of app.liveHandlers) fn('status', s);

@@ -100,7 +100,14 @@ func TestMaxPollCoversAnECUThatSaysNothing(t *testing.T) {
 		}
 	}
 	one, _ := NewPlan(few)
-	big := &Plan{addrs: make([]uint32, 2*maxPerFrame+1)}
+	var many []Param
+	for i := range 2*maxPerFrame + 1 {
+		many = append(many, Param{Addr: uint32(i), Size: 1})
+	}
+	big, err := NewPlan(many)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if a, b := c.MaxPoll(one), c.MaxPoll(big); b != 3*a {
 		t.Errorf("a reading of three requests is allowed %v, one of a single request %v; want three times as long", b, a)
 	}

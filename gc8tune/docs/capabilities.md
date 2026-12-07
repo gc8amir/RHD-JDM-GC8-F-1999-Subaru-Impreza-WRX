@@ -4,7 +4,7 @@ The aim was a program with the capabilities of projectLAMBDA, plus automatic tun
 
 The short version:
 
-- **Everything that works on tune files and logs is here**, and more: all of projectLAMBDA's editing commands, plus overlays, analyses, checks and verified draft writing.
+- **Tune files and logs** can be opened, compared and analyzed. Supported AE481 layouts can be edited and exported with draft readback. Some owner files remain view-only until their layout is verified.
 - **Everything that changes the ECU is left to projectLAMBDA**: reading and writing the ECU's memory, live tuning, resetting the ECU, the licence and the tuner's own settings and firmware. This program never writes to the ECU. That is a deliberate departure from "all capabilities"; the reasons are under [Why the ECU functions were left out](#why-the-ecu-functions-were-left-out).
 - **Live data is here in a reduced form**: standard diagnostic values through the tuner's serial port, read-only, untested on the real device.
 
@@ -79,9 +79,9 @@ Every suggestion shows its evidence and is applied only when you accept it.
 
 | projectLAMBDA | Here | Notes |
 |---|---|---|
-| Logging → Start / Stop: live values and a CSV log | Reduced | **Live** screen through the tuner's 'Outgoing' serial port. Read-only, about four or five readings per second, tested only against a simulated ECU |
+| Logging → Start / Stop: live values and a CSV log | Reduced | **Live** screen through the tuner's 'Outgoing' serial port. The screen shows the achieved rate for the chosen channels. Tested with simulated ECUs and a virtual serial link. A first recording on the owner’s hardware is still needed. |
 | Channels that need the vendor's knowledge of this ECU's memory (boost target, wastegate correction, advance multiplier, fine learning, load and others) | From its log files | The live link here reads the standard diagnostic values only. Record with projectLAMBDA when an analysis needs the others; this program opens those logs |
-| Logging profiles | Simplified | The values ticked on the Live screen are remembered for each ECU, by its firmware id, and read again at the next connect, also after a restart. One choice per ECU, without names |
+| Logging profiles | Simplified | Three choices on the Live screen: the standard set, every standard value this program knows and the ECU advertises, or the values ticked by hand. A larger choice is divided into several serial requests, and the screen shows the rate reached. The values ticked by hand are remembered for each ECU, by its firmware id, and read again at the next connect, also after a restart: one choice per ECU, without names. The choice of "all advertised" lasts until the page is closed |
 | Reconnecting by itself when logging is interrupted | Yes | A Bluetooth link that drops is tried again on the same port for up to 5 minutes; a running recording goes on, with a marked gap. Untested on the real tuner |
 | Finding the tuner's port | Extra | "Find the tuner" asks every serial port to identify the ECU and remembers the one that answered (projectLAMBDA's own logs show it reaching the tuner through a Windows Bluetooth socket, not a COM port) |
 | Auxiliary logger (wideband controllers on a second port) | No | A wideband column in a log file is recognised and used |

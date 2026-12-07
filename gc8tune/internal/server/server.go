@@ -42,20 +42,21 @@ var webFS embed.FS
 
 // Config sets up a Server.
 type Config struct {
-	DataDir       string                              // drafts and recorded logs are written below this folder
-	WatchDir      string                              // folder to look for the vendor program's logs in
-	Token         string                              // secret the browser must present; generated when empty
-	OpenPort      func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
-	WatchInterval time.Duration                       // how often the log folder is looked at
-	LinkWait      time.Duration                       // how long Disconnect, or a request for the trouble codes, waits for the live link to let go of its port
-	StuckAfter    time.Duration                       // how long a reading may be out before the live link takes its port to be stuck; 0 for the longest a reading can take on a port that works, and 15 s more
-	ReadWait      time.Duration                       // how long a file of the watched folder may take to read
-	ReadFile      func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
-	WebDir        string                              // serve the page from this folder instead of the built-in copy (for working on the page)
-	ListPorts     func() []string                     // lists the serial ports; nil for the machine's own
-	ProbeWait     time.Duration                       // how long "Find the tuner" waits for one port; 0 for 20 s
-	RetryDelays   []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
-	HoldFor       time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
+	DataDir        string                              // drafts and recorded logs are written below this folder
+	WatchDir       string                              // folder to look for the vendor program's logs in
+	Token          string                              // secret the browser must present; generated when empty
+	OpenPort       func(name string) (ssm.Port, error) // opens a serial port; defaults to the real thing
+	WatchInterval  time.Duration                       // how often the log folder is looked at
+	LinkWait       time.Duration                       // how long Disconnect, or a request for the trouble codes, waits for the live link to let go of its port
+	ConnectTimeout time.Duration                       // how long opening a port and identifying the ECU may take together; 0 for 30 s
+	StuckAfter     time.Duration                       // how long a reading may be out before the live link takes its port to be stuck; 0 for the longest a reading can take on a port that works, and 15 s more
+	ReadWait       time.Duration                       // how long a file of the watched folder may take to read
+	ReadFile       func(path string) ([]byte, error)   // reads a file of the watched folder; nil for the disk
+	WebDir         string                              // serve the page from this folder instead of the built-in copy (for working on the page)
+	ListPorts      func() []string                     // lists the serial ports; nil for the machine's own
+	ProbeWait      time.Duration                       // how long "Find the tuner" waits for one port; 0 for 20 s
+	RetryDelays    []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
+	HoldFor        time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
 }
 
 // Server is the application.
@@ -118,6 +119,11 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.LinkWait <= 0 {
 		cfg.LinkWait = 5 * time.Second
+	}
+	if cfg.ConnectTimeout <= 0 {
+		// Identification can take nine 1.2-second attempts. Allow time for
+		// a Bluetooth serial port to open as well.
+		cfg.ConnectTimeout = 30 * time.Second
 	}
 	sv := &Server{cfg: cfg, s: newSession(nil), live: newLive(), done: make(chan struct{}), mux: http.NewServeMux()}
 	sv.watch = &watcher{Dir: cfg.WatchDir, stamps: map[string]fileStamp{}, done: map[string]fileStamp{}}
@@ -237,6 +243,9 @@ func (sv *Server) routes() {
 		sv.mux.HandleFunc("POST "+path, h)
 	}
 	get("/api/state", sv.hState)
+	get("/api/cruise/status", sv.hCruiseStatus)
+	post("/api/cruise/install", sv.hCruiseInstall)
+	post("/api/cruise/pair", sv.hCruisePair)
 	post("/api/tune", sv.hTune)
 	post("/api/reference/close", sv.hCloseReference)
 	post("/api/demo", sv.hDemo)

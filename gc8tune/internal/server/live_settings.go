@@ -178,17 +178,21 @@ func (sv *Server) liveMemory() (liveSettings, string) {
 }
 
 // chooseValues picks what a new link reads from what the ECU offers (avail,
-// with unconfirmed values only when the owner asked for them). Values asked
-// for by id are read as asked. Without them the standard set is read, unless
-// a choice was kept for this ECU and the request does not ask for the
-// standard set. The note says where the choice came from when it is not the
-// one asked for or the standard set.
-func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen []ssm.Param, note string) {
+// with unconfirmed values only when the owner asked for them). The profile
+// "all-supported" reads every one of them. Values asked for by id are read
+// as asked, and each one that cannot be read is named in omitted with the
+// reason. Without either the standard set is read, unless a choice was kept
+// for this ECU and the request does not ask for the standard set. The note
+// says where the choice came from when it is not the one asked for or the
+// standard set.
+func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen []ssm.Param, note string, omitted []omittedLiveParam) {
 	byID := map[string]ssm.Param{}
 	for _, p := range avail {
 		byID[p.ID] = p
 	}
 	switch {
+	case req.Profile == allSupportedProfile:
+		return avail, "", nil
 	case len(req.Params) > 0:
 		want := map[string]bool{}
 		for _, id := range req.Params {
@@ -197,9 +201,27 @@ func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen 
 		for _, p := range avail {
 			if want[p.ID] {
 				chosen = append(chosen, p)
+				delete(want, p.ID)
 			}
 		}
-		return chosen, ""
+		for _, id := range req.Params {
+			if !want[id] {
+				continue
+			}
+			delete(want, id)
+			item := omittedLiveParam{ID: id, Name: id, Reason: "Unknown channel ID."}
+			if p, ok := ssm.ParamByID(id); ok {
+				item.Name = p.Name
+				item.Reason = "The ECU did not advertise this channel."
+				if p.CapByte == 0 && !req.Unverified {
+					item.Reason = "Unconfirmed channels are turned off."
+				}
+			} else if id == "" {
+				item.Name = "(empty channel ID)"
+			}
+			omitted = append(omitted, item)
+		}
+		return chosen, "", omitted
 	case !req.Standard && len(kept) > 0:
 		var missing []string
 		for _, id := range kept {
@@ -214,7 +236,7 @@ func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen 
 			if len(missing) > 0 {
 				note += fmt.Sprintf(" %d of them %s not offered now and %s left out: %s (unconfirmed values are switched off, or the ECU does not report them).", len(missing), plural3(len(missing), "is", "are"), plural3(len(missing), "is", "are"), names(missing))
 			}
-			return chosen, note
+			return chosen, note, nil
 		}
 		note = fmt.Sprintf("None of the values chosen for this ECU last time is offered now (%s), so the standard set is read.", names(missing))
 	}
@@ -223,7 +245,7 @@ func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (chosen 
 			chosen = append(chosen, p)
 		}
 	}
-	return chosen, note
+	return chosen, note, nil
 }
 
 func plural3(n int, one, many string) string {
