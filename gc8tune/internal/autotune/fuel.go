@@ -359,7 +359,14 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			// Where the log does not hold it, the leanest mixture the ECU
 			// can have commanded there says at least whether the reading
 			// was lean whichever applied.
-			near := hasWB && !nan(lamHi[i]) && lamLo[i] > 0
+			//
+			// A reading of 0 or below is no reading of the mixture. A
+			// moment whose readings are all such has none; one that also
+			// has a reading above 0 is judged by its leanest reading, as
+			// any other (Codex's review of 22:05 UTC on issue 27: lambda
+			// 1.20 logged with 0.00 at the same time was not seen). Such a
+			// moment sizes nothing (below).
+			near := hasWB && !nan(lamHi[i]) && lamHi[i] > 0
 			tgt := at(lamT, i)
 			haveTgt := logdata.ValidLambda(tgt)
 			ref, byLimit := tgt, false
@@ -532,6 +539,10 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 				}
 				if onEdge {
 					p.Samples.reject("power mode just entered or about to end")
+					continue
+				}
+				if lamLo[i] <= 0 {
+					p.Samples.reject("implausible reading")
 					continue
 				}
 				if nan(lamM[i]) {

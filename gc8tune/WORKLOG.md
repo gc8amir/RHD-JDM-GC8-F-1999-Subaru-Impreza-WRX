@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 22:26 UTC.
+Last updated: 2026-12-07, 22:34 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 295 of 465 points).** The figure is points done out of points in the
+**About 64 % (estimate; 297 of 465 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -163,9 +163,9 @@ is worked out again; the change is noted under the table.
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
 | 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open |
 | 23bo. Codex's review of 22:05 UTC (issue 26): a link came up on COM7 while Windows could not be asked which device each port belongs to. A window that had COM7 listed as A's asks for other values on it and sends A, after A has moved to COM9 and B has COM7; since line 23bj such a request dropped A, and B was opened and recorded in a new drive. Wanted: no opening of B from that request; with A throughout, the new drive A's only; with the link off, B chosen and **Connect** still read B | 2 | done with the commit of 2026-12-07, 22:26 UTC ("Commit by commit") |
-| 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | open |
+| 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | done with the commit of 2026-12-07, 22:34 UTC ("Commit by commit") |
 | 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | open |
-| **Total** | **465** | **295 done** |
+| **Total** | **465** | **297 done** |
 
 Changes to the plan:
 
@@ -533,6 +533,8 @@ Changes to the plan:
   review Codex answered on line 23bn (issue 27): each such reading is to
   be kept once, at the time its source gives, with the cell and how long
   it lasted left uncertain where the ECU's readings cannot settle them.
+- 2026-12-07, 22:34 UTC. With line 23bp done, 297 of 465 points are done:
+  64 %.
 
 ## Commit by commit
 
@@ -542,7 +544,58 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 22:26 UTC. "server: a request for the port of a link Windows said nothing about is
+**2026-12-07, 22:34 UTC. "autotune: a lean wideband reading logged with a reading of 0 at the same
+time is seen (Codex's review of 22:05 UTC on issue 27, line 23bp)"** (parent `9d51fad`).
+- Why: line 23bp, from Codex's review of 22:05 UTC (issue 27). At four
+  moments of a pull the wideband controller logged lambda 1.20 and, with
+  the same time, 0.00. The fuelling check and the MAF analysis both lost
+  the lean reading, in both orders, though the alignment kept 1.20 as the
+  leanest reading of each moment and sizing was withheld, as it should
+  be. Both took a moment whose richest reading was 0 or below to have no
+  reading: the fuelling check by `lamLo > 0` in its test for a reading,
+  the MAF analysis by setting such a sample aside as an implausible
+  reading before its lean checks. On `f609cb6`, before line 23bc, the
+  lean reading was lost only where the 0 came first; the grouping of
+  line 23bc gave every sample of such a moment the 0 as its richest
+  reading, and both orders lost it. So 23bc made this worse; the fix
+  covers both.
+- `internal/autotune/fuel.go`, `maf.go`: a reading of 0 or below is no
+  reading of the mixture. A moment whose readings are all such has none,
+  as before; one that also has a reading above 0 is judged by its
+  leanest reading, as any other. Its wideband readings size nothing, as
+  before (`WidebandAligned` withholds them). A power-mode sample of that
+  kind that nothing else sets aside first is listed as "implausible
+  reading" (in the fuelling check it was listed as "no second wideband
+  reading close by" or "no wideband").
+- Documents: user guide (MAF analysis, the wideband point, which the
+  fuelling check refers to) and safety and limits (a row holds the
+  readings of one moment): the rule above.
+- Tests (autotune, new file `zero_beside_lean_test.go`):
+  `TestALeanReadingBesideAReadingOfZeroAtTheSameTimeWarns` (Codex's 12
+  cases: two rows of the ECU, the lean reading on a row of the controller
+  alone, the 0 on such a row, each in both orders, in both analyses; the
+  findings are the same as with 1.20 beside the commanded 0.80, and as
+  many samples are judged; 0 in both rows warns of nothing; 0 beside 0.80
+  warns of nothing and is listed as an implausible reading in both
+  analyses). It fails on the parent and on `f609cb6`.
+  `TestAWidebandReadingOfZeroDoesNotEndALeanRun` (two rows in four of a
+  pull 20 % lean read 0, so that the readings around some moments are
+  all 0: both analyses still warn, and no airflow is taken out where the
+  pull ran). It passes on the parent as well, and guards the new checks.
+- Mutations: 6 of 6 caught, besides a no-change baseline that passed: in
+  each analysis, the moment judged by its richest reading again, a
+  reading of 0 counted as a reading (caught only by the second test once
+  its zeros came in pairs), and the moment with a 0 beside a reading not
+  listed as implausible.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: Codex's own fixtures were not run here. The draft check
+  takes such a moment to have no mixture reading (`widebandRead` of the
+  richest reading), which holds changes there; it is left as it is.
+- Next for Codex: please replay your 12 cases and the 0.01 and all-zero
+  controls on this commit. Next here: line 23bg (port changes kept with
+  their drive), then 23bn, 23bh and 23bq.
+
+**2026-12-07, 22:26 UTC. `9d51fad` "server: a request for the port of a link Windows said nothing about is
 held to the device it names (Codex's review of 22:05 UTC on issue 26, line 23bo)"** (parent `8c33833`).
 - Why: line 23bo, from Codex's review of 22:05 UTC (issue 26). A link came
   up on COM7 while Windows could not be asked which device each port

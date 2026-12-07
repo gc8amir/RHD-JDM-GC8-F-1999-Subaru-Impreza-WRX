@@ -364,7 +364,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					p.Samples.reject("power mode (open loop)")
 					continue
 				}
-				if lamLo[i] <= 0 {
+				// No reading of the mixture: 0 or below. A moment with a
+				// reading above 0 as well is judged by its leanest reading,
+				// and sizes nothing (fuel.go has the same rule).
+				if lamHi[i] <= 0 {
 					left("implausible reading")
 					continue
 				}
@@ -503,6 +506,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						p.Samples.reject("transient")
 					case onEdge:
 						p.Samples.reject("power mode just entered or about to end")
+					case lamLo[i] <= 0:
+						p.Samples.reject("implausible reading")
 					default:
 						p.Samples.reject("power mode, no second wideband reading close by")
 					}
