@@ -121,17 +121,23 @@ export function signed(v, dec) {
   return v > 0 && Number(s) !== 0 ? '+' + s : (Number(s) === 0 ? (0).toFixed(dec) : s);
 }
 
+// fmtTime writes a time into a log: "4.2 s", "37 s", "2:05". From a minute
+// on the time is rounded to whole seconds before it is split, so that
+// 119.6 s reads 2:00 and not 1:60.
 export function fmtTime(s) {
   if (!Number.isFinite(s)) return '–';
-  const m = Math.floor(s / 60);
-  const r = s - m * 60;
-  return m > 0 ? `${m}:${r.toFixed(0).padStart(2, '0')}` : `${r.toFixed(r < 10 ? 1 : 0)} s`;
+  if (s < 59.5) return `${s.toFixed(s < 10 ? 1 : 0)} s`;
+  const t = Math.round(s);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 }
 
+// fmtDuration writes how long something lasted: "45 s", "2 min 5 s". It is
+// rounded to whole seconds first, for the same reason.
 export function fmtDuration(s) {
   if (!Number.isFinite(s)) return '–';
-  if (s < 90) return `${Math.round(s)} s`;
-  return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  const t = Math.round(s);
+  if (t < 90) return `${t} s`;
+  return `${Math.floor(t / 60)} min ${t % 60} s`;
 }
 
 export function fmtBytes(n) {

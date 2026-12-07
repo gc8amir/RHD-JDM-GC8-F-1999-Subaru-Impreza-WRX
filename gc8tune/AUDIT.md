@@ -66,7 +66,7 @@ and open `http://127.0.0.1:8800/?t=word`.
 | `internal/logdata` | CSV import: channel names, units, the time column, pauses, logs merged from two sources | 2,142 / 2,153 |
 | `internal/autotune` | The four analyses (`maf.go`, `fuel.go`, `knock.go`, `boost.go`), what holds a change that asks more of the engine (`against.go`), the limits on their settings (`limits.go`), the checks on a draft (`lint.go`), the replay of a log through a tune (`project.go`) | 6,961 / 12,565 |
 | `internal/ssm` | The serial protocol of the live link: identify, read addresses, read trouble codes | 883 / 424 |
-| `internal/server` | The local web application: session, edits and undo, results of analyses, the gate in front of writing, the writer and its read-back, the live link, recordings, the log folder watcher; `web/` is the page | 5,853 / 8,176 |
+| `internal/server` | The local web application: session, edits and undo, results of analyses, the gate in front of writing, the writer and its read-back, the live link, recordings, the log folder watcher; `web/` is the page | 5,853 / 8,219 |
 | `internal/sim` | A made-up AE481-shaped tune and a simple engine, for tests and the demonstration | 893 / 220 |
 
 The documents that state the promises: `docs/user-guide.md` (how each part
