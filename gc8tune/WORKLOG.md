@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 16:30 UTC.
+Last updated: 2026-12-07, 17:30 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 253 of 405 points).** The figure is points done out of points in the
+**About 62 % (estimate; 259 of 415 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -73,7 +73,14 @@ is worked out again; the change is noted under the table.
 | 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | the merge and the one rule are done (commit `1ff049a`); the review has all four reports in (log import 8 findings, analyses 15, server 9, page 12: 44 in all, each confirmed by a second agent), and what it found is lines 22c and 22h; the review has still to be posted to pull request 4 |
 | 19a. Owner's request of 2026-12-07 (line 19), the Bluetooth part, built from the vendor's public guide for beta 1.7.3.6 (its licence forbids decompiling): reconnect by itself when the link drops, with a running recording going on; "Find the tuner" asks every port to identify the ECU; the values chosen are kept per firmware id between runs | 3 | done on branch `claude/project-thread-tc5f8u` (commit `f3db71b`, pull request 2); browser check of the off, find, reconnecting and back states |
 | 19b. Found while testing 19a: at the noise rate of the owner's own logs a damaged answer waited out the whole 1.2 s before it was asked for again (40 readings took about 20 s); a short loss of the link was not a gap in the saved recording; the retry status was changed in place while being written out (race detector) | 1 | done (commit `f3db71b`) |
-| 19. The rest of line 19: the comparison against both builds again; a wideband on a second port; a direct Bluetooth socket connection as projectLAMBDA's own logs show it using (cannot be tested here); what cannot be closed is said plainly | 3 | open; a guess until the comparison is in |
+| 19c. Line 19, the check: every Bluetooth and logging row of Codex's parity matrix (issue 7) and of the Logging table of the capability map, looked at against the code and its tests by two agents that only read and ran tests (2026-12-07, 17:03 to 17:20 UTC). Result in "Open", item 20 | 1 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit") |
+| 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | open |
+| 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
+| 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | open |
+| 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | open |
+| 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | open |
+| 19i. Line 19 (from the check): four sentences of the capability map that the code does not keep: "tested with ... a virtual serial link" (that replay was Codex's, outside this repository), "the standard diagnostic values only" (an unconfirmed advance-multiplier address can be ticked), a wideband column "recognised and used" (used only once it is confirmed), and the 58 archived originals (Codex's replay) | 1 | open |
+| 19j. Line 19: a direct Bluetooth socket connection as projectLAMBDA's own logs show it using, and the comparison against beta 1.7.3.6: not built or done here; said plainly in the capability map | 1 | open |
 | 20. Two independent final reviews together with Codex (owner, 2026-12-07): each one a review here by agents that did not write the code, the same commit handed to Codex, and what both turn up fixed | 6 | open; a guess |
 | 21a. Owner's request of 2026-12-07 (about 03:10 UTC): read every other Claude Code chat on this project before committing | 1 | done: the project thread and its coordinator were read to their start; see "Open", item 10 |
 | 21b. The same request: check both repositories for new commits, branches, pull requests and comments | 1 | done at 03:25 and again at 03:52 UTC; Codex's newest commit is `4bb4cb5` |
@@ -124,17 +131,17 @@ is worked out again; the change is noted under the table.
 | 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | done with the commit of 2026-12-07, 14:54 UTC ("Commit by commit") |
 | 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
 | 23ai. Codex's PR 15: find saved drives by date, and read any 50 rows of a saved drive in the program, also beyond the analysis import limit | 3 | done with the commit of 2026-12-07, 14:25 UTC ("Commit by commit") |
-| 23aj. Codex's PR 18: named logging profiles for each identified ECU (ROM id and SSM id). To be reviewed by changing only the SSM id between two identifications and checking the saved original | 3 | open |
+| 23aj. Codex's PR 18: named logging profiles for each identified ECU (ROM id and SSM id). To be reviewed by changing only the SSM id between two identifications and checking the saved original | 3 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit"): Codex's PR 18 (`d1a89a6`), taken as it was |
 | 23ak. Codex's issue 16: a read error from the serial driver during the short read before a request is dropped; the request goes out and Live shows no error. Wanted: the error with its cause, bytes that came with it handled as received bytes are, nothing sent after it, and the ordinary end of the link when it keeps failing | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 21 (`844eeac`), taken with two changes of wording |
 | 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 20 (`1dc156d`), taken as it was |
 | 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | open |
 | 23an. Handbook p. 212, in its pages on a later ECU generation: the factory ECU ignores knock feedback above 6000 rpm. Whether AE481 does is not known. Proposed: a row at or above 6000 rpm does not show quiet running, so it holds timing given back and wastegate duty raised on the cells it has a share in, as a row without a knock reading does. Asked of Codex first: in the 58 originals, a knock step between two readings that are both at or above 6000 rpm would show that AE481 acts on knock there | 3 | open |
 | 23ao. Codex's comment on issue 12 (14:48 UTC): 81 cells of `N/A` before 80 dated trim readings 13 hours apart make the whole time column an estimate, and the MAF proposal then counts all 80 at 0.1 s apart and proposes seven cells; a clock written with AM/PM and a time zone offset (`2026-12-01 07:00:00.000 AM +09:00`) is not read either. Wanted: the valid times and their long gaps kept, the rows still shown, and no evidence that rests on duration taken from an estimated timeline | 3 | done with the commit of 2026-12-07, 16:30 UTC ("Commit by commit") |
-| 23ap. Codex's PR 19 (comment on issue 7, 14:53 UTC): six more switch and relay states that the ECU lists one by one (ignition switch, blower fan switch, camshaft and crankshaft signals, intercooler washer relay, fuel pump relay), each offered only where the ECU's identification says it has it. To be reviewed like PR 18 | 2 | open |
+| 23ap. Codex's PR 19 (comment on issue 7, 14:53 UTC): six more switch and relay states that the ECU lists one by one (ignition switch, blower fan switch, camshaft and crankshaft signals, intercooler washer relay, fuel pump relay), each offered only where the ECU's identification says it has it. To be reviewed like PR 18 | 2 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit"): Codex's PR 19 (`372cfc5`), taken as it was, one bullet of the safety page placed by hand |
 | 23aq. Codex's issue 22 (15:09 UTC), on line 23ag: (1) a column set by hand to intake temperature, from an instrument of the owner's own, is called the number the ECU reported by the drive projection and the boost analysis; (2) on **Live**, a reading of -40 °C (the ECU's byte 0) is shown without a word on whether the sensor can be trusted until the drive is opened as a log; (3) the projection says a tune gave a boost target from the intake temperature when that tune's target was blank; (4) readings of -40.04, -40.00 and -39.96 °C are said to be all -40 °C. Wanted: ECU wording only where the ECU is the source; the caveat on **Live** at the reading, the value still logged; results counted for each tune; a reading that does not change judged on its unrounded values | 3 | open |
 | 23ar. Codex's issue 23 (15:11 UTC): where a log has no boost target, a held cell's evidence says boost was up to 12 kPa above its target (a target worked out from the tune and the intake temperature), while the same cell says that whether it was above its target is not known; the claim spreads to a throttle cell the log never visited, and the held cells of the ignition analysis do the same. Wanted: the hold kept; an estimated target named as one, with what it rests on and what the log covers; an overshoot stated as measured only against a logged target | 2 | open |
 | 23as. Found while doing line 23ao: a line that begins with `#` is taken for a comment wherever it stands, also among the data rows. Where the time is the first column and a cell there holds `#N/A` (as a spreadsheet writes for a missing value), the row is dropped with all its readings, and the notes do not say so. Wanted: such a row read, or at least counted in the notes | 1 | open |
-| **Total** | **405** | **253 done** |
+| **Total** | **415** | **259 done** |
 
 Changes to the plan:
 
@@ -441,6 +448,15 @@ Changes to the plan:
   analysis has to leave such rows out too. Line 23as (1 point) is new. The
   total went from 403 to 405. With line 23ao done, 253 of 405 points are
   done: 62 %. Without the two changes it would have been 252 of 403, 63 %.
+- 2026-12-07, 17:30 UTC. Line 19 (3 points: the comparison against both
+  builds, a wideband on a second port, a direct socket) is split after
+  the check of the Bluetooth and logging rows: 19c, the check (1 point,
+  done); 19d (2), 19f (2), 19g (1), 19h (2) and 19i (1), found by it; 19e,
+  the AEM on a second port (3, now that AEM's manual gives its serial
+  output); 19j, the direct socket and beta 1.7.3.6 said plainly (1). The
+  total went from 405 to 415. With lines 23aj, 23ap and 19c done, 259 of
+  415 points are done: 62 %. Without the new lines it would have been 259
+  of 405, 64 %.
 
 ## Commit by commit
 
@@ -450,7 +466,48 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 16:30 UTC. "logdata, autotune: a time that is not read is an assumption and
+**2026-12-07, 17:30 UTC. "server, ssm: named logging profiles for each ECU and six switch
+and relay states (Codex's PRs 18 and 19, lines 23aj and 23ap); the Bluetooth and logging rows
+checked against the code (line 19c)"** (parent `e1daa40`).
+- Why: lines 23aj and 23ap (Codex's PRs 18 and 19); line 19, the owner's
+  request that this program keep what projectLAMBDA does with the car and
+  its tuner, the Bluetooth link included. No check of those rows against
+  the code had been made in this session.
+- Taken from Codex as it was, the WORKLOG text of both PRs left out.
+  PR 18 (`d1a89a6`): `internal/server/named_profiles.go` and its test
+  (new); `live.go` (a connect request can name a profile, looked up before
+  the port is opened; the firmware and SSM ids of the fresh identification
+  must match it before any value is read); `live_settings.go` (the file
+  write shared); `server.go` (`/api/live/profiles`); `views/live.js`
+  (save, choose, preview, remove); the user guide and the capability map.
+  PR 19 (`372cfc5`): six status bits in `internal/ssm/params.go` (ignition
+  switch, blower fan switch, camshaft and crankshaft signals, intercooler
+  auto washer relay, fuel pump relay), each offered only where the ECU's
+  identification sets its bit; its tests; the user guide, the capability
+  map, and a bullet of the safety page, which did not apply where it stood
+  and was put after "There is one live link at a time" by hand.
+- Review: read in full. Eleven mutations, each caught by their tests: the
+  identity check at connect removed; a stale preview accepted; an
+  unconfirmed value read without consent; a changed profile removed; an
+  unreadable profiles file overwritten; no file lock; a profile saved
+  while not connected; the SSM id not compared; three wrong bit numbers.
+- The check (line 19c): two agents that only read the code at `e1daa40`
+  and ran the tests named for each row went through Codex's parity matrix
+  (issue 7; `review/projectlambda-parity.md` at `97ba77b`) and the Logging
+  table of `docs/capabilities.md`: 51 rows. What holds, what is open and
+  what needs the car is in "Open", item 20. What can be done here is lines
+  19d to 19i.
+- AEM's manual for the 30-0310 (document 10-0310, 2017-07-12) was read for
+  line 19e; the facts are in "Open", item 20.
+- Checks: gofmt, vet and the whole suite clean (11 packages). Before that,
+  `./internal/ssm` and the profile tests of `./internal/server` in a
+  separate worktree.
+- Not checked on hardware: named profiles and the six switch states on the
+  owner's ECU and tuner.
+- Next for Codex: nothing new is asked. Next here: lines 19d to 19i, then
+  19e.
+
+**2026-12-07, 16:30 UTC. `e1daa40` "logdata, autotune: a time that is not read is an assumption and
 sizes nothing; N/A marks and a zone behind AM/PM are read (Codex's comment on issue 12,
 line 23ao)"** (parent `1b1841c`).
 - Why: line 23ao, Codex's comment of 14:48 UTC on issue 12: 81 cells of
@@ -4261,6 +4318,62 @@ current tune's text exactly.
       for converting octane numbers does not match its own example
       (p. 36). Nothing is copied from it.
 
+20. **The Bluetooth and logging check of 2026-12-07, 17:20 UTC** (line
+    19c). Two agents read the code at `e1daa40` and ran the tests named
+    for each row, and changed nothing. The rows: Codex's parity matrix
+    (issue 7) and the Logging table of the capability map.
+    - Found to hold, with code and a test: the last port is kept; the ECU
+      is identified again at every connect and at every return of a lost
+      link, and another ECU (also one with only another SSM id) ends the
+      link; nothing is chosen when more than one port answers; a lost link
+      is brought back by itself for up to 5 minutes, Disconnect stops the
+      trying, and the recording gets a marked gap; dropped answers;
+      recordings written to disk as they go; continuous reads only on the
+      port named at launch, tried first, ended with a break; the Bluetooth
+      names of ports kept in the list (Codex's point of 02:56 UTC, fixed in
+      `f62aee5`); the values a recording asked for and those it got;
+      recording from the first reading; trouble codes read only; commanded
+      mixture, narrowband voltage and measured lambda kept apart.
+    - Open, and can be done here (lines 19d to 19i): the two Bluetooth
+      ports are told apart only by whether the ECU answers; a tuner that
+      Windows has given another COM number is not found by itself, and a
+      number given to another device is offered for the tuner; a port in
+      use, a port that is not there and a device out of reach get the same
+      advice, and an ECU that does not answer gets the same message as the
+      incoming port; a Bluetooth link that goes quiet is never brought
+      back; the graphs join the readings before and after a return;
+      standard-set values the ECU does not offer are dropped without being
+      named; a recording's start is kept only as local time in its file
+      name; four sentences of the capability map. Without a line of their
+      own yet: no test reads the Live page (the message naming a value
+      that was not offered, the age of the last reading, the position on
+      the map); why a drive ended is line 23am.
+    - Open, larger, not started: fast and slow groups of values with the
+      age of each, to be decided by a measurement on the car first; a
+      record of how a log was taken with the program's version, the
+      transport and the totals of failed readings and returns.
+    - Needs the car or the tuner: a first recording on the owner's tuner;
+      a lost link and its return; whether the Windows Bluetooth driver
+      passes a serial break on and the ECU repeats its answers; the same
+      three values recorded by both programs (Codex's parked procedure,
+      issue 7).
+    - Left to projectLAMBDA: the vendor's own channels (boost target,
+      wastegate correction, advance multiplier, fine learning, load) and
+      resetting the ECU.
+    - The AEM 30-0310, from AEM's own manual (document 10-0310, dated
+      2017-07-12, 9 pages, read on 2026-12-07). Outputs: 0 to 5 V analog,
+      AEMnet (CAN) and serial RS-232, the last on the blue wire (p. 3,
+      p. 7). Analog (p. 6): lambda = 0.1621 × V + 0.4990, AFR = 2.3750 × V
+      + 7.3125; below 0.50 V the sensor is not ready, above 4.50 V it has
+      an error. Serial (p. 7, p. 9): 9600 bit/s, 8 data bits, no parity, 1
+      stop bit; "the value followed by a carriage return and line feed",
+      lambda or AFR as the display mode is set. Range 0.55 to 2.00 lambda,
+      8.0 to 20.0 AFR; stoichiometric constant 14.65 (p. 1, p. 9). Not in
+      the manual: how often the serial line sends, what it sends while the
+      sensor warms up or has a fault, how the inline unit (it has no
+      display, p. 7) chooses lambda or AFR, and the electrical level of the
+      serial line.
+
 ## Not verified
 
 - Whether AE481 acts on knock above 6000 rpm. The owner's handbook says
@@ -4310,6 +4423,9 @@ current tune's text exactly.
   from its code and was not seen on this ECU.
 - The program on Windows on an ARM processor. The package builds and
   its executable has the right machine type; it was not run there.
+- Named logging profiles (Codex's PR 18) and the six switch and relay
+  states (PR 19) on the owner's ECU and tuner: tested against simulated
+  ECUs only.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
   add five maps for this ECU; the program handles them and was tested with

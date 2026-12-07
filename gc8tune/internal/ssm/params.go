@@ -77,6 +77,15 @@ var Params = []Param{
 	{ID: "sw_neutral", Name: "Neutral switch", Key: logdata.NeutralSw, Units: "", Addr: 0x62, Size: 1, CapByte: 13, CapBit: 8, Bit: 8},
 	{ID: "sw_knock", Name: "Knock signal switch", Units: "", Addr: 0x63, Size: 1, CapByte: 14, CapBit: 3, Bit: 3},
 	{ID: "sw_o2_rich", Name: "Front oxygen sensor rich", Units: "", Addr: 0x63, Size: 1, CapByte: 14, CapBit: 6, Bit: 6},
+	// Sampled switch states, enabled by their individual ECU capability bits.
+	// https://github.com/RomRaider/RomRaider/blob/ae70bd8687d4634d837f1cac289da293bb77a726/definitions/log_defs.xml#L180-L181
+	// https://github.com/RomRaider/RomRaider/blob/ae70bd8687d4634d837f1cac289da293bb77a726/definitions/log_defs.xml#L214-L230
+	{ID: "ignition_switch", Name: "Ignition switch", Addr: 0x62, Size: 1, CapByte: 13, CapBit: 4, Bit: 4},
+	{ID: "blower_fan_switch", Name: "Blower fan switch", Addr: 0x64, Size: 1, CapByte: 15, CapBit: 5, Bit: 5},
+	{ID: "camshaft_signal", Name: "Camshaft position signal", Addr: 0x64, Size: 1, CapByte: 15, CapBit: 7, Bit: 7},
+	{ID: "crankshaft_signal", Name: "Crankshaft position signal", Addr: 0x64, Size: 1, CapByte: 15, CapBit: 8, Bit: 8},
+	{ID: "intercooler_washer_relay", Name: "Intercooler auto washer relay", Addr: 0x65, Size: 1, CapByte: 16, CapBit: 3, Bit: 3},
+	{ID: "fuel_pump_relay", Name: "Fuel pump relay", Addr: 0x65, Size: 1, CapByte: 16, CapBit: 4, Bit: 4},
 	// Generic 16-bit-ECU RAM locations from the same open-source definition.
 	// They are not confirmed for this ECU and are off unless selected.
 	// No log channel: a value from an unconfirmed address must not reach the

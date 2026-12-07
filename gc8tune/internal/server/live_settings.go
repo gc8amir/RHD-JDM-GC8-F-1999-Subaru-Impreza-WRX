@@ -73,15 +73,19 @@ func loadLiveSettings(path string) (liveSettings, error) {
 // the one that is kept, which then takes its place, so that a write that
 // fails half way leaves the settings of before. The caller holds setMu.
 func (sv *Server) saveLiveSettings() error {
-	data, err := json.MarshalIndent(sv.liveSet, "", "  ")
+	return writeSettingsFile(sv.cfg.DataDir, liveSettingsFile, sv.liveSet)
+}
+
+func writeSettingsFile(dir, name string, settings any) error {
+	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(sv.cfg.DataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(sv.cfg.DataDir, liveSettingsFile)
-	tmp, err := os.CreateTemp(sv.cfg.DataDir, liveSettingsFile+".*.tmp")
+	path := filepath.Join(dir, name)
+	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}

@@ -61,6 +61,11 @@ export default {
     let lastSaved = app.state.live?.lastRecording?.saved || '';
     const codesCard = h('div', { class: 'card' });
     let ports = [];
+    let channelDefinitions = [];
+    let namedProfiles = [];
+    let profilesError = '';
+    const namedValue = (p) => 'named:' + JSON.stringify([p.romId, p.ssmId, p.name]);
+    const selectedName = (value) => namedProfiles.find((p) => namedValue(p) === value);
     let tiles = [];
     let tilesFor = '';
     let dead = false;
@@ -92,6 +97,7 @@ export default {
         const r = await api.get('/api/live/ports');
         if (dead) return;
         ports = r.ports || [];
+        channelDefinitions = r.params || [];
         settingsNote = r.note || '';
         if (!mem.port || !ports.some((p) => p.name === mem.port)) {
           // The port the tuner last answered on comes first; it is
@@ -101,6 +107,29 @@ export default {
           else mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
         }
       } catch (e) { app.toast('danger', e.message); }
+      drawConnect();
+    }
+
+    async function loadNamedProfiles() {
+      try {
+        const r = await api.get('/api/live/profiles');
+        if (dead) return;
+        namedProfiles = r.profiles;
+        profilesError = '';
+      } catch (e) {
+        if (dead) return;
+        profilesError = e.message;
+      }
+      if (st().state === 'off') drawConnect();
+    }
+
+    async function removeNamedProfile(p) {
+      if (!window.confirm(`Remove logging profile "${p.name}" for ROM ${p.romId}, SSM ${p.ssmId}?`)) return;
+      const r = await app.run(() => api.post('/api/live/profiles', { ...p, remove: true }));
+      if (dead) return;
+      if (!r) { await loadNamedProfiles(); return; }
+      namedProfiles = r.profiles;
+      mem.profile = 'standard';
       drawConnect();
     }
 
@@ -114,11 +143,15 @@ export default {
       const current = st();
       const port = current.state === 'on' || current.state === 'silent' ? current.port : mem.port;
       if (!port) { app.toast('info', 'Choose a port first.'); return; }
+      const named = selectedName(profile);
+      if (profile.startsWith('named:') && !named) { app.toast('danger', 'This named logging profile is unavailable. Choose a profile again.'); return; }
       const params = profile === 'selected' ? mem.params || [] : [];
       // Another tab may have enabled an unconfirmed channel that is still checked here.
       // Keep it only when this tab explicitly applies the checked manual selection.
       const retainUnconfirmed = (current.params || []).some((p) => p.unverified && params.includes(p.id));
-      const request = profile === 'all-supported'
+      const request = named
+        ? { port, namedProfile: { name: named.name, romId: named.romId, ssmId: named.ssmId, expectedParams: named.params }, unverified: !!mem.unverified, reconnect: mem.reconnect }
+        : profile === 'all-supported'
         ? { port, profile, reconnect: mem.reconnect }
         : { port, params, unverified: mem.unverified || retainUnconfirmed, reconnect: mem.reconnect, standard: !!forget };
       if (recordOnConnect) request.recordOnConnect = true;
@@ -128,6 +161,7 @@ export default {
       const s = await app.run(() => api.post('/api/live/connect', request));
       busy = false;
       if (s) { mem.port = port; mem.profile = profile; app.state.live = s; }
+      else if (named) { mem.unverified = false; await loadNamedProfiles(); }
       drawAll();
     }
 
@@ -245,6 +279,10 @@ export default {
       if (!on && ageTimer !== null) { clearInterval(ageTimer); ageTimer = null; }
       clear(connectCard);
       const displayPort = up ? s.port : mem.port;
+      const named = selectedName(mem.profile);
+      const isNamed = mem.profile.startsWith('named:');
+      const selectedSim = ports.some((p) => p.name === displayPort && p.sim);
+      const namedBlocked = isNamed && (!named || selectedSim);
       const ownTune = app.state.current && !app.state.current.demo;
       const simBlocked = ownTune && ports.some((p) => p.name === displayPort && p.sim);
       const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; drawConnect(); } } },
@@ -256,15 +294,18 @@ export default {
         h('div', { class: 'row' }, h('h2', { text: 'Live link to the ECU' }), h('span', { class: 'status' }, dot, label), s.sim && on ? h('span', { class: 'chip', text: 'simulated car: made-up values' }) : null),
         h('div', { class: 'row', style: { marginTop: '10px' } }, select,
           !up ? h('label', null, 'Channels ',
-            h('select', { 'aria-label': 'Logging profile', disabled: finding, on: { change: (e) => { mem.profile = e.target.value; drawConnect(); } } },
+            h('select', { 'aria-label': 'Logging profile', disabled: finding, on: { change: (e) => { mem.profile = e.target.value; if (mem.profile.startsWith('named:')) mem.unverified = false; drawConnect(); } } },
               h('option', { value: 'standard', selected: mem.profile === 'standard', text: 'Standard set, or the values kept for this ECU' }),
               h('option', { value: 'all-supported', selected: mem.profile === 'all-supported', text: 'All ECU-advertised standard channels' }),
-              mem.params?.length ? h('option', { value: 'selected', selected: mem.profile === 'selected', text: 'My selected channels' }) : null)) : null,
+              mem.params?.length ? h('option', { value: 'selected', selected: mem.profile === 'selected', text: 'My selected channels' }) : null,
+              isNamed && !named ? h('option', { value: mem.profile, selected: true, disabled: true, text: 'Saved profile unavailable — choose another profile' }) : null,
+              namedProfiles.map((p) => h('option', { value: namedValue(p), selected: mem.profile === namedValue(p),
+                text: `${p.name} (ROM ${p.romId}, SSM ${p.ssmId})` })))) : null,
           h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: loadPorts } }),
           h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding, title: 'Ask every serial port to identify the ECU, and choose the one that answers. Nothing else is sent.', on: { click: findTuner } }),
           up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : [
-            h('button', { disabled: busy || finding || !mem.port, text: 'Connect', title: 'Monitor without starting a recording.', on: { click: () => connect() } }),
-            h('button', { class: 'primary', disabled: busy || finding || !mem.port || simBlocked, text: 'Connect and record',
+            h('button', { disabled: busy || finding || !mem.port || namedBlocked, text: 'Connect', title: 'Monitor without starting a recording.', on: { click: () => connect() } }),
+            h('button', { class: 'primary', disabled: busy || finding || !mem.port || simBlocked || namedBlocked, text: 'Connect and record',
               title: simBlocked ? 'Simulated recordings are disabled while your own tune is open.' : 'Start recording the selected channels as soon as the ECU is identified.',
               on: { click: () => connect(mem.profile, { record: true }) } })]),
         h('div', { class: 'row', style: { marginTop: '6px' } },
@@ -274,6 +315,12 @@ export default {
             h('input', { type: 'checkbox', checked: mem.unverified, disabled: up, on: { change: (e) => { mem.unverified = e.target.checked; } } }), 'Offer unconfirmed values too'),
           h('label', { class: 'check small', title: 'The ECU is asked once and then keeps answering by itself, which can give more readings a second. Only for a set of values that fits one request, only on the port named with -continuous-port when the program was started, and with the car parked.' },
             h('input', { type: 'checkbox', checked: !!mem.continuous, disabled: up, on: { change: (e) => { mem.continuous = e.target.checked; drawConnect(); } } }), 'Try continuous reads (parked)')),
+        !up && named ? h('button', { class: 'quiet small', text: 'Remove named profile', on: { click: () => removeNamedProfile(named) } }) : null,
+        !up && named ? h('p', { class: 'small', role: 'status', text: 'Requested channels: ' + named.params.map((id) => {
+          const p = channelDefinitions.find((item) => item.id === id);
+          return p ? p.name + (p.units ? ' (' + p.units + ')' : '') + (p.unverified ? ' [unconfirmed]' : '') : id;
+        }).join(', ') + (selectedSim ? '. Choose the hardware port for this ECU.' : '.') }) : null,
+        profilesError ? h('p', { class: 'notice', role: 'alert', text: 'Named logging profiles: ' + profilesError }) : null,
         !up && mem.continuous ? h('p', { class: 'small muted',
           text: 'The simulated car supports this test. For a parked physical check, start gc8tune with -continuous-port followed by the exact port name. Choose channels that fit in one request.' }) : null,
         (up ? s.profile : mem.profile) === 'all-supported' ? h('p', { class: 'small muted',
@@ -342,11 +389,26 @@ export default {
           if (ask === limitAsk) limitLine.textContent = '';
         }
       };
+      const name = h('input', { type: 'text', maxlength: 64, 'aria-label': 'Profile name', placeholder: 'Profile name' });
+      async function saveProfile() {
+        if (!name.value.trim() || !chosen.size) { app.toast('info', 'Enter a profile name and tick at least one channel.'); return; }
+        const r = await app.run(() => api.post('/api/live/profiles', {
+          name: name.value.trim(), romId: s.romId, ssmId: s.ssmId, params: [...chosen],
+        }));
+        if (r && !dead) {
+          namedProfiles = r.profiles;
+          profilesError = '';
+          name.value = '';
+          app.toast('ok', 'Logging profile saved. Choose it under Channels after disconnecting.');
+        }
+      }
       return h('details', { class: 'acc', style: { marginTop: '10px' } },
         h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} shown. More channels can lower the reading rate.${s.sim ? '' : ' The choice is remembered for this ECU (by its firmware id).'}` })),
         h('div', { class: 'opts' }, avail.map((p) => h('label', { class: 'check small' },
           h('input', { type: 'checkbox', checked: reading.has(p.id), on: { change: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); showLimit(); } } }),
           h('span', null, p.name, p.units ? h('span', { class: 'muted', text: ' ' + p.units }) : null, p.unverified ? h('span', { class: 'muted', text: ' (unconfirmed)' }) : null)))),
+        !s.sim ? h('div', { class: 'row', style: { marginTop: '8px' } }, name,
+          h('button', { class: 'quiet', text: 'Save ticked channels as profile', on: { click: saveProfile } })) : null,
         limitLine,
         h('div', { class: 'row', style: { marginTop: '8px' } },
           h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } mem.params = [...chosen]; connect('selected'); } } }),
@@ -449,6 +511,7 @@ export default {
     add(page, [connectCard, tilesHost, recordCard, savedHistory.panel, codesCard]);
     drawAll();
     loadPorts();
+    loadNamedProfiles();
 
     const off = app.onLive((kind) => {
       if (kind === 'sample') paintTiles();

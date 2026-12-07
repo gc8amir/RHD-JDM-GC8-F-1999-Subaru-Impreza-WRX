@@ -297,6 +297,8 @@ func (sv *Server) routes() {
 		writeJSON(w, 200, map[string]any{"ports": sv.listPorts(), "params": allParams(), "last": mem.LastPort, "note": note})
 	})
 	post("/api/live/find", sv.hFind)
+	get("/api/live/profiles", sv.hNamedProfiles)
+	post("/api/live/profiles", sv.hChangeNamedProfile)
 	get("/api/live/limit", sv.hLineLimit)
 	get("/api/live/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, sv.live.status()) })
 	post("/api/live/connect", sv.hConnect)

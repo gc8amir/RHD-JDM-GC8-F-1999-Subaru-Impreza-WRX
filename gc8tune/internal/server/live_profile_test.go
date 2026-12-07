@@ -32,6 +32,8 @@ func TestAllSupportedUsesThisECUAndRecordsItsChannels(t *testing.T) {
 		readings := map[string]float64{
 			"rpm": 3200, "batt": 12, "lambda": .875, "knock": -2, "sw_o2_rich": 1,
 			"idle_steps": 77, "radiator_fan_1": 1, "radiator_fan_2": 0,
+			"ignition_switch": 1, "blower_fan_switch": 0, "camshaft_signal": 0,
+			"crankshaft_signal": 1, "intercooler_washer_relay": 0, "fuel_pump_relay": 1,
 		}
 		for id, value := range readings {
 			p, ok := ssm.ParamByID(id)
@@ -186,6 +188,50 @@ func TestInvalidLiveProfilesPreserveTheRunningRecording(t *testing.T) {
 		a.must("GET", "/api/live/status", nil, &status)
 		if status.State != "on" || status.Port != testCarPort || !status.Recording || status.RecSamples < 2 {
 			t.Fatalf("invalid request disturbed running recording: %+v", status)
+		}
+	}
+}
+
+func TestExplicitSwitchRecordingKeepsOnlyAdvertisedBits(t *testing.T) {
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.OpenPort = func(string) (ssm.Port, error) {
+			ecu := ssm.NewSimECU()
+			ecu.Caps = make([]byte, 16)
+			ecu.Caps[12], ecu.Caps[14], ecu.Caps[15] = 0x08, 0x50, 0x08
+			// The unadvertised crank and washer bits are both set in the bytes returned.
+			ecu.Mem[0x62], ecu.Mem[0x64], ecu.Mem[0x65] = 0x08, 0x90, 0x04
+			return ecu, nil
+		}
+	})
+	requested := []string{"fuel_pump_relay", "intercooler_washer_relay", "ignition_switch", "crankshaft_signal", "camshaft_signal", "blower_fan_switch"}
+	connectFor(t, a, map[string]any{"port": testCarPort, "params": requested, "recordOnConnect": true})
+	var status liveStatus
+	a.must("GET", "/api/live/status", nil, &status)
+	wantRecorded := []string{"ignition_switch", "blower_fan_switch", "camshaft_signal", "fuel_pump_relay"}
+	var ids, omitted []string
+	for _, p := range status.Params {
+		if !p.Switch || p.Key != "" || p.Units != "" || p.Core || p.Unverified {
+			t.Fatalf("expected an optional binary diagnostic: %+v", p)
+		}
+		ids = append(ids, p.ID)
+	}
+	for _, p := range status.Omitted {
+		omitted = append(omitted, p.ID)
+	}
+	if !slices.Equal(ids, wantRecorded) || !slices.Equal(omitted, []string{"intercooler_washer_relay", "crankshaft_signal"}) {
+		t.Fatalf("active %v, omitted %v", ids, omitted)
+	}
+	details, rows := downloadedDrive(t, a, endDetailDrive(t, a))
+	if !slices.Equal(details.Requested, requested) || !slices.Equal(details.Recorded, wantRecorded) {
+		t.Fatalf("requested %v, recorded %v", details.Requested, details.Recorded)
+	}
+	wantHeaders := []string{"Time (s)", "Ignition switch", "Blower fan switch", "Camshaft position signal", "Fuel pump relay", logdata.MissedScanColumn}
+	if !slices.Equal(rows[0], wantHeaders) {
+		t.Fatalf("saved headings %v, want %v", rows[0], wantHeaders)
+	}
+	for _, row := range rows[1:] {
+		if !slices.Equal(row[1:], []string{"1", "1", "0", "0", "0"}) {
+			t.Fatalf("incorrect switch states or scan marker: %q", row)
 		}
 	}
 }

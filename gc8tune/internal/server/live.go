@@ -344,11 +344,12 @@ func (l *live) unsubscribe(ch chan []byte) {
 }
 
 type connectRequest struct {
-	Continuous bool     `json:"continuous"` // try the continuous read (see live_acquisition.go)
-	Port       string   `json:"port"`
-	Profile    string   `json:"profile"`
-	Params     []string `json:"params"`
-	Unverified bool     `json:"unverified"`
+	Named      *namedProfileRequest `json:"namedProfile,omitempty"`
+	Continuous bool                 `json:"continuous"` // try the continuous read (see live_acquisition.go)
+	Port       string               `json:"port"`
+	Profile    string               `json:"profile"`
+	Params     []string             `json:"params"`
+	Unverified bool                 `json:"unverified"`
 	// RecordOnConnect starts a recording with the first complete reading.
 	RecordOnConnect bool `json:"recordOnConnect"`
 	// Standard asks for the standard set of values, and forgets the values
@@ -414,6 +415,11 @@ func (sv *Server) connect(req connectRequest) error {
 	}
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
+	if req.Named != nil {
+		if err := sv.prepareNamedProfile(&req); err != nil {
+			return err
+		}
+	}
 	l := sv.live
 	if req.RecordOnConnect && req.Port == SimPort {
 		l.mu.Lock()
@@ -704,6 +710,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				return
 			}
 		} else {
+			if k := req.Named; k != nil && !k.sameECU(info.ROMID, info.SSMID) {
+				closeNow()
+				fail(fmt.Sprintf("Logging profile %q expects firmware %s and SSM %s. The ECU reported %s and %s. No channels were read.", k.Name, k.ROMID, k.SSMID, info.ROMID, info.SSMID))
+				return
+			}
 			// A choice kept for this ECU stands in only where neither a
 			// profile nor values were asked for.
 			var kept []string
@@ -712,6 +723,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				kept = mem.Profiles[strings.ToUpper(info.ROMID)]
 			}
 			choice := chooseValues(req, ssm.Available(info, req.Unverified), kept)
+			if req.Named != nil {
+				choice.note = fmt.Sprintf("Logging profile %q requested %s.", req.Named.Name, names(choice.requested))
+			}
 			chosen, omitted = choice.params, choice.omitted
 			link.details = &logdata.DriveDetails{
 				ROMID: info.ROMID, SSMID: info.SSMID, Selection: choice.mode,
