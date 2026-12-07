@@ -491,6 +491,9 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 	l.reindex()
 	l.derive()
+	if note := intakeTemperatureNote(l); note != "" {
+		l.Warnings = append(l.Warnings, note)
+	}
 	if len(l.byKey) == 0 {
 		l.Warnings = append(l.Warnings, "none of the columns were recognised; map them by hand before analysing this log")
 	}

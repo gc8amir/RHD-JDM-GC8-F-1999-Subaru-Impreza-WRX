@@ -342,12 +342,19 @@ func (c *Cal) BoostTargetComp(rpm, tps, baro, iat float64) float64 {
 			v *= 1 + k/100
 		}
 	}
-	if !math.IsNaN(iat) && c.Flag(BoostIATOn) {
+	if !math.IsNaN(iat) && c.BoostIATCompOn() {
 		if k := c.lookup(BoostIATComp, rpm, iat); !math.IsNaN(k) {
 			v *= 1 + k/100
 		}
 	}
 	return v
+}
+
+// BoostIATCompOn reports whether this tune switches on the intake
+// temperature compensation of the boost target and holds its table: whether
+// BoostTargetComp reads that table at an intake temperature it is given.
+func (c *Cal) BoostIATCompOn() bool {
+	return c.Flag(BoostIATOn) && c.tables[BoostIATComp] != nil
 }
 
 // BoostCut returns the boost limit (kPa absolute) at an atmospheric

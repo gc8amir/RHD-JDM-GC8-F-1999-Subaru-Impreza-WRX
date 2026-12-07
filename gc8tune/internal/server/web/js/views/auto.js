@@ -615,12 +615,16 @@ export default {
         // column of the spark map apart: listed where the retard was read as
         // well, for another reason.
         const apart = ex.events.some((e) => e.apart && !e.inPlace);
+        // An intake temperature is listed as it was logged; it is not taken
+        // as the temperature of the air (logdata/intake.go).
+        const intake = ex.events.some((e) => Number.isFinite(num(e.iat)));
         out.push(h('div', { class: 'card' }, h('h3', { text: 'Knock events' }),
           h('p', { class: 'small muted', text: `${plural(ex.eventsTotal || ex.events.length, 'event')} in the analysed logs` + ((ex.eventsTotal || 0) > ex.events.length ? `; the ${ex.events.length} deepest are listed.` : ', deepest first.') }),
           inPlace ? h('p', { class: 'small muted', text: '“Already in place” means the retard was there when it was first read: at the start of a recording, after a pause, or after rows without a reading. Such an event is listed where the retard was read. Where the knock began is not known, so no timing is restored while such an event is in the logs.' }) : null,
           apart ? h('p', { class: 'small muted', text: '“A step back, listed where it was read” means the reading before the step lay more than one row or one column of the spark map away: a quick change of load or engine speed, or a slow log. Such an event is not placed between the two readings but where the retard was read. The knock may have begun on a cell between the two, so no timing is restored on those cells or on the ones next to them.' }) : null,
+          intake ? h('p', { class: 'small muted', text: 'The intake temperature is shown as it was logged. It is not taken as the temperature of the air, and nothing is said about the air from it: nothing in a log shows that a sensor for it is fitted.' }) : null,
           h('div', { style: { maxHeight: '300px', overflow: 'auto' } }, h('table', { class: 'data' },
-            h('thead', null, h('tr', null, h('th', { text: 'Log' }), h('th', { text: 'Time' }), h('th', { text: 'Engine speed' }), h('th', { text: 'Load' }), h('th', { text: 'Correction' }), h('th', { text: 'Seen as' }), h('th', { text: 'Advance multiplier' }), h('th', { text: 'Intake temperature' }), h('th'))),
+            h('thead', null, h('tr', null, h('th', { text: 'Log' }), h('th', { text: 'Time' }), h('th', { text: 'Engine speed' }), h('th', { text: 'Load' }), h('th', { text: 'Correction' }), h('th', { text: 'Seen as' }), h('th', { text: 'Advance multiplier' }), h('th', { text: 'Intake temperature as logged' }), h('th'))),
             h('tbody', null, ex.events.map((e) => {
               const log = sourceLog(e.sourceIndex);
               return h('tr', null, h('td', { text: e.log }), h('td', { text: fmtTime(e.time) }), h('td', { text: Math.round(e.rpm) + ' rpm' }), h('td', { text: fmtSig(e.load, 3) + ' g/rev' }),

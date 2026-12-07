@@ -91,7 +91,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 	var dutyMax, dutyRPM, dutySecs float64
 	var mafVMax, mafMaxSecs, capSecs, capRPM float64
 	var trim grid.Accumulator
-	var ectMax, iatMax, rpmMax float64
+	var ectMax, rpmMax float64
 	// lean is a wideband reading under load that was leaner than what it is
 	// compared with: how far, where, the reading and what it was compared
 	// with. byLimit says that this was not the commanded mixture, which the
@@ -177,7 +177,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		stft, ltft := l.Get(logdata.STFT), l.Get(logdata.LTFT)
 		lamT, o2 := l.Get(logdata.LambdaTarget), l.Get(logdata.O2Front)
 		duty, volts, air := l.Get(logdata.InjDuty), l.Get(logdata.MAFVolts), l.Get(logdata.MAF)
-		ect, iat := l.Get(logdata.ECT), l.Get(logdata.IAT)
+		ect := l.Get(logdata.ECT)
 		// The wideband reading, moved back by its delay. lamM is the value
 		// read off the line between the two readings around a sample's
 		// moment, which is what a suggestion is sized from. lamLo and lamHi
@@ -296,9 +296,6 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			rpmMax = math.Max(rpmMax, rpm[i])
 			if v := at(ect, i); !nan(v) {
 				ectMax = math.Max(ectMax, v)
-			}
-			if v := at(iat, i); !nan(v) {
-				iatMax = math.Max(iatMax, v)
 			}
 			if v := at(duty, i); !nan(v) {
 				if v > dutyMax {
@@ -734,9 +731,6 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 	}
 	if ectMax >= 105 {
 		p.find(Warn, "High coolant temperature", "Coolant reached %.0f °C.", ectMax)
-	}
-	if iatMax >= 60 {
-		p.find(Info, "High intake air temperature", "Intake air reached %.0f °C. Hot charge air costs knock margin.", iatMax)
 	}
 	if cut, ok := cal.RevCut(); ok && rpmMax >= cut-150 {
 		p.find(Info, "Rev limiter reached", "Engine speed reached %.0f rpm; the limiter starts cutting at %.0f rpm.", rpmMax, cut)

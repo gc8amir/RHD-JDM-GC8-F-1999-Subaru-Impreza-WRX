@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"gc8tune/internal/logdata"
 	"gc8tune/internal/model"
@@ -126,6 +127,9 @@ func Project(l *logdata.Log, tunes map[string]*model.Cal) (*Projection, error) {
 	if tps == nil {
 		p.Notes = append(p.Notes, "Throttle position was not logged; boost target, wastegate duty and power-mode entry are not projected.")
 	}
+	// Rows on which a boost target is projected with an intake temperature
+	// reading at hand.
+	iatRows := 0
 	for i := 0; i < n; i++ {
 		if nan(rpm[i]) || rpm[i] < 300 {
 			continue
@@ -144,6 +148,9 @@ func Project(l *logdata.Log, tunes map[string]*model.Cal) (*Projection, error) {
 			im = iam[i]
 		}
 		b, ia, tp := at(baro, i), at(iat, i), at(tps, i)
+		if !nan(tp, ia) {
+			iatRows++
+		}
 		loggedPE := lamT != nil && !nan(lamT[i]) && lamT[i] < 0.995
 		type point struct{ air, load, lam, fc float64 }
 		pts := map[string]point{}
@@ -197,6 +204,23 @@ func Project(l *logdata.Log, tunes map[string]*model.Cal) (*Projection, error) {
 			}
 			p.Series["fuel"][name][i] = ((pt.air/c0.air)*(pt.fc/c0.fc)*(c0.lam/pt.lam) - 1) * 100
 		}
+	}
+	// A tune that switches on the intake temperature compensation of the
+	// boost target has it read at the intake temperature as logged, the
+	// number the ECU reported. That number is not taken as the temperature
+	// of the air (logdata/intake.go), and the note says so.
+	var withIAT []string
+	for _, name := range p.Tunes {
+		if tunes[name].BoostIATCompOn() {
+			withIAT = append(withIAT, "the "+name+" tune")
+		}
+	}
+	if iatRows > 0 && len(withIAT) > 0 {
+		who, verb, them := andList(withIAT), "switches", "it"
+		if len(withIAT) > 1 {
+			verb, them = "switch", "them"
+		}
+		p.Notes = append(p.Notes, fmt.Sprintf("%s%s %s on the intake temperature compensation of the boost target. The boost target shown for %s is read at the intake temperature as logged, on %d row(s). That reading is not taken as the temperature of the air: it stands for the number the ECU reported, and whether the ECU's compensation works from that same number is not known.", strings.ToUpper(who[:1]), who[1:], verb, them, iatRows))
 	}
 	// Statistics: draft against current and against reference.
 	if has(p.Tunes, TuneDraft) {

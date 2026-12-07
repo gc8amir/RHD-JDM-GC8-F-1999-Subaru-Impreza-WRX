@@ -1617,9 +1617,14 @@ func TestRecordingKeepsChannelMeaning(t *testing.T) {
 	if !l.SSMRecording || l.Has(logdata.Knock) || l.Has(logdata.Lambda) {
 		t.Fatalf("diagnostic source or channel eligibility changed after reimport")
 	}
-	if len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "0x22") ||
-		!strings.Contains(l.Warnings[0], "0x46") || !strings.Contains(l.Warnings[0], "display-only") {
-		t.Errorf("expected only the two diagnostic signals' provenance warning, got %v", l.Warnings)
+	// The intake temperature it holds gets the note every log with one gets
+	// (logdata/intake.go): kept as written, not taken as the air's.
+	if len(l.Warnings) != 2 || !strings.Contains(l.Warnings[0], "0x22") ||
+		!strings.Contains(l.Warnings[0], "0x46") || !strings.Contains(l.Warnings[0], "display-only") ||
+		!strings.Contains(l.Warnings[1], `column "Intake air temperature"`) ||
+		!strings.Contains(l.Warnings[1], "(readings from 1 to 2 °C)") ||
+		!strings.Contains(l.Warnings[1], "not taken as the temperature of the air") {
+		t.Errorf("expected the two diagnostic signals' provenance warning and the intake temperature note, got %v", l.Warnings)
 	}
 	byName := map[string]*logdata.Channel{}
 	for _, c := range l.Channels {

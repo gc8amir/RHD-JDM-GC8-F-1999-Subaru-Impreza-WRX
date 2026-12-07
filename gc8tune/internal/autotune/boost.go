@@ -162,6 +162,9 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 	var satSecs, creepSecs, creepRPM float64
 	satLo, satHi := math.Inf(1), math.Inf(-1)
 	var targetFromTune int
+	// Of those, the rows on which the estimate read the tune's intake
+	// temperature compensation at the intake temperature as logged.
+	var targetAtIAT int
 	// Rows that read an engine speed below 400 rpm and boost at once, and
 	// the logs they are in.
 	stoppedBoost, stoppedLogs := 0, map[string]int{}
@@ -255,6 +258,9 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 			target := at(tgt, i)
 			if nan(target) || target <= 0 {
 				targetFromTune++
+				if !nan(at(iat, i)) && cal.BoostIATCompOn() {
+					targetAtIAT++
+				}
 				target = cal.BoostTargetComp(rpm[i], tps[i], b, at(iat, i))
 			}
 			if tps[i] < opt.MinTPS || nan(target) || target < b+8 {
@@ -582,7 +588,11 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 		p.find(Warn, "Logged duty does not match this tune", "In %d of %d samples the logged duty differs from this tune's base duty plus the logged correction by more than 3 %%. Check the calibration and controller mode. The analysis excluded the inconsistent rows from sizing duty.", mismatch, mismatchN)
 	}
 	if targetFromTune > 0 {
-		p.find(Info, "Boost target not logged", "%d row(s) lacked a usable logged boost target. The pressure report uses a target estimated from the current tune for those rows. They cannot justify an increase.", targetFromTune)
+		msg := fmt.Sprintf("%d row(s) lacked a usable logged boost target. The pressure report uses a target estimated from the current tune for those rows. They cannot justify an increase.", targetFromTune)
+		if targetAtIAT > 0 {
+			msg += fmt.Sprintf(" On %d of them the estimate reads the current tune's intake temperature compensation of the boost target at the intake temperature as logged. That reading is not taken as the temperature of the air: it stands for the number the ECU reported, and whether the ECU's compensation works from that same number is not known.", targetAtIAT)
+		}
+		p.find(Info, "Boost target not logged", "%s", msg)
 	}
 	if p.Samples.Used == 0 {
 		p.find(Info, "No steady on-target boost", "No samples had boost steady and within %.0f kPa of target at more than %.0f %% throttle, so there is nothing to learn the base duty from. A third- or fourth-gear pull from low engine speed gives the most useful data.", opt.NearTarget, opt.MinTPS)

@@ -48,7 +48,8 @@ type KnockEvent struct {
 	Load        float64 `json:"load"`
 	Depth       float64 `json:"depth"` // ° of knock correction in effect after the step (positive number)
 	IAM         float64 `json:"iam"`
-	IAT         float64 `json:"iat"`
+	IAT         float64 `json:"iat"` // intake temperature as logged; not taken as the temperature of the air
+
 	// InPlace is set when the retard was already there when it was first
 	// read: at the start of a recording, after a pause, or after a stretch
 	// of rows without a reading. The event is placed where the retard was
@@ -956,13 +957,8 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 		p.find(Danger, "Knock retard reached its limit", "The feedback retard sat at its limit of %.1f° in %d samples. The ECU had no further correction available there.", maxRet, hitLimit)
 	}
 	if len(events) > 0 {
-		hot, hotN := 0.0, 0
-		for _, e := range events {
-			if !math.IsNaN(e.IAT) {
-				hot += e.IAT
-				hotN++
-			}
-		}
+		// Each event carries the intake temperature as logged, and nothing
+		// is said about the air's temperature from it (logdata/intake.go).
 		w := events[0]
 		sev := Warn
 		if w.Depth >= 2*math.Abs(attack) && w.Load >= 1.2 {
@@ -976,9 +972,6 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			late += fmt.Sprintf(" In %d of them the reading before the step lay more than one row or one column of the spark map away (a quick change of load or engine speed, or a slow log). Those are placed where the retard was read. The knock may have begun on a cell between the two readings, so no timing is restored on those cells or on the ones next to them.", apart)
 		}
 		p.find(sev, "Knock events", "%d knock event(s) in the logs. The deepest left %.1f° of correction at %.0f rpm and %.2f g/rev (%s, %.1f s).%s", len(events), math.Abs(w.Depth), w.RPM, w.Load, w.Log, w.Time, late)
-		if hotN > 0 && hot/float64(hotN) >= 50 {
-			p.find(Info, "Hot intake air during knock", "Intake air averaged %.0f °C at the knock events. Heat soak makes an engine knock on timing it is otherwise happy with.", hot/float64(hotN))
-		}
 	} else if usedLogs > 0 {
 		seen := "The feedback retard never stepped back in these logs, and none was in place where a recording begins."
 		switch {

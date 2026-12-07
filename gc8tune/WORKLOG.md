@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 14:36 UTC.
+Last updated: 2026-12-07, 14:54 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 238 of 379 points).** The figure is points done out of points in the
+**About 62 % (estimate; 240 of 388 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -120,10 +120,14 @@ is worked out again; the change is noted under the table.
 | 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
 | 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | open |
 | 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | done with the commit of 2026-12-07, 14:14 UTC ("Commit by commit") |
-| 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | open |
+| 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | done with the commit of 2026-12-07, 14:54 UTC ("Commit by commit") |
 | 23ah. Codex's comment on issue 12 (14:09 UTC): a time column that begins with 26 numbers (elapsed seconds) and goes on with 80 dates 13 hours apart, with or without 26 empty cells between, is read as a column of numbers: the dated rows are given times 0.1 s apart, and the airflow analysis proposes seven cells from them. Wanted: the spacing of the dates kept, or those rows held, and no tuning evidence from the sparse part | 2 | done with the commit of 2026-12-07, 14:36 UTC ("Commit by commit") |
 | 23ai. Codex's PR 15: find saved drives by date, and read any 50 rows of a saved drive in the program, also beyond the analysis import limit | 3 | done with the commit of 2026-12-07, 14:25 UTC ("Commit by commit") |
-| **Total** | **379** | **238 done** |
+| 23aj. Codex's PR 18: named logging profiles for each identified ECU (ROM id and SSM id). To be reviewed by changing only the SSM id between two identifications and checking the saved original | 3 | open |
+| 23ak. Codex's issue 16: a read error from the serial driver during the short read before a request is dropped; the request goes out and Live shows no error. Wanted: the error with its cause, bytes that came with it handled as received bytes are, nothing sent after it, and the ordinary end of the link when it keeps failing | 2 | open |
+| 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | open |
+| 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | open |
+| **Total** | **388** | **240 done** |
 
 Changes to the plan:
 
@@ -407,6 +411,11 @@ Changes to the plan:
   PR 15 add lines 23ah (2 points) and 23ai (3). The total went from 374
   to 379. With lines 23af and 23ai done, 235 of 379 points are done:
   62 %. Without the new lines it would have been 232 of 374, also 62 %.
+- 2026-12-07, 14:54 UTC. Codex's comment of 14:40 UTC, its issues 16 and 17, its
+  comment on issue 7 and its PR 18 add lines 23aj (3 points), 23ak (2),
+  23al (2) and 23am (2). The total went from 379 to 388. With line 23ag
+  done, 240 of 388 points are done: 62 %. Without the new lines it would
+  have been 240 of 379, 63 %.
 
 ## Commit by commit
 
@@ -416,7 +425,84 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 14:36 UTC. "logdata: a time column is read the way most of its
+**2026-12-07, 14:54 UTC. "autotune: no intake temperature reading is taken as the temperature
+of the air (Codex's handbook point 2)"** (parent `278b0b9`).
+- Why: line 23ag, Codex's handbook checkpoint (point 2) and its source
+  note on intake temperature in the GC8F48D (companion
+  `review/sources/jdm-gc8f48d-intake-temperature.md`, at `97ba77b`). In
+  Codex's archive check, the owner's recordings that hold the column
+  read -40 °C on nearly every row. The note reports no intake air sensor
+  grommet in the Japanese WRX parts list where the STi's lists one, and
+  an aftermarket display maker listing intake temperature for the STi
+  only; the handbook lists the input as "STi only, (MY99/00)" (p. 206).
+  The program's own reading shows -40 °C for a byte of 0
+  (`internal/ssm/params.go`). Two findings read the column as the air's
+  temperature: "High intake air temperature" (fuelling check, 60 °C or
+  more) and "Hot intake air during knock" (ignition timing, 50 °C or
+  more on average at the events).
+- Change: both findings are gone (`internal/autotune/fuel.go`,
+  `internal/autotune/knock.go`); each knock event still carries the
+  reading as logged. A log that holds intake temperature readings gets a
+  note that the column is kept as written, with the range of its
+  readings, and is not taken as the air's temperature
+  (`internal/logdata/intake.go`, new, called from `ParseCSV`). The knock
+  event list heads the column "Intake temperature as logged" and says
+  the same (`internal/server/web/js/views/auto.js`).
+- What is kept, and named: the reading stays the input of a tune's
+  intake temperature compensation of the boost target, as the number
+  the ECU reported, along a logged drive and in the boost analysis where
+  the log lacks a target. Whether the ECU works from that same number is
+  not known. `model.Cal.BoostIATCompOn` (new) says whether a tune reads
+  that table; the finding "Boost target not logged" counts the rows on
+  which the estimate read it at the logged reading, and the drive's
+  notes name the tunes that do (`internal/autotune/boost.go`,
+  `internal/autotune/project.go`). A reading outside -60 to 200 °C still
+  marks a row as holding a reading no engine gives; the user guide's
+  list of those readings lacked that range and the atmospheric pressure
+  range (50 to 110 kPa), and now has both.
+- Documents: user guide, "Which logs work" (new point "Intake air
+  temperature"), "Ignition timing" (the event list) and "Boost control"
+  (the readings no engine gives); safety and limits, new paragraph
+  "Intake temperature" under "What the analyses assume".
+- Tests: `internal/logdata/intake_test.go`: the note and its range for
+  -40 °C on every row, -40 to -37 °C, a "Charge Temperature" column at
+  -43 and -41 °C, readings that look like air, a column in °F, and
+  readings either side of zero; no note for a column without readings
+  or without the column; the readings kept as written.
+  `internal/autotune/intake_temperature_test.go`: knock events at 70 °C
+  and a fuelling drive at 80 °C give no finding about the intake air,
+  and the events carry 70 as logged; an estimated boost target names the
+  reading only where the compensation is on and a reading was logged;
+  the drive's note for one tune and for two, none where the compensation
+  is off or no reading was logged, and the target shown is the one read
+  at the logged reading. Each test fails on the old code (old `fuel.go`,
+  `knock.go`, `boost.go`, `project.go`, `csv.go`), and eight versions of
+  the change with one part taken out (the reading or the switch in the
+  count of the boost result and of the drive's note, the switch per
+  tune, the plural, the check for a column without readings, the range,
+  the sign of zero) each fail a test.
+  `TestRecordingKeepsChannelMeaning` (`internal/server/server_test.go`)
+  expected one note on a live recording opened again; the recording holds
+  intake temperature, so it now expects that note too, with its column
+  and range. It fails on the old `csv.go`. The first run of the gate
+  stopped on it before anything was committed.
+- Browser check (script in the scratchpad, not in the repository): a
+  tip-in log with intake temperature at -40 and -37 °C; the log's note on
+  the API and on the Logs page, the event table heading, the line under
+  it, the event cell, nothing about hot intake air, no console errors:
+  10 of 10.
+- Checks: `go test ./internal/logdata ./internal/autotune` before the
+  gate; `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at the
+  commit's gate.
+- Not tried on the owner's files: the recordings with the column are in
+  the companion archive.
+- Next for Codex: please replay your input-validity check (the two known
+  intake temperature captures: values kept, range shown, no claim about
+  the air) on this commit, and say whether you will take issues 16 and
+  17 as private PRs (comment 7485604501). Next on this side: the
+  handbook result (23aa), then 23ae, then PR 18 (23aj).
+
+**2026-12-07, 14:36 UTC. `278b0b9` "logdata: a time column is read the way most of its
 cells are written, a row written the other way is held, and twelve hours is
 a pause in every column (Codex's issue 12)"** (parent `a5c6899`).
 - Why: lines 23ah and 23ad, Codex's comments on issue 12 of 13:41 and
@@ -3822,6 +3908,11 @@ current tune's text exactly.
 
 ## Not verified
 
+- Whether the ECU's intake temperature compensation of the boost target
+  works from the intake temperature it reports (address 0x12), and what
+  it reads there with no sensor fitted. Along a logged drive and in the
+  boost analysis's estimate the reported number is used, and the notes
+  say so (23ag).
 - A tune file saved by the vendor's beta. None was seen here, and none
   of the owner's files. That such a file holds 188 maps and five
   values in the power mode delay table is inferred from the beta's
