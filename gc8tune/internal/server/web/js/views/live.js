@@ -191,8 +191,12 @@ export default {
       if (!r) return '';
       const at = (ms) => new Date(ms).toLocaleTimeString();
       let t = `${plural(r.tries || 0, 'attempt')} so far. `;
-      t += r.nextAt ? `The next one at ${at(r.nextAt)}. ` : 'Trying now. ';
-      t += `It keeps trying until ${at(r.until)}.`;
+      if (r.noMore) {
+        t += `No further attempt begins: trying stops at ${at(r.until)}.`;
+      } else {
+        t += r.nextAt ? `The next one at ${at(r.nextAt)}. ` : 'Trying now. ';
+        t += `It keeps trying until ${at(r.until)}.`;
+      }
       if (r.last) t += ` The last attempt: ${r.last}`;
       return t;
     }

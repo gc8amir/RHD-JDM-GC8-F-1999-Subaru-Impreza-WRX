@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ type holdStatus struct {
 	Retry     *struct {
 		Tries  int    `json:"tries"`
 		NextAt int64  `json:"nextAt"`
+		NoMore bool   `json:"noMore"`
 		Since  int64  `json:"since"`
 		Until  int64  `json:"until"`
 		Last   string `json:"last"`
@@ -359,5 +361,214 @@ func TestARecordingCanBeStoppedWhileReconnecting(t *testing.T) {
 	back := waitHold(t, a, 5*time.Second, "the link back", func(s holdStatus) bool { return s.State == "on" })
 	if back.Recording || back.Restored != 1 {
 		t.Errorf("once back: %+v", back)
+	}
+}
+
+// A lost link is given up when its hold runs out, also while the attempt to
+// bring it back is still opening its port: the recording is saved then, and
+// a port that opens later is not taken. (Codex's reproduction from its
+// review of the reconnect code, companion repository 9d32698.)
+func TestIndependentRetryDeadlineFinalizesTheRecording(t *testing.T) {
+	var ports failingPorts
+	var n atomic.Int32
+	opened := make(chan struct{})
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 40 * time.Millisecond
+		cfg.HoldFor = 250 * time.Millisecond
+		cfg.RetryDelays = []time.Duration{10 * time.Millisecond}
+		cfg.OpenPort = func(name string) (ssm.Port, error) {
+			if n.Add(1) == 2 {
+				close(opened)
+				<-gate
+			}
+			return ports.open(name)
+		}
+	})
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "reconnect": true}, nil)
+	waitForPolls(t, a, 2)
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	waitForPolls(t, a, 3)
+	ports.last().gone.Store(true)
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no reopen attempted")
+	}
+	const grace = 500 * time.Millisecond
+	time.Sleep(250*time.Millisecond + grace)
+	var expired holdStatus
+	a.must("GET", "/api/live/status", nil, &expired)
+	t.Logf("hold=250ms; still >500ms past deadline: state=%s recording=%v saved=%v", expired.State, expired.Recording, expired.LastRecording != nil)
+	release()
+	after := waitHold(t, a, 2*time.Second, "old attempt returned", func(s holdStatus) bool { return s.State == "on" || s.State == "off" && s.LastRecording != nil })
+	t.Logf("after late-open release: state=%s recording=%v restored=%d saved=%v", after.State, after.Recording, after.Restored, after.LastRecording != nil)
+	if expired.State != "off" || expired.Recording || expired.LastRecording == nil || expired.LastRecording.Saved == "" {
+		t.Error("recording was not finalized within the bounded reconnect window")
+	}
+	if after.State != "off" || after.Restored != 0 {
+		t.Error("connection accepted after the deadline")
+	}
+}
+
+// blockedOpen stands for a Bluetooth port that Windows does not come back
+// from opening: the second opening waits until the test lets it go.
+type blockedOpen struct {
+	failingPorts
+	n       atomic.Int32
+	began   chan struct{}
+	gate    chan struct{}
+	release func()
+}
+
+func newBlockedOpen() *blockedOpen {
+	b := &blockedOpen{began: make(chan struct{}), gate: make(chan struct{})}
+	b.release = sync.OnceFunc(func() { close(b.gate) })
+	return b
+}
+
+func (b *blockedOpen) open(name string) (ssm.Port, error) {
+	if b.n.Add(1) == 2 {
+		close(b.began)
+		<-b.gate
+	}
+	return b.failingPorts.open(name)
+}
+
+func (b *blockedOpen) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.ports)
+}
+
+// The port of an attempt that was given up opens after all, while a new
+// link is already up on the same port name. The late port is closed again
+// and nothing is sent to it, and the new link goes on reading.
+func TestAPortThatOpensAfterTheLinkWasGivenUpIsClosedUnused(t *testing.T) {
+	ports := newBlockedOpen()
+	defer ports.release()
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 40 * time.Millisecond
+		cfg.HoldFor = 250 * time.Millisecond
+		cfg.RetryDelays = []time.Duration{10 * time.Millisecond}
+		cfg.OpenPort = ports.open
+	})
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "reconnect": true}, nil)
+	waitForPolls(t, a, 2)
+	ports.last().gone.Store(true)
+	select {
+	case <-ports.began:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no attempt to open the port again")
+	}
+	st := waitHold(t, a, 2*time.Second, "the link given up", func(s holdStatus) bool { return s.State == "off" })
+	for _, part := range []string{"did not come back on COM7 within", "was still opening the port", "nothing is sent to it", "Connect again"} {
+		if !strings.Contains(st.Error, part) {
+			t.Errorf("the status does not say %q: %q", part, st.Error)
+		}
+	}
+
+	connectAndWait(t, a, "COM7")
+	if n := ports.count(); n != 2 {
+		t.Fatalf("%d ports opened so far, want the first link's and the new link's", n)
+	}
+	ports.release()
+	if !within(2*time.Second, func() bool { return ports.count() == 3 }) {
+		t.Fatal("the opening that was let go never came back")
+	}
+	late := ports.last()
+	if !within(2*time.Second, func() bool { return late.closed.Load() > 0 }) {
+		t.Fatal("the port that opened late was not closed")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := late.tries.Load(); n != 0 {
+		t.Errorf("%d request(s) were sent to the port that opened after the link was given up", n)
+	}
+	var now holdStatus
+	a.must("GET", "/api/live/status", nil, &now)
+	polls := now.Polls
+	if now.State != "on" || now.Restored != 0 {
+		t.Fatalf("the new link after the late opening: %+v", now)
+	}
+	if !within(3*time.Second, func() bool {
+		a.must("GET", "/api/live/status", nil, &now)
+		return now.State == "on" && now.Polls > polls
+	}) {
+		t.Errorf("the new link stopped reading after the late opening: %+v", now)
+	}
+}
+
+// No attempt to bring the link back begins once the hold has run out. When
+// the wait before the next attempt would end later than that, the status
+// says that no further attempt begins, and none does.
+func TestNoAttemptBeginsOnceTheHoldHasRunOut(t *testing.T) {
+	ports := &bluetoothPorts{}
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.OpenPort = ports.open
+		cfg.LinkWait = 100 * time.Millisecond
+		cfg.RetryDelays = []time.Duration{50 * time.Millisecond, 10 * time.Second}
+		cfg.HoldFor = 600 * time.Millisecond
+	})
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "reconnect": true}, nil)
+	waitForPolls(t, a, 2)
+	before := ports.opens.Load()
+	ports.loseLink()
+	st := waitHold(t, a, 3*time.Second, "the wait that outlasts the hold", func(s holdStatus) bool {
+		return s.State == "reconnecting" && s.Retry != nil && s.Retry.NoMore
+	})
+	if st.Retry.NextAt != 0 || st.Retry.Tries != 1 {
+		t.Errorf("the status of that wait names a next attempt, or not the one made: %+v", st.Retry)
+	}
+	st = waitHold(t, a, 3*time.Second, "the link given up", func(s holdStatus) bool { return s.State == "off" })
+	if !strings.Contains(st.Error, "1 attempt(s)") || strings.Contains(st.Error, "When the time ran out") {
+		t.Errorf("the status should name the one attempt made, and no attempt under way: %q", st.Error)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := ports.opens.Load() - before; n != 1 {
+		t.Errorf("the port was opened %d times while the link was held, want the one attempt that fitted", n)
+	}
+}
+
+// An attempt that has its port open and is waiting for the ECU when the
+// hold runs out is not waited for either: the link is given up then, the
+// recording is saved, and the port is closed.
+func TestALinkIsGivenUpWhileAnAttemptWaitsForTheECU(t *testing.T) {
+	var ports failingPorts
+	var n atomic.Int32
+	a := newAppWith(t, func(cfg *Config) {
+		cfg.LinkWait = 40 * time.Millisecond
+		cfg.HoldFor = 400 * time.Millisecond
+		cfg.RetryDelays = []time.Duration{10 * time.Millisecond}
+		cfg.OpenPort = func(name string) (ssm.Port, error) {
+			p, err := ports.open(name)
+			if n.Add(1) >= 2 {
+				p.(*failingPort).mute.Store(true) // opens, and nothing answers
+			}
+			return p, err
+		}
+	})
+	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "reconnect": true}, nil)
+	waitForPolls(t, a, 2)
+	a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
+	waitForPolls(t, a, 3)
+	ports.last().gone.Store(true)
+	// Asking a port that says nothing takes the link about ten seconds;
+	// the hold is over long before.
+	st := waitHold(t, a, 2500*time.Millisecond, "the link given up", func(s holdStatus) bool { return s.State == "off" })
+	for _, part := range []string{"had opened the port and was waiting for the ECU to identify itself", "the port is closed", "Connect again"} {
+		if !strings.Contains(st.Error, part) {
+			t.Errorf("the status does not say %q: %q", part, st.Error)
+		}
+	}
+	st = waitHold(t, a, 2*time.Second, "the recording saved", func(s holdStatus) bool { return !s.Recording && s.LastRecording != nil })
+	if st.LastRecording.Saved == "" {
+		t.Errorf("the recording that was running: %+v", st.LastRecording)
+	}
+	silent := ports.last()
+	if !within(2*time.Second, func() bool { return silent.closed.Load() > 0 }) {
+		t.Error("the port of the attempt that was given up was not closed")
 	}
 }

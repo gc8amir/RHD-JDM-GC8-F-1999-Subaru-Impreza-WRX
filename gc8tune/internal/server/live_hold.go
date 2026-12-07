@@ -2,6 +2,8 @@ package server
 
 import (
 	"fmt"
+	"log"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -17,7 +19,10 @@ import (
 // With Reconnect asked for at Connect, a link whose serial port fails, or
 // whose request does not come back, is not ended. Its port is closed, and
 // the link is started again on the same port after a wait, again and again
-// until it comes back or the hold runs out. It takes only an ECU that
+// until it comes back or the hold runs out. When the hold runs out the link
+// is given up at that moment, whatever an attempt is doing then (opening a
+// port can take the operating system long), and no attempt begins after
+// it. It takes only an ECU that
 // reports the same firmware id, and reads the same values in the same
 // order, so that a recording that was running goes on with the same
 // columns. The time without readings is a gap in the recording, and the
@@ -48,8 +53,11 @@ type holding struct {
 	why    string   // what happened to the link
 	lost   time.Time
 	until  time.Time // when trying stops
-	tries  int       // attempts made
-	last   string    // what the last attempt ran into
+	// What follows is written by the loop that brings the link back and
+	// read by whoever gives the link up, both with live.mu held.
+	tries   int    // attempts that have failed
+	last    string // what the last of them ran into
+	dialing bool   // an attempt is out: its port is being opened, or the ECU asked to identify itself
 }
 
 // retryStatus says how bringing a lost link back is going. Times are in
@@ -57,6 +65,7 @@ type holding struct {
 type retryStatus struct {
 	Tries  int    `json:"tries"`
 	NextAt int64  `json:"nextAt,omitempty"` // when the next attempt starts; 0 while one is under way
+	NoMore bool   `json:"noMore,omitempty"` // trying stops before another attempt would begin
 	Since  int64  `json:"since"`            // when the link was lost
 	Until  int64  `json:"until"`            // when trying stops
 	Last   string `json:"last,omitempty"`   // what the last attempt ran into
@@ -98,10 +107,65 @@ func (h *holding) status(req connectRequest, restored int) liveStatus {
 	}
 }
 
-// givingUp says why a lost link is given up.
-func (h *holding) givingUp(port string) string {
-	return fmt.Sprintf("The link to the tuner was lost (%s) and did not come back on %s within %s: %d attempt(s); the last one: %s The link has ended. Connect again once the tuner is back.",
-		h.why, port, h.until.Sub(h.lost).Round(time.Second), h.tries, strings.TrimSpace(h.last))
+// givingUp says why a lost link is given up. opened matters only while an
+// attempt is still out: whether that attempt has its port open.
+func (h *holding) givingUp(port string, opened bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The link to the tuner was lost (%s) and did not come back on %s within %s", h.why, port, h.until.Sub(h.lost).Round(time.Second))
+	if h.tries > 0 {
+		fmt.Fprintf(&b, ": %d attempt(s); the last one: %s", h.tries, strings.TrimSpace(h.last))
+	} else {
+		b.WriteString(".")
+	}
+	switch {
+	case h.dialing && opened:
+		b.WriteString(" When the time ran out, another attempt had opened the port and was waiting for the ECU to identify itself. It is not waited for: the port is closed.")
+	case h.dialing:
+		b.WriteString(" When the time ran out, another attempt was still opening the port, and the operating system had not come back from that. It is not waited for: if the port opens after all, it is closed again and nothing is sent to it.")
+	}
+	b.WriteString(" The link has ended. Connect again once the tuner is back.")
+	return b.String()
+}
+
+// expireHold gives a lost link up once its hold has run out, whatever the
+// attempt to bring it back is doing at that moment: waiting for its turn,
+// opening the port, or waiting for the ECU to identify itself. A recording
+// that was running is saved now, not when that attempt comes back. The
+// attempt finds itself replaced when it does: a port it has opened is
+// closed, and nothing is sent to it. stop names the link; if it has been
+// ended, replaced or brought back since, nothing is done.
+func (sv *Server) expireHold(stop chan struct{}, req connectRequest, h *holding) {
+	l := sv.live
+	l.mu.Lock()
+	if l.stop != stop || l.st.State != "reconnecting" {
+		l.mu.Unlock()
+		return
+	}
+	closePort := l.closePort
+	l.stop, l.ended, l.closePort = nil, nil, nil
+	l.st = liveStatus{State: "off", Port: req.Port, Profile: req.Profile, Error: h.givingUp(req.Port, closePort != nil)}
+	l.client, l.cur = nil, nil
+	recording := l.rec != nil
+	close(stop)
+	l.mu.Unlock()
+	// The port of an attempt that is asking the ECU is closed on the side,
+	// so that neither the status nor the recording waits for it.
+	if closePort != nil {
+		go closePort()
+	}
+	l.publish("status", l.status())
+	if !recording {
+		return
+	}
+	func() {
+		defer func() {
+			if v := recover(); v != nil {
+				log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
+			}
+		}()
+		sv.stopRecording()
+	}()
+	l.publish("status", l.status())
 }
 
 // markLost tells the windows at once that the link is lost and being
@@ -167,16 +231,16 @@ func (sv *Server) holdLinkLocked(stop chan struct{}, why string) {
 
 // waitToRetry waits before the next attempt to bring a lost link back, and
 // says so in the status. It reports false when the link was ended or
-// replaced meanwhile.
+// replaced meanwhile, and when the hold runs out before the attempt would
+// begin: no attempt begins then, and the link is given up.
 func (sv *Server) waitToRetry(stop chan struct{}, req connectRequest, h *holding) bool {
 	l := sv.live
 	now := time.Now()
 	delay := sv.retryDelay(h.tries)
-	if left := h.until.Sub(now); delay > left {
-		delay = left
-	}
-	if delay < 0 {
-		delay = 0
+	left := h.until.Sub(now)
+	noMore := delay >= left
+	if noMore {
+		delay = max(left, 0)
 	}
 	l.mu.Lock()
 	if l.stop != stop {
@@ -184,7 +248,11 @@ func (sv *Server) waitToRetry(stop chan struct{}, req connectRequest, h *holding
 		return false
 	}
 	l.st = h.status(req, l.restored)
-	l.st.Retry.NextAt = unixMS(now.Add(delay))
+	if noMore {
+		l.st.Retry.NoMore = true
+	} else {
+		l.st.Retry.NextAt = unixMS(now.Add(delay))
+	}
 	l.mu.Unlock()
 	l.publish("status", l.status())
 	t := time.NewTimer(delay)
@@ -193,6 +261,10 @@ func (sv *Server) waitToRetry(stop chan struct{}, req connectRequest, h *holding
 	case <-stop:
 		return false
 	case <-t.C:
+	}
+	if noMore {
+		sv.expireHold(stop, req, h)
+		return false
 	}
 	l.mu.Lock()
 	if l.stop != stop {

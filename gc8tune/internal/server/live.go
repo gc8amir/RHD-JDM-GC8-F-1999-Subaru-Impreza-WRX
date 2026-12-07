@@ -455,8 +455,16 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	startupTimer := time.AfterFunc(sv.cfg.ConnectTimeout, func() {
 		l.expireStartup(stop, req.Port)
 	})
+	// A lost link is given up when its hold runs out, also while an attempt
+	// to bring it back is still out (see expireHold).
+	holdTimer := time.NewTimer(0)
+	holdTimer.Stop()
+	if hold != nil {
+		holdTimer = time.AfterFunc(time.Until(hold.until), func() { sv.expireHold(stop, req, hold) })
+	}
 	go func() {
 		defer startupTimer.Stop()
+		defer holdTimer.Stop()
 		defer close(ended)
 		// current reports whether this loop is still the link. Hold l.mu.
 		current := func() bool { return l.stop == stop }
@@ -513,6 +521,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			if hold != nil && !sv.waitToRetry(stop, req, hold) {
 				return
 			}
+			if hold != nil {
+				l.mu.Lock()
+				hold.dialing = true
+				l.mu.Unlock()
+			}
 			d = dialed{}
 			msg, givenUp := sv.dial(req, cal, stop, &d)
 			if givenUp {
@@ -525,10 +538,13 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				fail(msg)
 				return
 			}
+			l.mu.Lock()
+			hold.dialing = false
 			hold.tries++
 			hold.last = msg
+			l.mu.Unlock()
 			if !time.Now().Before(hold.until) {
-				endWith(hold.givingUp(req.Port))
+				sv.expireHold(stop, req, hold)
 				return
 			}
 		}
@@ -615,6 +631,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		l.cur = &linkInfo{req: req, romID: info.ROMID, params: ids}
 		l.mu.Unlock()
 		startupTimer.Stop()
+		holdTimer.Stop()
 		l.publish("status", l.status())
 		if req.Port != SimPort {
 			sv.rememberPort(req.Port)
