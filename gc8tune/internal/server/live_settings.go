@@ -29,7 +29,8 @@ type liveSettings struct {
 	LastPort string `json:"lastPort,omitempty"`
 	// LastDevice is the Bluetooth address of the device behind LastPort,
 	// when Windows listed that port as an outgoing port of its own
-	// Bluetooth serial service (see rememberedPort).
+	// Bluetooth serial service while the ECU answered there (see
+	// rememberPort and rememberedPort).
 	LastDevice string              `json:"lastDevice,omitempty"`
 	Profiles   map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values asked for (see askedFor)
 }
@@ -130,16 +131,17 @@ func (sv *Server) changeLiveSettings(change func(s *liveSettings) bool) {
 }
 
 // rememberPort keeps the port a real ECU answered on and, for an outgoing
-// Bluetooth port, the address of the device behind it. Where Windows could
-// not be asked which device that is, the address kept with the same port
-// stays.
-func (sv *Server) rememberPort(port string) {
+// Bluetooth port, the address of the device behind it, as Windows' records
+// said it was while the ECU answered there (id, from bindIdentity), not as
+// they say later. Where the records said nothing of the port, the address
+// kept with the same port stays.
+func (sv *Server) rememberPort(port string, id portIdentity) {
 	if port == "" || port == SimPort {
 		return
 	}
-	device, known := sv.portDevice(port)
+	device := id.device
 	sv.changeLiveSettings(func(s *liveSettings) bool {
-		if !known && strings.EqualFold(s.LastPort, port) {
+		if !id.known && strings.EqualFold(s.LastPort, port) {
 			device = s.LastDevice
 		}
 		if s.LastPort == port && s.LastDevice == device {

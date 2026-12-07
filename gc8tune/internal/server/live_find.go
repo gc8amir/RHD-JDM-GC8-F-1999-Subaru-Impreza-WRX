@@ -36,10 +36,14 @@ type probeResult struct {
 
 type findAnswer struct {
 	Results []probeResult `json:"results"`
-	// Found is the one port an ECU answered on; empty when none did, or
-	// more than one did.
+	// Found is the one port an ECU answered on; empty when none did, when
+	// more than one did, or when Windows' records of it changed during the
+	// search.
 	Found string `json:"found,omitempty"`
-	Note  string `json:"note"`
+	// FoundDevice is the Bluetooth device Windows listed Found as the
+	// outgoing port of, during the search, when it did.
+	FoundDevice string `json:"foundDevice,omitempty"`
+	Note        string `json:"note"`
 }
 
 // errLinkBusy refuses to look for the tuner while the live link holds a port.
@@ -58,7 +62,10 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	}
 	var names []string
 	incoming := map[string]bool{}
-	for _, p := range sv.listPorts() {
+	// What Windows' records say of the ports before any is opened; they are
+	// read again once the search is over (see bindIdentity).
+	listed, inv := sv.portList()
+	for _, p := range listed {
 		if !p.Sim {
 			names = append(names, p.Name)
 			incoming[p.Name] = p.Bluetooth == btIncoming
@@ -97,12 +104,21 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	case 0:
 		out.Note = "No port answered. Check that the ignition is on, that the tuner is plugged into the diagnostic connector and paired, and that projectLAMBDA is closed (only one program can hold the port)."
 	case 1:
-		out.Found = answered[0]
+		found := answered[0]
+		id, was, now, clash := bindIdentity(inv.identify(found), sv.btInventory().identify(found))
+		if clash {
+			out.Note = fmt.Sprintf("The ECU answered on %s, but Windows' records of that port changed during the search: it was %s, and after the search it was %s. Which device answered is not known, so no port is chosen or remembered. Choose \"Look again\", then \"Find the tuner\" again, or the tuner's outgoing port.", found, was, now)
+			break
+		}
+		out.Found = found
+		if id.side == btOutgoing {
+			out.FoundDevice = id.device
+		}
 		out.Note = fmt.Sprintf("The ECU answered on %s. It is chosen, and remembered for next time.", out.Found)
 		if held[out.Found] {
 			out.Note += fmt.Sprintf(" The search had not got the port closed again after %.0f s. If Connect says the port is in use, wait a moment and connect again.", closeWait.Seconds())
 		}
-		sv.rememberPort(out.Found)
+		sv.rememberPort(out.Found, id)
 	default:
 		out.Note = fmt.Sprintf("An ECU answered on more than one port (%s). Choose the one you mean.", strings.Join(answered, ", "))
 	}

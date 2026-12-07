@@ -82,12 +82,12 @@ func (sv *Server) listPorts() []portInfo {
 }
 
 // portList returns the serial ports of the machine, each port of Windows'
-// own Bluetooth serial service marked outgoing or incoming, and whether
-// Windows could be asked which ports those are (btKnown).
-func (sv *Server) portList() (ports []portInfo, btKnown bool) {
-	bt, btKnown := sv.bluetoothPorts()
+// own Bluetooth serial service marked outgoing or incoming, and what
+// Windows' records said of those ports (inv).
+func (sv *Server) portList() (ports []portInfo, inv btInventory) {
+	inv = sv.btInventory()
 	if sv.cfg.ListPorts != nil {
-		return availablePorts(nil, sv.cfg.ListPorts(), bt), btKnown
+		return availablePorts(nil, sv.cfg.ListPorts(), inv.ports), inv
 	}
 	details, detailErr := enumerator.GetDetailedPortsList()
 	var names []string
@@ -96,30 +96,29 @@ func (sv *Server) portList() (ports []portInfo, btKnown bool) {
 	if detailErr != nil || runtime.GOOS == "windows" {
 		names, _ = serial.GetPortsList()
 	}
-	return availablePorts(details, names, bt), btKnown
+	return availablePorts(details, names, inv.ports), inv
 }
 
-// bluetoothPorts returns, by port name in capitals, the ports Windows lists
-// as ports of its own Bluetooth serial service, and whether it could be
-// asked (known). Nothing is opened or sent to find out (see
-// systemBluetoothPorts).
-func (sv *Server) bluetoothPorts() (ports map[string]btPort, known bool) {
-	read := sv.cfg.bluetoothPorts
+// btInventory reads which ports Windows lists as ports of its own
+// Bluetooth serial service, with their names in capitals. Nothing is
+// opened or sent to find out (see systemBluetoothPorts).
+func (sv *Server) btInventory() btInventory {
+	read := sv.cfg.btInventory
 	if read == nil {
 		if sv.cfg.ListPorts != nil {
-			return nil, false
+			return btInventory{}
 		}
 		read = systemBluetoothPorts
 	}
-	m := read()
-	if m == nil {
-		return nil, false
+	got := read()
+	if !got.known {
+		return btInventory{}
 	}
-	ports = make(map[string]btPort, len(m))
-	for name, p := range m {
-		ports[strings.ToUpper(name)] = p
+	inv := btInventory{ports: make(map[string]btPort, len(got.ports)), known: true, complete: got.complete}
+	for name, p := range got.ports {
+		inv.ports[strings.ToUpper(name)] = p
 	}
-	return ports, true
+	return inv
 }
 
 // availablePorts merges the two lists of serial ports and marks the ports
@@ -269,7 +268,11 @@ type recording struct {
 	missedRows map[int]bool
 	lostAt     time.Time
 	outages    []outage
-	spool      *captureSpool // real link recordings append directly to disk
+	// backOn is the port the link came back on after it was lost, when
+	// that is another than the one it was lost on, until the first
+	// reading after it (see resumeAt).
+	backOn string
+	spool  *captureSpool // real link recordings append directly to disk
 }
 
 // wireLock is the lock of one link's port: one request on the wire at a time.
@@ -410,6 +413,10 @@ type connectRequest struct {
 	// Reconnect asks the link to reconnect by itself when its port fails
 	// or stops answering, instead of ending (see live_hold.go).
 	Reconnect bool `json:"reconnect"`
+	// Device is the Bluetooth device the page listed Port as the outgoing
+	// port of, when it did. A port Windows lists as anything else when it
+	// is to be opened is not opened (see bindIdentity).
+	Device string `json:"device,omitempty"`
 }
 
 const allSupportedProfile = "all-supported"
@@ -464,6 +471,13 @@ func (sv *Server) connect(req connectRequest) error {
 	}
 	if req.Profile == allSupportedProfile && (req.Params != nil || req.Unverified) {
 		return errors.New("omit params and leave unverified off when using the all-supported profile")
+	}
+	if req.Device != "" && !validBluetoothAddress(req.Device) {
+		return fmt.Errorf("device %q is not a Bluetooth address", req.Device)
+	}
+	req.Device = strings.ToUpper(req.Device)
+	if req.Port == SimPort {
+		req.Device = ""
 	}
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
@@ -627,8 +641,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	l.mu.Unlock()
 	l.publish("status", l.status())
 
+	startPort := req.Port
 	startupTimer := time.AfterFunc(sv.cfg.ConnectTimeout, func() {
-		l.expireStartup(stop, req.Port)
+		l.expireStartup(stop, startPort)
 	})
 	go func() {
 		defer startupTimer.Stop()
@@ -664,6 +679,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			sv.stopLinkRecording(stop)
 		}
 		var d dialed
+		// before is what Windows' records said of the port just before it
+		// was opened (see bindIdentity).
+		var before portIdentity
 		// This loop runs on its own, outside any request. A fault in it
 		// (an answer from the ECU the code does not expect, say) ends the
 		// link, not the program.
@@ -697,6 +715,25 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					sv.expireHold(hold)
 					return
 				}
+				// The port to open is looked up afresh each time (see
+				// heldPortFor): a link lost on the outgoing port of a
+				// Bluetooth device comes back only through that device.
+				inv := sv.btInventory()
+				port, why := heldPortFor(hold.link.ident, req.Port, inv)
+				if why != "" {
+					endWith(hold.notBroughtBack(why))
+					return
+				}
+				req.Port, before = port, inv.identify(port)
+				l.mu.Lock()
+				hold.port = port
+				l.mu.Unlock()
+			} else if req.Port != SimPort {
+				before = sv.btInventory().identify(req.Port)
+				if _, was, now, clash := bindIdentity(listedAs(req.Device), before); clash {
+					fail(fmt.Sprintf("%s was listed as %s, and Windows now lists it as %s. Nothing was opened. Choose \"Look again\", then the tuner's port.", req.Port, was, now))
+					return
+				}
 			}
 			d = dialed{}
 			msg, givenUp := sv.dial(req, cal, stop, hold, &d)
@@ -728,6 +765,30 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		client, info, closeNow := d.client, d.info, d.closeNow
 		if hold != nil {
 			hold.answered.Store(true)
+		}
+		// What Windows' records say of the port now that the ECU has
+		// answered must agree with what they said before (bindIdentity):
+		// otherwise which device answered is not known, and nothing more is
+		// sent to it.
+		var ident portIdentity
+		if req.Port != SimPort {
+			first := listedAs(req.Device)
+			if hold != nil {
+				first = hold.link.ident
+			}
+			var was, now portIdentity
+			var clash bool
+			ident, was, now, clash = bindIdentity(first, before, sv.btInventory().identify(req.Port))
+			if clash && hold != nil {
+				closeNow()
+				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and the ECU answered on %s, but Windows' records of that port changed: it was %s, and once the ECU had answered it was %s. The link has ended rather than read another device into the same recording. Choose \"Look again\" or \"Find the tuner\", then connect.", hold.why, req.Port, was, now))
+				return
+			}
+			if clash {
+				closeNow()
+				fail(fmt.Sprintf("The ECU answered on %s, but Windows' records of that port changed while connecting: it was %s, and once the ECU had answered it was %s. Which device answered is not known, so nothing more is sent to it and nothing is remembered. Choose \"Look again\", then connect again.", req.Port, was, now))
+				return
+			}
 		}
 		var chosen []ssm.Param
 		link := &linkInfo{req: req}
@@ -786,6 +847,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				Requested: choice.requested, Recorded: paramIDs(chosen),
 			}
 			link.profileNote, link.omitted = choice.note, choice.omitted
+			link.ident = ident
 		}
 		if len(chosen) == 0 {
 			closeNow()
@@ -847,6 +909,14 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			l.restored++
 			hold.back.Store(true)
 			l.endHoldLocked()
+			// Back on the device's port under another number: the link is
+			// on that port from now on, and the recording says so.
+			if !strings.EqualFold(link.req.Port, req.Port) {
+				if l.rec != nil {
+					l.rec.backOn = req.Port
+				}
+				link.req.Port = req.Port
+			}
 		}
 		st.Restored = l.restored
 		st.RequestsPerPoll = plan.Requests()
@@ -869,7 +939,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		startupTimer.Stop()
 		l.publish("status", l.status())
 		if req.Port != SimPort {
-			sv.rememberPort(req.Port)
+			sv.rememberPort(req.Port, ident)
 			switch {
 			case hold != nil:
 			case len(req.Params) > 0:

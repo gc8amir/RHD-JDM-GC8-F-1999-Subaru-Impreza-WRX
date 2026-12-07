@@ -3,6 +3,8 @@
 package server
 
 import (
+	"errors"
+
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -11,45 +13,62 @@ import (
 // ("Ports (COM & LPT)").
 var portsClass = windows.GUID{Data1: 0x4d36e978, Data2: 0xe325, Data3: 0x11ce, Data4: [8]byte{0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}}
 
-// maxPortDevices bounds the walk through the present ports.
+// maxPortDevices bounds the walk through the present ports. A walk that
+// reaches it is cut short, and what it read is incomplete.
 const maxPortDevices = 256
 
-// systemBluetoothPorts returns, by COM port name, what the device instance
-// ids of the ports present say about Bluetooth (parseBluetoothInstance). A
-// port whose id says nothing about Bluetooth is left out, and so is every
-// port when Windows cannot be asked. Nothing is opened or sent: the ids and
-// port names are read from the device setup records.
-func systemBluetoothPorts() map[string]btPort {
+// errTooManyPorts ends a walk through more present ports than
+// maxPortDevices.
+var errTooManyPorts = errors.New("more present ports than the walk reads")
+
+// systemBluetoothPorts reads, from the device setup records of the ports
+// present, which belong to Windows' own Bluetooth serial service
+// (parseBluetoothInstance), and whether every record could be read
+// (readBluetoothRecords). Windows ends the walk with ERROR_NO_MORE_ITEMS
+// (Microsoft's documentation of SetupDiEnumDeviceInfo); any other error
+// cuts it short. Where Windows cannot be asked, known is false. Nothing is
+// opened or sent: the ids and port names are read from the records.
+func systemBluetoothPorts() btInventory {
 	set, err := windows.SetupDiGetClassDevsEx(&portsClass, "", 0, windows.DIGCF_PRESENT, 0, "")
 	if err != nil {
-		return nil
+		return btInventory{}
 	}
 	defer set.Close()
-	out := map[string]btPort{}
-	for i := 0; i < maxPortDevices; i++ {
+	var records []portRecord
+	var end error
+	for i := 0; ; i++ {
 		data, err := set.EnumDeviceInfo(i)
-		if err != nil {
+		if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
 			break
 		}
-		id, err := set.DeviceInstanceID(data)
 		if err != nil {
-			continue
+			end = err
+			break
 		}
-		bt, ok := parseBluetoothInstance(id)
-		if !ok {
-			continue
+		if i == maxPortDevices {
+			end = errTooManyPorts
+			break
 		}
-		h, err := set.OpenDevRegKey(data, windows.DICS_FLAG_GLOBAL, 0, windows.DIREG_DEV, windows.KEY_READ)
-		if err != nil {
-			continue
+		var r portRecord
+		r.id, r.idErr = set.DeviceInstanceID(data)
+		if r.idErr == nil {
+			if _, ok := parseBluetoothInstance(r.id); ok {
+				r.name, r.nameErr = portName(set, data)
+			}
 		}
-		k := registry.Key(h)
-		name, _, err := k.GetStringValue("PortName")
-		k.Close()
-		if err != nil || name == "" {
-			continue
-		}
-		out[name] = bt
+		records = append(records, r)
 	}
-	return out
+	return readBluetoothRecords(records, end)
+}
+
+// portName reads the COM port name Windows keeps for a device.
+func portName(set windows.DevInfo, data *windows.DevInfoData) (string, error) {
+	h, err := set.OpenDevRegKey(data, windows.DICS_FLAG_GLOBAL, 0, windows.DIREG_DEV, windows.KEY_READ)
+	if err != nil {
+		return "", err
+	}
+	k := registry.Key(h)
+	defer k.Close()
+	name, _, err := k.GetStringValue("PortName")
+	return name, err
 }

@@ -9,71 +9,111 @@ import (
 	"go.bug.st/serial"
 )
 
-// hPorts lists the serial ports, with the port the page chooses first
+// hPorts lists the serial ports, with the port the page chooses
 // (rememberedPort) and a note on it when the tuner's port is not where it
-// was.
+// was. With port, and device when the page listed that port as the
+// outgoing port of a Bluetooth device, the page asks about the port chosen
+// on it; without, about the port the ECU last answered on.
 func (sv *Server) hPorts(w http.ResponseWriter, r *http.Request) {
 	mem, note := sv.liveMemory()
-	ports, btKnown := sv.portList()
-	last, lastNote := rememberedPort(mem, ports, btKnown)
+	ports, inv := sv.portList()
+	choice := portChoice{port: mem.LastPort, device: mem.LastDevice}
+	if q := r.URL.Query(); q.Has("port") {
+		choice = portChoice{port: strings.TrimSpace(q.Get("port")), page: true}
+		if d := q.Get("device"); validBluetoothAddress(d) {
+			choice.device = strings.ToUpper(d)
+		}
+	}
+	last, lastNote := rememberedPort(choice, ports, inv)
 	writeJSON(w, 200, map[string]any{"ports": ports, "params": allParams(), "last": last, "lastNote": lastNote, "note": note})
 }
 
-// rememberedPort is the port the page chooses first: the one the ECU last
-// answered on. When that was an outgoing Bluetooth port, the address of the
-// device behind it was kept as well (rememberPort), and the port is looked
-// for by that address. A port Windows has given another number is found
-// under its new one. A port that has the old number but belongs to another
-// device, or is an incoming Bluetooth port or a USB port, is not chosen,
-// and when the device has no outgoing port listed, no port is: note says
-// why. Where Windows could not be asked which device each port belongs to,
-// or only the name was kept, the port is given by its name (the page
-// chooses it if it lists it).
-func rememberedPort(mem liveSettings, ports []portInfo, btKnown bool) (name, note string) {
-	if mem.LastPort == "" || mem.LastDevice == "" || !btKnown {
-		return mem.LastPort, ""
+// portChoice is a port to be chosen again in the port list: the one the
+// ECU last answered on (kept between runs), or the one chosen on the page,
+// with the address of the Bluetooth device it was the outgoing port of,
+// when it was one.
+type portChoice struct {
+	port, device string
+	page         bool // chosen on the page
+}
+
+// lead names the port, to begin a note on it.
+func (c portChoice) lead() string {
+	if c.page {
+		return fmt.Sprintf("%s, chosen on this page, was listed as the outgoing port of a Bluetooth device.", c.port)
 	}
-	for _, p := range ports {
-		if p.Bluetooth == btOutgoing && p.Device == mem.LastDevice {
-			if !strings.EqualFold(p.Name, mem.LastPort) {
-				note = fmt.Sprintf("The ECU last answered on %s. Windows now lists the outgoing port of the same Bluetooth device as %s, so %s is chosen.", mem.LastPort, p.Name, p.Name)
+	return fmt.Sprintf("The ECU last answered on %s, the outgoing port of a Bluetooth device.", c.port)
+}
+
+// rememberedPort is the port the page chooses for c. When c is the
+// outgoing port of a Bluetooth device, the port is looked for by that
+// device: c's port while Windows lists it as that device's outgoing port,
+// or else the one outgoing port Windows lists for the device, where every
+// record could be read; a note says so when that is another number. When
+// the device has more than one outgoing port listed and c's is not one of
+// them, when c's number now belongs to another device, to an incoming
+// Bluetooth port or to a USB port, when no outgoing port of the device is
+// listed, or when the records that would tell could not be read, no port is
+// chosen, and note says why. Where Windows could not be asked which device
+// each port belongs to, or c has no device, the port is given by its name
+// (the page chooses it if it lists it).
+func rememberedPort(c portChoice, ports []portInfo, inv btInventory) (name, note string) {
+	if c.port == "" || c.device == "" || !inv.known {
+		return c.port, ""
+	}
+	if id := inv.identify(c.port); id.side == btOutgoing && id.device == c.device {
+		for _, p := range ports {
+			if strings.EqualFold(p.Name, c.port) {
+				return p.Name, ""
 			}
-			return p.Name, note
 		}
 	}
+	var same []string
 	for _, p := range ports {
-		if !strings.EqualFold(p.Name, mem.LastPort) {
+		if p.Bluetooth == btOutgoing && p.Device == c.device {
+			same = append(same, p.Name)
+		}
+	}
+	switch {
+	case len(same) == 1 && inv.complete:
+		lead := fmt.Sprintf("The ECU last answered on %s.", c.port)
+		if c.page {
+			lead = fmt.Sprintf("%s was chosen on this page.", c.port)
+		}
+		return same[0], fmt.Sprintf("%s Windows now lists the outgoing port of the same Bluetooth device as %s, so %s is chosen.", lead, same[0], same[0])
+	case len(same) > 1:
+		return "", fmt.Sprintf("%s Windows now lists more than one outgoing port of that device (%s), so no port is chosen. Choose the one the tuner answers on, or \"Find the tuner\".", c.lead(), strings.Join(same, ", "))
+	case len(same) == 1:
+		return "", fmt.Sprintf("%s Windows lists %s as an outgoing port of that device, but the records of some ports could not be read, so whether it is the only one is not known, and no port is chosen. Choose it if the tuner answers there, or \"Find the tuner\".", c.lead(), same[0])
+	}
+	for _, p := range ports {
+		if !strings.EqualFold(p.Name, c.port) {
 			continue
 		}
 		switch {
 		case p.Bluetooth == btIncoming:
-			return "", fmt.Sprintf("The ECU last answered on %s, the outgoing port of a Bluetooth device. Windows now lists %s as an incoming Bluetooth port, and no outgoing port of that device, so no port is chosen. Choose \"Find the tuner\", or the tuner's outgoing port.", mem.LastPort, p.Name)
-		case p.Bluetooth == btOutgoing || p.usb:
-			return "", fmt.Sprintf("The ECU last answered on %s, the outgoing port of a Bluetooth device. %s now belongs to another device, and Windows lists no outgoing port of that one, so no port is chosen. Choose \"Find the tuner\", or the tuner's outgoing port.", mem.LastPort, p.Name)
+			return "", fmt.Sprintf("%s Windows now lists %s as an incoming Bluetooth port, and no outgoing port of that device, so no port is chosen. Choose \"Find the tuner\", or the tuner's outgoing port.", c.lead(), p.Name)
+		case p.Bluetooth == btOutgoing || p.usb || inv.complete:
+			return "", fmt.Sprintf("%s %s now belongs to another device, and Windows lists no outgoing port of that one, so no port is chosen. Choose \"Find the tuner\", or the tuner's outgoing port.", c.lead(), p.Name)
 		}
-		// Windows says nothing of the device behind this port.
-		return p.Name, ""
+		return "", fmt.Sprintf("%s The records of some ports could not be read, so whether %s still belongs to that device is not known, and no port is chosen. Choose \"Look again\", \"Find the tuner\", or the tuner's outgoing port.", c.lead(), p.Name)
 	}
-	return "", fmt.Sprintf("The ECU last answered on %s, the outgoing port of a Bluetooth device. Windows lists no outgoing port of that device now, so no port is chosen. Check that the tuner is still paired, then choose \"Look again\" or \"Find the tuner\".", mem.LastPort)
+	if !inv.complete {
+		return "", fmt.Sprintf("%s The records of some ports could not be read, and Windows lists no outgoing port of that device among the others, so no port is chosen. Choose \"Look again\" or \"Find the tuner\".", c.lead())
+	}
+	return "", fmt.Sprintf("%s Windows lists no outgoing port of that device now, so no port is chosen. Check that the tuner is still paired, then choose \"Look again\" or \"Find the tuner\".", c.lead())
 }
 
 // portDevice returns the Bluetooth address of the device behind port when
-// Windows lists it as an outgoing port of its own Bluetooth serial service,
-// and whether Windows could be asked.
-func (sv *Server) portDevice(port string) (device string, known bool) {
-	bt, known := sv.bluetoothPorts()
-	if p, ok := bt[strings.ToUpper(port)]; ok && p.Outgoing {
-		return p.Address, known
-	}
-	return "", known
+// Windows lists it as an outgoing port of its own Bluetooth serial service.
+func (sv *Server) portDevice(port string) string {
+	return sv.btInventory().identify(port).device
 }
 
 // incomingPort says whether Windows lists port as the incoming port of its
 // own Bluetooth serial service.
 func (sv *Server) incomingPort(port string) bool {
-	bt, _ := sv.bluetoothPorts()
-	p, ok := bt[strings.ToUpper(port)]
-	return ok && !p.Outgoing
+	return sv.btInventory().identify(port).side == btIncoming
 }
 
 // portErrorCoder is what go.bug.st/serial's errors carry. On Windows it
@@ -116,7 +156,7 @@ func (sv *Server) openFailure(port string, err error) string {
 		}
 	}
 	msg := fmt.Sprintf("%s could not be opened: %s.", port, errText(err))
-	if device, _ := sv.portDevice(port); device != "" {
+	if sv.portDevice(port) != "" {
 		return msg + " Windows opens an outgoing Bluetooth port by connecting to the device behind it, so the tuner has to have power and be in reach: check that it sits in the diagnostic connector, that the ignition is on and that the computer is near the car, then connect again. Check also that no other program (projectLAMBDA included) has the port open."
 	}
 	return msg + " Check that the tuner is powered and paired, and that no other program (projectLAMBDA included) has the port open."

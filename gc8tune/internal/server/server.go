@@ -60,11 +60,10 @@ type Config struct {
 	RetryDelays    []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
 	HoldFor        time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
 
-	// bluetoothPorts stands in tests for Windows' device records of the
-	// serial ports: by port name, the ports of Windows' own Bluetooth
-	// serial service. Nil reads the machine's own records, except when
-	// ListPorts is set: then no port is a Bluetooth one.
-	bluetoothPorts func() map[string]btPort
+	// btInventory stands in tests for Windows' device records of the
+	// serial ports (see systemBluetoothPorts). Nil reads the machine's own
+	// records, except when ListPorts is set: then Windows cannot be asked.
+	btInventory func() btInventory
 }
 
 // Server is the application.

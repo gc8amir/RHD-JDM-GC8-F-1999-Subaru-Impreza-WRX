@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,13 +24,14 @@ import (
 //
 // With Reconnect asked for at Connect, a link whose serial port fails, or
 // whose request does not come back, is not ended. Its port is closed, and
-// the link is started again on the same port after a wait, again and again
-// until it comes back or the hold runs out. It takes only an ECU that
-// reports the same firmware id and SSM system id, and reads the same
-// values in the same order, so that a recording that was running goes on
-// with the same columns. The time without readings is a gap in the
-// recording, and the log made from it says when and for how long the link
-// was lost.
+// the link is started again after a wait, again and again until it comes
+// back or the hold runs out: on the same port, or, for a link on the
+// outgoing port of a Bluetooth device, only through an outgoing port of
+// that device (heldPortFor). It takes only an ECU that reports the same
+// firmware id and SSM system id, and reads the same values in the same
+// order, so that a recording that was running goes on with the same
+// columns. The time without readings is a gap in the recording, and the
+// log made from it says when and for how long the link was lost.
 //
 // When the hold runs out is fixed at the moment the link is lost, and it is
 // the time the status shows from then on. It is not moved. It is the limit
@@ -65,6 +67,11 @@ type linkInfo struct {
 	details     *logdata.DriveDetails // fixed at identification for the life of this link
 	profileNote string
 	omitted     []omittedLiveParam
+	// ident is what Windows' records said of the port while the ECU first
+	// answered on it (bindIdentity), fixed for the life of this link: a
+	// lost link is brought back only through the device it names
+	// (heldPortFor).
+	ident portIdentity
 }
 
 // holding is a lost link being brought back. There is one for each time the
@@ -97,6 +104,7 @@ type holding struct {
 	cleared bool   // the link that was lost is out of the way: its reader has stopped and its port is closed, or the wait for that is over
 	tries   int    // attempts that have failed
 	last    string // what the last of them ran into
+	port    string // the port the last attempt was made on (heldPortFor)
 	dialing bool   // an attempt is out: its port is being opened, or the ECU asked to identify itself
 }
 
@@ -178,6 +186,7 @@ type retryStatus struct {
 type outage struct {
 	From, To float64 // seconds from the start of the recording
 	Row      int     // the first reading after it
+	Port     string  // the port the link came back on, when another than before
 }
 
 func unixMS(t time.Time) int64 { return t.UnixNano() / int64(time.Millisecond) }
@@ -213,7 +222,11 @@ func (h *holding) status(req connectRequest, restored int) liveStatus {
 // attempt is still out: whether that attempt has its port open.
 func (h *holding) givingUp(port string, opened bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "The link to the tuner was lost (%s) and did not come back on %s within %s", h.why, port, h.until.Sub(h.lost).Round(time.Second))
+	if h.port != "" && !strings.EqualFold(h.port, port) {
+		fmt.Fprintf(&b, "The link to the tuner was lost (%s) on %s and did not come back on %s, the outgoing port Windows listed for the same Bluetooth device, within %s", h.why, port, h.port, h.until.Sub(h.lost).Round(time.Second))
+	} else {
+		fmt.Fprintf(&b, "The link to the tuner was lost (%s) and did not come back on %s within %s", h.why, port, h.until.Sub(h.lost).Round(time.Second))
+	}
 	if h.tries > 0 {
 		fmt.Fprintf(&b, ": %d attempt(s); the last one: %s", h.tries, strings.TrimSpace(h.last))
 	} else {
@@ -447,8 +460,8 @@ func (r *recording) resumeAt(now time.Time) bool {
 	if r.lostAt.IsZero() {
 		return false
 	}
-	r.outages = append(r.outages, outage{From: r.lostAt.Sub(r.start).Seconds(), To: now.Sub(r.start).Seconds(), Row: r.samples()})
-	r.lostAt = time.Time{}
+	r.outages = append(r.outages, outage{From: r.lostAt.Sub(r.start).Seconds(), To: now.Sub(r.start).Seconds(), Row: r.samples(), Port: r.backOn})
+	r.lostAt, r.backOn = time.Time{}, ""
 	return true
 }
 
@@ -457,7 +470,11 @@ func (r *recording) resumeAt(now time.Time) bool {
 func outageNote(r *recording) string {
 	var parts []string
 	for _, o := range r.outages {
-		parts = append(parts, fmt.Sprintf("from %.1f s for %.1f s", o.From, o.To-o.From))
+		part := fmt.Sprintf("from %.1f s for %.1f s", o.From, o.To-o.From)
+		if o.Port != "" {
+			part += fmt.Sprintf(" (back on %s, which Windows listed as the outgoing port of the same Bluetooth device)", o.Port)
+		}
+		parts = append(parts, part)
 	}
 	note := ""
 	if len(parts) > 0 {
@@ -470,4 +487,70 @@ func outageNote(r *recording) string {
 		note += fmt.Sprintf("The recording ended while the link was lost (from %.1f s on): its last readings are from before that.", r.lostAt.Sub(r.start).Seconds())
 	}
 	return note
+}
+
+// heldPortFor says which port an attempt to bring back a lost link opens,
+// from what Windows' records say now (inv). The link was on port, and
+// ident is what the records said of it while the ECU answered there.
+//
+// A link on the outgoing port of a Bluetooth device is brought back only
+// through an outgoing port of that device: the one it was on, while
+// Windows lists it as such, or else the one outgoing port Windows lists
+// for that device, where every record could be read. Otherwise no port is
+// opened, and why says why: another device or the incoming port has the
+// old number, the device has more than one outgoing port or none, or the
+// records cannot be read or not all of them. Any other link is tried on
+// the same port, unless Windows now lists that port as something else
+// than it did.
+func heldPortFor(ident portIdentity, port string, inv btInventory) (next, why string) {
+	now := inv.identify(port)
+	was := fmt.Sprintf("It was on %s, %s", port, ident)
+	if ident.side != btOutgoing {
+		if ident.known && now.known && now != ident {
+			return "", fmt.Sprintf("%s; Windows now lists that port as %s", was, now)
+		}
+		return port, ""
+	}
+	if !inv.known {
+		return "", fmt.Sprintf("%s, and Windows could not be asked which device each port belongs to now, so whether %s still is cannot be checked", was, port)
+	}
+	if now == ident {
+		return port, ""
+	}
+	var same []string
+	for name, p := range inv.ports {
+		if p.Outgoing && p.Address == ident.device {
+			same = append(same, name)
+		}
+	}
+	sort.Strings(same)
+	switch {
+	case len(same) == 1 && inv.complete:
+		return same[0], ""
+	case len(same) > 1:
+		return "", fmt.Sprintf("%s; Windows now lists more than one outgoing port of that device (%s), so which one the tuner answers on is not known", was, strings.Join(same, ", "))
+	case len(same) == 1:
+		return "", fmt.Sprintf("%s; Windows lists %s as an outgoing port of that device, but the records of some ports could not be read, so whether it is the only one is not known", was, same[0])
+	case now.known && now.side != "":
+		return "", fmt.Sprintf("%s; Windows now lists %s as %s, and no outgoing port of %s", was, port, now, ident.device)
+	case !inv.complete:
+		return "", fmt.Sprintf("%s; the records of some ports could not be read, and none of the others is an outgoing port of that device", was)
+	}
+	return "", fmt.Sprintf("%s; Windows lists no outgoing port of that device now", was)
+}
+
+// notBroughtBack says why a lost link is ended instead of being brought
+// back: no port can be opened that is surely the one of the device the
+// link was on (why, from heldPortFor).
+func (h *holding) notBroughtBack(why string) string {
+	return fmt.Sprintf("The link to the tuner was lost (%s). %s. No port was opened to bring it back, and the link has ended rather than read another device into the same recording. Choose \"Look again\" or \"Find the tuner\", then connect.", h.why, why)
+}
+
+// listedAs is what the page said of a port it listed as the outgoing port
+// of device (connectRequest.Device): nothing, when device is empty.
+func listedAs(device string) portIdentity {
+	if device == "" {
+		return portIdentity{}
+	}
+	return portIdentity{known: true, side: btOutgoing, device: device}
 }

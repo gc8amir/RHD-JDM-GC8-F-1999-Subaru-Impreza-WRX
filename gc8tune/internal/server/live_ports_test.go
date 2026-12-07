@@ -70,6 +70,16 @@ type markedPortsReply struct {
 	LastNote string `json:"lastNote"`
 }
 
+// fullInventory is what Windows' records say when every one of them was
+// read and bt holds the ports of its Bluetooth serial service; nil when
+// Windows cannot be asked.
+func fullInventory(bt map[string]btPort) btInventory {
+	if bt == nil {
+		return btInventory{}
+	}
+	return btInventory{ports: bt, known: true, complete: true}
+}
+
 // newAppWithKnownPorts is an app whose data folder holds the settings
 // given, on a machine that lists names and whose Bluetooth ports are bt
 // (nil when Windows cannot be asked).
@@ -83,7 +93,7 @@ func newAppWithKnownPorts(t *testing.T, settings string, names []string, bt map[
 			t.Fatal(err)
 		}
 		cfg.ListPorts = func() []string { return names }
-		cfg.bluetoothPorts = func() map[string]btPort { return bt }
+		cfg.btInventory = func() btInventory { return fullInventory(bt) }
 	})
 }
 
@@ -111,10 +121,10 @@ func TestARenumberedTunerIsFoundByItsDevice(t *testing.T) {
 }
 
 // The number the tuner last answered on is not chosen when it now belongs
-// to another device, to the incoming port or to a USB port, nor is any
-// port when the device has no outgoing port listed. Where Windows says
-// nothing of the device behind a port, or cannot be asked, the remembered
-// name is given as before.
+// to another device, to the incoming port, to a USB port or to a port of
+// no Bluetooth device, nor is any port when the device has no outgoing
+// port listed. Where Windows cannot be asked, the remembered name is given
+// as before.
 func TestANumberNowOfAnotherDeviceIsNotChosen(t *testing.T) {
 	const kept = `{"lastPort": "COM5", "lastDevice": "00:11:22:33:AA:BB"}`
 	for _, c := range []struct {
@@ -127,7 +137,7 @@ func TestANumberNowOfAnotherDeviceIsNotChosen(t *testing.T) {
 		{"another device", map[string]btPort{"COM5": {Outgoing: true, Address: "66:77:88:99:00:11"}}, "", "belongs to another device", false},
 		{"incoming port", map[string]btPort{"COM5": {}}, "", "incoming Bluetooth port", false},
 		{"device gone", map[string]btPort{"COM9": {Outgoing: true, Address: "66:77:88:99:00:11"}}, "", "no outgoing port of that device", false},
-		{"nothing known of the port", map[string]btPort{}, "COM5", "", false},
+		{"a port of no Bluetooth device", map[string]btPort{}, "", "belongs to another device", false},
 		{"Windows cannot be asked", nil, "COM5", "", false},
 	} {
 		names := []string{"COM5"}
@@ -144,7 +154,7 @@ func TestANumberNowOfAnotherDeviceIsNotChosen(t *testing.T) {
 	// A USB port that now has the number.
 	mem := liveSettings{LastPort: "COM5", LastDevice: "00:11:22:33:AA:BB"}
 	ports := availablePorts([]*enumerator.PortDetails{{Name: "COM5", IsUSB: true, VID: "0403", PID: "6001"}}, nil, map[string]btPort{})
-	if last, note := rememberedPort(mem, ports, true); last != "" || !strings.Contains(note, "another device") {
+	if last, note := rememberedPort(portChoice{port: mem.LastPort, device: mem.LastDevice}, ports, fullInventory(map[string]btPort{})); last != "" || !strings.Contains(note, "another device") {
 		t.Errorf("USB port on the old number: %q (%q)", last, note)
 	}
 	// A kept address that is not one is not used.
@@ -183,7 +193,7 @@ func TestConnectKeepsTheDeviceBehindThePort(t *testing.T) {
 	a := newAppWith(t, func(cfg *Config) {
 		cfg.OpenPort = book.open
 		cfg.ListPorts = func() []string { return []string{"COM7", "COM9"} }
-		cfg.bluetoothPorts = func() map[string]btPort { return bt }
+		cfg.btInventory = func() btInventory { return fullInventory(bt) }
 	})
 	bt = map[string]btPort{"COM7": {Outgoing: true, Address: "00:11:22:33:AA:BB"}}
 	connectFor(t, a, map[string]any{"port": "COM7"})
@@ -225,9 +235,9 @@ func TestConnectSaysWhyAPortDidNotOpen(t *testing.T) {
 	a := newAppWith(t, func(cfg *Config) {
 		cfg.OpenPort = book.open
 		cfg.ListPorts = func() []string { return []string{"COM3", "COM4", "COM6", "COM9"} }
-		cfg.bluetoothPorts = func() map[string]btPort {
+		cfg.btInventory = func() btInventory {
 			// Windows' records may spell the name in any case.
-			return map[string]btPort{"com6": {Outgoing: true, Address: "00:11:22:33:AA:BB"}}
+			return fullInventory(map[string]btPort{"com6": {Outgoing: true, Address: "00:11:22:33:AA:BB"}})
 		}
 	})
 	for port, want := range map[string][]string{
@@ -269,8 +279,8 @@ func TestTheIncomingBluetoothPortIsNamedWhenNothingAnswers(t *testing.T) {
 		cfg.OpenPort = ports.open
 		cfg.ListPorts = func() []string { return []string{"COM3", "COM4"} }
 		cfg.ProbeWait = 3500 * time.Millisecond
-		cfg.bluetoothPorts = func() map[string]btPort {
-			return map[string]btPort{"COM3": {}, "COM4": {Outgoing: true, Address: "00:11:22:33:AA:BB"}}
+		cfg.btInventory = func() btInventory {
+			return fullInventory(map[string]btPort{"COM3": {}, "COM4": {Outgoing: true, Address: "00:11:22:33:AA:BB"}})
 		}
 	})
 	var got findReply

@@ -9,7 +9,7 @@ Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 264 of 425 points).** The figure is points done out of points in the
+**About 62 % (estimate; 268 of 431 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -146,7 +146,8 @@ is worked out again; the change is noted under the table.
 | 23av. Codex's PR 25 (17:23 UTC): injector duty worked out on **Live** from the engine speed and the injector pulse width of the same complete reading (one injection per engine cycle), shown as worked out, the recorded columns unchanged. To be reviewed | 2 | open |
 | 23aw. Found while doing line 23au: the fuelling and airflow checks compare a length of time added up over rows with 0.3 s or 0.5 s as it is, and such a sum can fall just short of it in floating point. Three lean readings under load 0.1 s apart at 29.7, 29.8 and 29.9 s add up to 0.29999… s, and the serious finding for 0.3 s of lean running is not given. The runs of lean readings already allow for this (`timeSlack`); the findings for lean running, the load limit, the wideband without the commanded mixture, power mode without a wideband reading and the two oxygen sensors, and the time of steady running, do not. Wanted: each of them met by a sum within `timeSlack` of it, with a test at each threshold | 2 | open |
 | 23ax. Found while doing line 23au: findings that add up time over rows still count a row whose time is an assumption at a usual step of the log, and say for how long: high injector duty, airflow at the MAF limit, load at the load limit, power mode without a wideband reading or without the commanded mixture. The user guide says that how long the engine ran somewhere is not known from such rows. Wanted: such rows counted, not timed, in those findings too, as the lean findings now do | 2 | open |
-| **Total** | **425** | **264 done** |
+| 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | the program's part (4 points) done with the commit of 2026-12-07, 19:00 UTC ("Commit by commit"); the page's part (2) open |
+| **Total** | **431** | **268 done** |
 
 Changes to the plan:
 
@@ -471,6 +472,10 @@ Changes to the plan:
   found while doing line 23au. The total went from 421 to 425. With line
   23au done, 264 of 425 points are done: 62 %. Without the new lines it
   would have been 264 of 421, 63 %.
+- 2026-12-07, 19:00 UTC. Line 23ay (6 points: the program's part 4, the
+  page's part 2) is new, from Codex's issue 26. The total went from 425
+  to 431. With the program's part done, 268 of 431 points are done: 62 %.
+  Without the new line it would have been 264 of 425, 62 %.
 
 ## Commit by commit
 
@@ -480,7 +485,111 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 18:08 UTC. "logdata, autotune: a wideband reading moved from or onto a row whose
+**2026-12-07, 19:00 UTC. "server: a lost link comes back only through the tuner's Bluetooth
+device, and ends where that device's port cannot be told for sure; Windows' records of a port
+read again once the ECU has answered (Codex's issue 26, line 23ay, the program's part)"**
+(parent `0205f8d`).
+- Why: Codex's issue 26 (17:55 UTC) and comment 7491273093. With
+  **Reconnect by itself** ticked, a lost link was tried again on the same
+  COM number. In Codex's test, Windows moved adapter A from COM7 to COM15
+  and gave COM7 to adapter B, which reports the same firmware and SSM ids;
+  the attempts opened COM7, B got 5, 7 and 5 requests for values in three
+  runs, 3, 3 and 4 of B's rows went into A's file after a marked gap, and
+  the settings then remembered B. Codex's acceptance: keep the identity
+  of the adapter the ECU answered through for the life of the drive; check
+  it before every attempt; come back on A's one port that Windows lists
+  for it, with one marked gap; where the identity clashes, is ambiguous
+  or cannot be confirmed, save the drive and leave the next choice to the
+  owner; no request to B, no row of B, B never remembered; ports without
+  an identity as before; check the destination again where a number
+  changes between listing, choosing and opening.
+- `internal/server/bt_port.go`: Windows' records come as a `btInventory`:
+  the Bluetooth ports by name, `known` (Windows could be asked) and
+  `complete` (every record was read and understood).
+  `readBluetoothRecords` makes it from the records read: an instance id
+  or a port name that could not be read, a `BTHENUM\` id that cannot be
+  parsed, an empty name, or one name given to two devices (both dropped)
+  leave it incomplete. `portIdentity` is what the records say of one port:
+  nothing; the outgoing port of device X; the incoming port; or, only
+  where the records are complete, none of Windows' Bluetooth serial ports.
+  `bindIdentity` takes reads of one port made at different moments as
+  reads of one endpoint: those that say something must agree.
+- `bt_port_windows.go`: the walk over the device records ends normally
+  only at ERROR_NO_MORE_ITEMS; any other error, or more than 256 records,
+  leaves the inventory incomplete. A port name is read only for a
+  Bluetooth instance id that could be parsed. `bt_port_other.go`: nothing
+  known.
+- `live.go`: Connect takes `device`, the address the page listed the port
+  as the outgoing port of (checked, put in capitals, dropped for the
+  simulated car; the page sends it with the second part). The records of
+  the port are read before it is opened: where they contradict `device`,
+  nothing is opened. They are read again once the ECU has answered: where
+  two reads that say something differ, the port is closed, nothing more
+  is sent and nothing is remembered. What they agree on is kept with the
+  link for its life (`linkInfo.ident`). For a lost link the records are
+  read afresh before every attempt and `heldPortFor` (`live_hold.go`)
+  gives the port: for the outgoing port of a device, the same port while
+  Windows lists it as that device's (also with records missing), else
+  that device's one outgoing port where the records are complete;
+  otherwise (no such port, more than one, one with records missing,
+  Windows not asked) the link ends then with the reason, a running
+  recording is saved, and no port is opened. A link on a port known to be
+  none of Windows' Bluetooth ports comes back on the same port until
+  Windows lists it as one of them; a link on a port the records said
+  nothing about keeps the same port. Once the ECU answers an attempt, the
+  records are read again and bound with the link's identity; a clash ends
+  the link. Taken back under another number, the link goes on there, the
+  port is remembered with the device, and the recording's notes name the
+  port (`outage.Port`, `outageNote`). A link given up after attempts on
+  the device's other number says on which port it was lost and on which
+  the attempts were made (`holding.port`, `givingUp`); it named only the
+  first.
+- `live_ports.go`: `rememberedPort` keeps the remembered port while
+  Windows lists it as the device's outgoing port, and moves to the
+  device's one outgoing port only where the records are complete; more
+  than one, or one with records missing: no port, with a note.
+  `GET /api/live/ports?port=&device=` asks the same about the port chosen
+  on the page (used by the page in the second part). `live_settings.go`:
+  `rememberPort` stores what the reads agreed on; where they said nothing
+  of the same port, the device kept stays. `live_find.go`: the records of
+  the port that answered, read before the search and after it, are bound;
+  a clash: no port chosen or remembered; `foundDevice` in the answer.
+- Documents: user guide ("If Connect fails", "Find the tuner",
+  "Remembered between runs", "Reconnect by itself", new paragraph "Which
+  port a lost link is brought back on"); safety and limits (the sentence
+  on reconnecting, a new point, the hardware limit); the reconnecting row
+  of the capability list; the tooltip of "Reconnect by itself" on Live.
+- Tests: `internal/server/live_bt_identity_test.go` (new), with Codex's
+  layout (A on COM7 at 1000 rpm, then A on COM15 at 2000 rpm and B on COM7
+  at 3000 rpm with the same ids): back on COM15 once; COM7 not opened after
+  the loss; B neither opened nor asked; the rows 1000 then 2000 with one
+  gap mark; the note; COM15 and A remembered; a second loss comes back on
+  COM15 again. Seven layouts in which A's port cannot be told for sure:
+  nothing opened after the loss, nothing asked of B, the drive saved with
+  A's rows only, the settings unchanged. A's port down for two attempts
+  and then back (three controls). Records that change while connecting,
+  and while a lost link is brought back. Connect refused on a port that
+  Windows now lists as B's or as the incoming port, and accepted for A or
+  where Windows cannot be asked; an address that is not one refused; the
+  page's listing contradicted only once the ECU had answered. Find: a
+  clash; a record unread after the search. An unread record keeps the
+  device. The remembered port and the page's port looked for by device.
+  When the records are complete; `bindIdentity`. A port of no Bluetooth
+  device comes back on the same port, and not once Windows lists it as
+  B's. A link given up after attempts on A's new number names both
+  ports. `live_ports_test.go` follows the new hook. 48 mutations of the new code, each caught: 44 in a first run of three groups side by side, with six runs of the unchanged code among them, all clean; two of that run were remade (one changed nothing a test could see, the other did not compile) and then caught, as were two of the message that names both ports.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages); vet
+  and build for Windows on x64 and Arm.
+- Not checked: Windows' records with the tuner paired, paired again or
+  renumbered; the walk over them was not run here (Linux). Codex's
+  private fixtures were not run here.
+- Next for Codex: please rerun the `bt-reconnect` group on this commit
+  (no request to B, no row of B, A back once with one gap; a clash, an
+  ambiguous or unconfirmed port: the drive saved). Next here: the page's
+  part of line 23ay (choice, note and Connect in agreement; Connect sends
+  the device), then lines 23at, 23aw, 23ax and 19e.
+
+**2026-12-07, 18:08 UTC. `0205f8d` "logdata, autotune: a wideband reading moved from or onto a row whose
 time is an assumption sizes nothing, and lean readings on such rows are counted, not timed
 (Codex's issue 24, line 23au)"** (parent `9a2792b`).
 - Why: Codex's issue 24 (17:11 UTC), on line 23ao. A reading of an
@@ -4613,6 +4722,11 @@ current tune's text exactly.
 - A wideband controller's readings moved by its delay from or onto rows
   whose time is an assumption (line 23au): tested with made-up captures
   only. The owner's logs are narrowband.
+- A lost link following the tuner's Bluetooth device to another port
+  number, and the records of a port read again at Connect and in "Find
+  the tuner" (line 23ay): tested with made-up device records and
+  simulated adapters only, not on a Windows computer with the tuner
+  paired.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
   add five maps for this ECU; the program handles them and was tested with
