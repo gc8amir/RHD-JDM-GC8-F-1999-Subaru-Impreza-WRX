@@ -222,11 +222,20 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	// were stated: "psi abs" under a pressure is not kPa.
 	strange := make([]string, ncol)
 	knownInRow := 0
-	gcol := -1
+	gcol, mcol, plainGapCol := -1, -1, -1
 	for c, h := range heads {
-		if gcol < 0 && strings.EqualFold(strings.TrimSpace(strings.Trim(strings.TrimSpace(h), `"`)), GapColumn) {
+		heading := strings.TrimSpace(strings.Trim(strings.TrimSpace(h), `"`))
+		if gcol < 0 && strings.EqualFold(heading, GapColumn) {
 			// Not a channel: where the log has gaps (see WriteCSV).
 			gcol = c
+			continue
+		}
+		if plainGapCol < 0 && strings.EqualFold(heading, BoundaryColumn) {
+			plainGapCol = c
+			continue
+		}
+		if mcol < 0 && strings.EqualFold(heading, MissedScanColumn) {
+			mcol = c
 			continue
 		}
 		names[c], units[c] = splitHeader(h)
@@ -305,18 +314,37 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 
 	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows)
 	timeText = nil
-	if gcol >= 0 {
-		marked := 0
+	// A marked row starts a new interpolation segment. Keep the reason
+	// separately so exporting a missed scan cannot turn it into a lost link.
+	readMarks := func(column int, name string) map[int]bool {
+		if column < 0 {
+			return nil
+		}
+		marks := make(map[int]bool)
 		for i := 1; i < rows; i++ {
-			if v := cols[gcol][i]; v != 0 && !math.IsNaN(v) {
-				marked++
+			if v := cols[column][i]; v != 0 && !math.IsNaN(v) {
+				marks[i] = true
 				l.Gap[i] = true
 			}
 		}
-		if marked > 0 {
-			l.Warnings = append(l.Warnings, fmt.Sprintf("the column %q marks %d place(s) where readings stop for a while, such as where the link to the logger was lost; the log has a gap at each, and nothing is drawn across it", GapColumn, marked))
+		if len(marks) > 0 {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the column %q marks %d place(s) where readings stop; the log has a gap at each, and nothing is drawn across it", name, len(marks)))
 		}
-		cols[gcol] = nil
+		cols[column] = nil
+		return marks
+	}
+	l.LinkLosses = readMarks(gcol, GapColumn)
+	l.MissedScans = readMarks(mcol, MissedScanColumn)
+	if plainGapCol >= 0 {
+		for i := 1; i < rows; i++ {
+			if cols[plainGapCol][i] == 2 {
+				if l.Restart == nil {
+					l.Restart = make([]bool, rows)
+				}
+				l.Restart[i] = true
+			}
+		}
+		readMarks(plainGapCol, BoundaryColumn)
 	}
 
 	// Channels. The columns that were set by hand are settled first, so
@@ -1679,16 +1707,27 @@ func minOf(v []float64) float64 {
 // is next to the logging rate.
 const GapColumn = "Link lost before this row"
 
+// MissedScanColumn marks the first complete row after one or more failed
+// scans. A later success on the same open link can carry this marker.
+const MissedScanColumn = "Scan missed before this row"
+
+// BoundaryColumn preserves breaks in normalized exports: 1 is a gap
+// without a recorded cause, 2 starts a new clock with unknown elapsed time.
+// A clock restart may coincide with a missed scan or a link loss.
+const BoundaryColumn = "Gap before this row"
+
 // WriteCSV writes a log in this tool's own CSV layout: a "Time (s)" column
-// followed by one column per channel named "Name (units)", and a last
-// column named GapColumn where the log has a gap.
+// followed by one column per channel and any saved scan or link markers.
 func WriteCSV(w io.Writer, l *Log) error {
 	bw := bufio.NewWriter(w)
-	gaps := false
+	otherGaps := false
 	for i := 1; i < len(l.Gap) && i < len(l.Time); i++ {
-		gaps = gaps || l.Gap[i]
+		if l.Restarts(i) || (l.Gap[i] && !l.LinkLosses[i] && !l.MissedScans[i]) {
+			otherGaps = true
+			break
+		}
 	}
-	chans := writeCSVHeading(bw, l, gaps, "") // a normalized export can have a different channel layout
+	chans := writeCSVHeading(bw, l, l.LinkLosses != nil, otherGaps, "") // normalized exports may have different signal columns
 	var stamp float64
 	for i := range l.Time {
 		if l.sourceRepeats == nil || !l.sourceRepeats[i] {
@@ -1701,21 +1740,35 @@ func WriteCSV(w io.Writer, l *Log) error {
 				bw.WriteString(strconv.FormatFloat(v, 'f', -1, 64))
 			}
 		}
-		if gaps {
-			if i > 0 && l.Gap[i] {
-				bw.WriteString(",1")
+		if otherGaps {
+			if l.Restarts(i) {
+				bw.WriteString(",2")
 			} else {
-				bw.WriteString(",0")
+				writeCSVFlag(bw, i > 0 && i < len(l.Gap) && l.Gap[i] && !l.LinkLosses[i] && !l.MissedScans[i])
 			}
+		}
+		if l.MissedScans != nil {
+			writeCSVFlag(bw, l.MissedScans[i])
+		}
+		if l.LinkLosses != nil {
+			writeCSVFlag(bw, l.LinkLosses[i])
 		}
 		bw.WriteString("\r\n")
 	}
 	return bw.Flush()
 }
 
+func writeCSVFlag(bw *bufio.Writer, set bool) {
+	if set {
+		bw.WriteString(",1")
+	} else {
+		bw.WriteString(",0")
+	}
+}
+
 // WriteCSVHeading begins the recorder's original file, including any
-// capture-time drive details. Rows follow in channel order with a trailing
-// GapColumn flag when gaps is set.
+// capture-time drive details. Rows contain the signal columns, then a
+// missed-scan flag when enabled, then the optional lost-link flag.
 func WriteCSVHeading(w io.Writer, l *Log, gaps bool) error {
 	bw := bufio.NewWriter(w)
 	var comment string
@@ -1726,13 +1779,13 @@ func WriteCSVHeading(w io.Writer, l *Log, gaps bool) error {
 			return err
 		}
 	}
-	writeCSVHeading(bw, l, gaps, comment)
+	writeCSVHeading(bw, l, gaps, false, comment)
 	return bw.Flush()
 }
 
 // writeCSVHeading writes the marker lines and the heading, and returns the
 // channels that have a column, in the order of their columns.
-func writeCSVHeading(bw *bufio.Writer, l *Log, gaps bool, driveComment string) []*Channel {
+func writeCSVHeading(bw *bufio.Writer, l *Log, gaps, otherGaps bool, driveComment string) []*Channel {
 	if l.TimeEstimated {
 		bw.WriteString(estimatedTimeMarker + "\r\n")
 	}
@@ -1749,6 +1802,14 @@ func writeCSVHeading(bw *bufio.Writer, l *Log, gaps bool, driveComment string) [
 		chans = append(chans, c)
 		bw.WriteByte(',')
 		bw.WriteString(csvField(headerFor(c)))
+	}
+	if otherGaps {
+		bw.WriteByte(',')
+		bw.WriteString(csvField(BoundaryColumn))
+	}
+	if l.MissedScans != nil {
+		bw.WriteByte(',')
+		bw.WriteString(csvField(MissedScanColumn))
 	}
 	if gaps {
 		bw.WriteByte(',')

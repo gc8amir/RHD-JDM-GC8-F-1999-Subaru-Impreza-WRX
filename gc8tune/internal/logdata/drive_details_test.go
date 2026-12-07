@@ -86,6 +86,37 @@ func TestMissingAndMalformedRecordingDriveDetails(t *testing.T) {
 	}
 }
 
+func TestDriveDetailsMatchOnlySignalColumns(t *testing.T) {
+	const description = `{"romId":"0102030405","ssmId":"AABBCC","selection":"explicit","requested":["rpm"],"recorded":["rpm"]}`
+	const rpm = "Engine speed (rpm)"
+	for _, tc := range []struct {
+		columns string
+		valid   bool
+	}{
+		{rpm, true},
+		{rpm + "," + GapColumn, true},
+		{rpm + "," + MissedScanColumn, true},
+		{rpm + "," + MissedScanColumn + "," + GapColumn, true},
+		{rpm + "," + GapColumn + "," + MissedScanColumn, false},
+		{rpm + "," + MissedScanColumn + "," + MissedScanColumn, false},
+		{MissedScanColumn + "," + GapColumn, false},
+		{BoundaryColumn, false},
+		{rpm + ",Other signal," + MissedScanColumn + "," + GapColumn, false},
+	} {
+		t.Run(tc.columns, func(t *testing.T) {
+			header := ssmMarker + "\n" + driveDetailsPrefix + " " + description + "\nTime (s)," + tc.columns + "\n"
+			details, err := ReadDriveDetails(strings.NewReader(header))
+			if tc.valid {
+				if err != nil || details == nil || !reflect.DeepEqual(details.Recorded, []string{"rpm"}) {
+					t.Fatalf("valid original recording lost its RPM attribution: %+v, %v", details, err)
+				}
+			} else if err == nil || details != nil {
+				t.Fatalf("invalid header accepted: %+v, %v", details, err)
+			}
+		})
+	}
+}
+
 func TestDriveDetailsCannotMapSensorEvidence(t *testing.T) {
 	// A same-width imported file can claim any IDs. Only its actual channel
 	// names, units, independent sensor verification and data qualify evidence.

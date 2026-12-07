@@ -59,6 +59,7 @@ func TestAllSupportedUsesThisECUAndRecordsItsChannels(t *testing.T) {
 			}
 			wantHeader = append(wantHeader, name)
 		}
+		wantHeader = append(wantHeader, logdata.MissedScanColumn)
 		next <- ecu
 		request := map[string]any{"port": "COM7"}
 		if tc.profile != "" {

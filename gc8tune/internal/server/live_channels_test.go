@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/ssm"
 )
 
@@ -53,11 +54,11 @@ func TestExplicitLiveChannelSelection(t *testing.T) {
 	reader := csv.NewReader(file)
 	reader.Comment = '#'
 	header, err := reader.Read()
-	if err != nil || len(header) != 2 || !strings.Contains(header[0], "Time") || !strings.Contains(header[1], "Engine speed") {
+	if err != nil || len(header) != 3 || header[2] != logdata.MissedScanColumn || !strings.Contains(header[0], "Time") || !strings.Contains(header[1], "Engine speed") {
 		t.Fatalf("saved columns: %q, %v", header, err)
 	}
 	row, err := reader.Read()
-	if err != nil || len(row) != 2 || row[1] == "" {
+	if err != nil || len(row) != 3 || row[2] != "0" || row[1] == "" {
 		t.Fatalf("saved reading: %q, %v", row, err)
 	}
 

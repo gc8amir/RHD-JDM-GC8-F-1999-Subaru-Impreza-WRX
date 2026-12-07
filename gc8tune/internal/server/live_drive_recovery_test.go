@@ -24,8 +24,8 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for i := 0; i < 2; i++ {
-				if err := s.append(float64(i), []float64{float64(1000 + i)}, i == 1); err != nil {
+			for i := 0; i < 3; i++ {
+				if err := s.append(float64(i), []float64{float64(1000 + i)}, i == 1, i == 2); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -35,7 +35,7 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 			}
 			var saved string
 			if mode == "crash" {
-				if _, err := s.file.WriteString("2.000,19"); err != nil {
+				if _, err := s.file.WriteString("3.000,19"); err != nil {
 					t.Fatal(err)
 				}
 				if err := s.file.Close(); err != nil {
@@ -49,7 +49,7 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 				saved = filepath.Join(dir, "logs", s.stem+"-recovered.csv")
 			} else {
 				if mode == "storage-fault" {
-					if _, err := s.file.WriteString("2.000,19"); err != nil {
+					if _, err := s.file.WriteString("3.000,19"); err != nil {
 						t.Fatal(err)
 					}
 					s.fault = os.ErrPermission
@@ -74,6 +74,13 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 			reopened, err := logdata.ReadDriveDetails(bytes.NewReader(got))
 			if err != nil || !reflect.DeepEqual(reopened, details) {
 				t.Fatalf("saved metadata %+v, err %v", reopened, err)
+			}
+			parsed, err := logdata.ParseCSV("drive.csv", got, logdata.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(parsed.MissedScans, map[int]bool{1: true}) || !reflect.DeepEqual(parsed.LinkLosses, map[int]bool{2: true}) {
+				t.Fatalf("saved marker rows: missed scans %v, link losses %v", parsed.MissedScans, parsed.LinkLosses)
 			}
 		})
 	}

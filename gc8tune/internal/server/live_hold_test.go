@@ -694,7 +694,7 @@ func TestALinkLostInTheMiddleOfAReadingLeavesNoPartOfItInTheRecording(t *testing
 	if head[0] != "Time (s)" {
 		t.Fatalf("unexpected time heading %q", head[0])
 	}
-	if len(head) != len(before.Params)+2 || head[len(head)-1] != logdata.GapColumn {
+	if len(head) != len(before.Params)+3 || head[len(head)-2] != logdata.MissedScanColumn || head[len(head)-1] != logdata.GapColumn {
 		t.Fatalf("the file has %d columns ending in %q; want the time, %d values and %q", len(head), head[len(head)-1], len(before.Params), logdata.GapColumn)
 	}
 	for i, r := range rows {
@@ -702,7 +702,7 @@ func TestALinkLostInTheMiddleOfAReadingLeavesNoPartOfItInTheRecording(t *testing
 			t.Fatalf("row %d has %d fields, the heading %d: part of a reading", i, len(r), len(head))
 		}
 	}
-	values := func(r []string) string { return strings.Join(r[1:len(r)-1], ",") }
+	values := func(r []string) string { return strings.Join(r[1:len(r)-2], ",") }
 	old, fresh := values(rows[0]), values(rows[len(rows)-1])
 	if old == fresh {
 		t.Fatal("the two connections read the same values; the test cannot tell them apart")

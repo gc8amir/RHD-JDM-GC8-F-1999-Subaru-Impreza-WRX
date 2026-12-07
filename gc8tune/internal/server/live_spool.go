@@ -40,7 +40,7 @@ type captureSpool struct {
 }
 
 func captureLayout(params []ssm.Param) *logdata.Log {
-	lg := &logdata.Log{SSMRecording: true}
+	lg := &logdata.Log{SSMRecording: true, MissedScans: make(map[int]bool)}
 	for _, p := range params {
 		ch := &logdata.Channel{Name: p.Name, Units: p.Units, SrcUnits: p.Units}
 		if info, ok := logdata.InfoFor(p.Key); ok {
@@ -96,7 +96,7 @@ func newCaptureSpoolWithDetails(root string, start time.Time, params []ssm.Param
 	if err != nil {
 		return nil, err
 	}
-	s := &captureSpool{root: root, stem: stem, lease: lease, columns: len(params) + 1, gapColumn: gapColumn, lastSync: time.Now(),
+	s := &captureSpool{root: root, stem: stem, lease: lease, columns: len(params) + 2, gapColumn: gapColumn, lastSync: time.Now(),
 		path: strings.TrimSuffix(lease.Name(), ".lock") + ".part"}
 	if gapColumn {
 		s.columns++
@@ -127,11 +127,9 @@ func newCaptureSpoolWithDetails(root string, start time.Time, params []ssm.Param
 	return s, nil
 }
 
-// append writes one reading. gap says that the link was lost between the
-// reading before and this one; it is written where the file has the column
-// for it.
-func (s *captureSpool) append(stamp float64, vals []float64, gap bool) error {
-	width := len(vals) + 1
+// append writes one complete reading, including separate scan and link markers.
+func (s *captureSpool) append(stamp float64, vals []float64, missed, linkLost bool) error {
+	width := len(vals) + 2
 	if s.gapColumn {
 		width++
 	}
@@ -145,12 +143,9 @@ func (s *captureSpool) append(stamp float64, vals []float64, gap bool) error {
 			b = strconv.AppendFloat(b, v, 'f', -1, 64)
 		}
 	}
+	b = appendFlag(b, missed && s.rows > 0)
 	if s.gapColumn {
-		if gap && s.rows > 0 {
-			b = append(b, ',', '1')
-		} else {
-			b = append(b, ',', '0')
-		}
+		b = appendFlag(b, linkLost && s.rows > 0)
 	}
 	b = append(b, '\r', '\n')
 	s.row = b
@@ -168,6 +163,13 @@ func (s *captureSpool) append(stamp float64, vals []float64, gap bool) error {
 		return s.file.Sync()
 	}
 	return nil
+}
+
+func appendFlag(row []byte, set bool) []byte {
+	if set {
+		return append(row, ',', '1')
+	}
+	return append(row, ',', '0')
 }
 
 func (s *captureSpool) release(remove bool) {

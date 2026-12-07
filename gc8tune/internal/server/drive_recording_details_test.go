@@ -142,12 +142,13 @@ func TestDriveDetailsRecordIntentAndSurviveRestart(t *testing.T) {
 			if detail.ROMID != tc.firmware || detail.SSMID != "456789" || detail.Selection != tc.mode || !slices.Equal(detail.Requested, tc.requested) || !slices.Equal(detail.Recorded, tc.recorded) {
 				t.Fatalf("incorrect drive context: %+v, expected mode %s, requested %v and recorded %v", detail, tc.mode, tc.requested, tc.recorded)
 			}
-			if !slices.Equal(rows[0], tc.header) {
-				t.Fatalf("CSV header %q, want %q", rows[0], tc.header)
+			header := append(tc.header, "Scan missed before this row")
+			if !slices.Equal(rows[0], header) {
+				t.Fatalf("CSV header %q, want %q", rows[0], header)
 			}
 			for _, r := range rows[1:] {
-				if !slices.Equal(r[1:], tc.values) {
-					t.Fatalf("CSV data columns %q, want %q", r[1:], tc.values)
+				if !slices.Equal(r[1:len(r)-1], tc.values) || r[len(r)-1] != "0" {
+					t.Fatalf("clean row %q, expected signals %q and a zero missed-scan flag", r, tc.values)
 				}
 			}
 		})
@@ -221,14 +222,14 @@ func TestDriveDetailsRejectChangedSSMIDAfterSuccessfulReconnect(t *testing.T) {
 		t.Fatalf("reconnect changed drive attribution: %+v", details)
 	}
 	marks := 0
-	if !slices.Equal(rows[0], []string{"Time (s)", "Engine speed (rpm)", "Link lost before this row"}) {
+	if !slices.Equal(rows[0], []string{"Time (s)", "Engine speed (rpm)", "Scan missed before this row", "Link lost before this row"}) {
 		t.Fatalf("unexpected columns: %q", rows[0])
 	}
 	for _, row := range rows[1:] {
 		if row[1] != "1000" {
 			t.Fatalf("drive contains a reading from replacement ECU: %v", row)
 		}
-		if row[2] == "1" {
+		if row[3] == "1" {
 			marks++
 		}
 	}

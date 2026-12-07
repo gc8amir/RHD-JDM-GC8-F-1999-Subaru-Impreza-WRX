@@ -39,6 +39,11 @@ type Log struct {
 	WidebandDelay    *float64  // documented sensor and transport delay in seconds
 	Time             []float64 // seconds from the first sample, never decreasing
 	Gap              []bool    // Gap[i] reports a discontinuity between sample i-1 and i
+	// The native recorder distinguishes a failed scan from a disconnected link.
+	// Each map contains only marked row indices. A nil map means the column
+	// was absent; Gap also includes discontinuities inferred from the clock.
+	MissedScans map[int]bool
+	LinkLosses  map[int]bool
 	// Restart[i] is set where a new recording begins at sample i: the time
 	// in the file went backwards, or the date in front of it changed in a
 	// way that could not be read or jumped by more than 366 days. How long
@@ -281,6 +286,12 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	}
 	out.Time = make([]float64, len(rows))
 	out.Gap = make([]bool, len(rows))
+	if l.MissedScans != nil {
+		out.MissedScans = make(map[int]bool)
+	}
+	if l.LinkLosses != nil {
+		out.LinkLosses = make(map[int]bool)
+	}
 	if l.Restart != nil {
 		out.Restart = make([]bool, len(rows))
 	}
@@ -300,6 +311,12 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 			}
 			if l.Gap != nil && l.Gap[j] {
 				out.Gap[k] = true
+			}
+			if l.MissedScans[j] {
+				out.MissedScans[k] = true
+			}
+			if l.LinkLosses[j] {
+				out.LinkLosses[k] = true
 			}
 			if l.Restarts(j) {
 				out.Restart[k] = true

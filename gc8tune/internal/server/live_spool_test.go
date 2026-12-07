@@ -112,7 +112,7 @@ func TestLargeDiskRecordingKeepsEveryScan(t *testing.T) {
 		raw := scan.Bytes()
 		stamp, rest, found := bytes.Cut(raw, []byte(","))
 		value, _, hasMore := bytes.Cut(rest, []byte(","))
-		if !found || !hasMore || string(stamp) != strconv.Itoa(i)+".000" || string(value) != strconv.Itoa(i) || bytes.Count(raw, []byte(",")) != len(vals) {
+		if !found || !hasMore || string(stamp) != strconv.Itoa(i)+".000" || string(value) != strconv.Itoa(i) || bytes.Count(raw, []byte(",")) != len(vals)+1 || !bytes.HasSuffix(raw, []byte(",0")) {
 			t.Fatalf("changed row %d", i)
 		}
 	}
@@ -168,7 +168,7 @@ func TestRecoverLiveDiskRowsAfterProcessExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 0; i < 3; i++ {
-			if err := s.append(float64(i), []float64{float64(i), 2}, false); err != nil {
+			if err := s.append(float64(i), []float64{float64(i), 2}, i == 1, false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -204,7 +204,7 @@ func TestRecoverLiveDiskRowsAfterProcessExit(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	actual, err := os.ReadFile(files[0])
-	if err != nil || !bytes.HasSuffix(actual, []byte("0.000,0,2\r\n1.000,1,2\r\n2.000,2,2\r\n")) {
+	if err != nil || !bytes.HasSuffix(actual, []byte("0.000,0,2,0\r\n1.000,1,2,1\r\n2.000,2,2,0\r\n")) {
 		t.Fatalf("incorrect surviving rows: %q %v", actual, err)
 	}
 	recoverLiveCaptures(root)
@@ -225,7 +225,7 @@ func TestRecoverSkipsActiveWriterAndRetainsInvalidInterior(t *testing.T) {
 	}
 	r.addScan(now.Add(time.Second), []float64{5})
 	s := r.spool
-	if _, err := s.file.WriteString("broken,row\n2.000,6\r\n"); err != nil {
+	if _, err := s.file.WriteString("broken,row,0\n2.000,6,0\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.file.Close()

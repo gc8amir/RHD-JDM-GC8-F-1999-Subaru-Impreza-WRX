@@ -113,8 +113,18 @@ func ReadRecordingHeading(r *bufio.Reader) (*DriveDetails, int, int64, error) {
 	}
 	if details != nil {
 		channels := len(fields) - 1
-		if fields[len(fields)-1] == GapColumn {
+		// Optional flags follow the physical signal columns. An older
+		// recorder wrote only the link flag, or neither.
+		if fields[channels] == GapColumn {
 			channels--
+		}
+		if fields[channels] == MissedScanColumn {
+			channels--
+		}
+		for _, field := range fields[1 : channels+1] {
+			if field == MissedScanColumn || field == GapColumn || field == BoundaryColumn {
+				return nil, 0, 0, errors.New("misplaced or repeated recording marker column")
+			}
 		}
 		if err := details.validate(channels); err != nil {
 			return nil, 0, 0, err

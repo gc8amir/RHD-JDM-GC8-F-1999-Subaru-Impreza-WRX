@@ -210,9 +210,14 @@ type recording struct {
 	// lostAt is when the link was lost while this recording ran, until a
 	// reading comes again; outages lists the stretches without readings
 	// that ended with the link back (see live_hold.go).
-	lostAt  time.Time
-	outages []outage
-	spool   *captureSpool // real link recordings append directly to disk
+	// A failed scan inside this recording marks only the next complete row.
+	// Real drives stream that flag to disk; only an in-memory capture needs
+	// to keep the indices of its marked rows.
+	missedScan bool
+	missedRows map[int]bool
+	lostAt     time.Time
+	outages    []outage
+	spool      *captureSpool // real link recordings append directly to disk
 }
 
 // wireLock is the lock of one link's port: one request on the wire at a time.
@@ -951,6 +956,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				l.st.AcquisitionMode, l.st.AcquisitionNote = mode, modeNote
 				if err != nil {
 					l.st.Errors++
+					if l.rec != nil && l.rec.samples() > 0 {
+						l.rec.missedScan = true
+					}
 					misses++
 					var pe *ssm.PortError
 					if errors.As(err, &pe) {
@@ -1223,14 +1231,22 @@ func (r *recording) addScan(at time.Time, vals []float64) bool {
 	if at.Before(r.start) || len(vals) != len(r.params) {
 		return false
 	}
-	gap := r.resumeAt(at)
+	linkLost := r.resumeAt(at)
+	missed := r.missedScan
+	r.missedScan = false
 	stamp := at.Sub(r.start).Seconds()
 	if r.spool != nil {
 		if r.spool.fault == nil {
-			r.spool.fault = r.spool.append(stamp, vals, gap)
+			r.spool.fault = r.spool.append(stamp, vals, missed, linkLost)
 			return r.spool.fault != nil
 		}
 		return false
+	}
+	if missed {
+		if r.missedRows == nil {
+			r.missedRows = make(map[int]bool)
+		}
+		r.missedRows[len(r.t)] = true
 	}
 	r.t = append(r.t, stamp)
 	for i, value := range vals {
@@ -1247,11 +1263,16 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 	}
 	lg := captureLayout(r.params)
 	lg.Name, lg.Time, lg.Gap = name, r.t, make([]bool, len(r.t))
-	// Where the link was lost the log has a gap, however short the
-	// stretch: the file marks it, so that it is a gap whenever the log is
-	// opened again.
+	for row := range r.missedRows {
+		lg.MissedScans[row] = true
+		lg.Gap[row] = true
+	}
+	if len(r.outages) > 0 {
+		lg.LinkLosses = make(map[int]bool)
+	}
 	for _, o := range r.outages {
 		if o.Row > 0 && o.Row < len(r.t) {
+			lg.LinkLosses[o.Row] = true
 			lg.Gap[o.Row] = true
 		}
 	}
@@ -1378,7 +1399,7 @@ func (sv *Server) endRecording(r *recording) (*logEntry, string, string, error) 
 			for j := range row {
 				row[j] = r.cols[j][i]
 			}
-			if err := s.append(stamp, row, i > 0 && after[i]); err != nil {
+			if err := s.append(stamp, row, r.missedRows[i], i > 0 && after[i]); err != nil {
 				s.fault = err
 				break
 			}

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 13:30 UTC.
+Last updated: 2026-12-07, 13:39 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 226 of 364 points).** The figure is points done out of points in the
+**About 62 % (estimate; 228 of 366 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -111,11 +111,13 @@ is worked out again; the change is noted under the table.
 | 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | done with the commit of 2026-12-07, 13:07 UTC |
 | 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, 12:26 UTC (`d75be25`, "Commit by commit"); Codex's probes replayed there. Not tried on the car |
 | 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
-| 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | open |
-| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | done: pull request 9 with the commit of 2026-12-07, 13:18 UTC (`fe3c027`), pull request 10 with the commit of 2026-12-07, 13:30 UTC ("Commit by commit") |
+| 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | done with the commit of 2026-12-07, 13:39 UTC ("Commit by commit"): Codex's `1090da9` |
+| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | done: pull request 9 with the commit of 2026-12-07, 13:18 UTC (`fe3c027`), pull request 10 with the commit of 2026-12-07, 13:30 UTC (`988ce10`) |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
-| **Total** | **364** | **224 done** |
+| 23ab. Codex's replay `dates` (companion issue 12): on `867ad51` the MAF proposal took 80 trim readings 13 hours apart, after 26 rows without a time at the start, for readings 0.1 s apart and proposed seven cells; the same readings with every date proposed none | 1 | open |
+| 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | open |
+| **Total** | **366** | **228 done** |
 
 Changes to the plan:
 
@@ -385,6 +387,11 @@ Changes to the plan:
   commit (6 points), and with it the first point of line 23s (1
   point). The total went from 347 to 364; 216 of 364 points are done:
   59 %. Without the new lines it would have been 210 of 347, 61 %.
+- 2026-12-07, 13:39 UTC. Codex's comment of 13:29 UTC adds two
+  findings, new lines 23ab and 23ac of 1 point each. The total went
+  from 364 to 366. With lines 23x and 23w done, 228 of 366 points are
+  done: 62 %. The "done" figure of the total row had not been moved
+  with the commits of 13:18 and 13:30 UTC; it is right again here.
 
 ## Commit by commit
 
@@ -394,7 +401,63 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 13:30 UTC. "live: every recording keeps the ECU ids, the values
+**2026-12-07, 13:39 UTC. "live: a reading that fails on a link that stays up
+is marked in the recording (Codex's 1090da9)"** (parent `988ce10`).
+- Why: line 23w, Codex's continuity probe. A reading that failed while
+  the link stayed up left no trace in the recording: the rows on either
+  side read as one continuous stretch, and a value could be worked out
+  across it. Codex's commit `1090da9` (companion pull request 11, on
+  top of Codex's own merge of `867ad51` with pull request 10).
+- Change (Codex's code, taken as written):
+    - `internal/server/live.go`, `live_spool.go`: every recording has a
+      column "Scan missed before this row", before "Link lost before
+      this row" where it has both. A reading that fails while a
+      recording with at least one row runs marks the next complete row
+      with 1; a reading that only comes late is not marked. The mark
+      belongs to the recording it happened in: one started afterwards
+      does not inherit it.
+    - `internal/logdata/csv.go`, `log.go`, `drive_details.go`: the
+      importer reads both marks apart (`MissedScans`, `LinkLosses`) and
+      makes either a gap, so nothing is interpolated across it; the
+      marks survive taking out rows without engine data. A log written
+      anew by the program (`WriteCSV`, used for the recordings of the
+      simulated car) keeps both marks and, in a column "Gap before this
+      row", gaps and clock restarts found from its times. The drive
+      details accept the new column after the values.
+- Changed on this side: the documents. Codex's sentences about the
+  "Gap before this row" column of a "normalized CSV export" were left
+  out, since the page offers no such export; the column names are in
+  quotes, as "Link lost before this row" is; and the guide says that
+  the first row after a lost link can carry both marks and that an
+  older recording has no column for missed readings.
+- Added on this side: `live_missed_scan_details_test.go`, Codex's
+  acceptance for pull requests 10 and 11 together: engine speed and
+  MAF voltage asked for from an ECU that offers only engine speed,
+  1,000 rpm, one failed reading, 3,000 rpm; read back, the file has
+  both ECU ids, both values asked for and one recorded, one missed
+  mark at the row of 3,000 rpm, no lost link, and no value worked out
+  across the mark.
+- Integration: the code and tests of `1090da9` applied to `988ce10`
+  without a conflict; its two document hunks did not (its base was
+  Codex's own merge, whose documents differ) and were written in by
+  hand.
+- Tests: Codex's `live_missed_scan_test.go` (five ways a recording can
+  go: clean, a slow reading, one miss with and without Reconnect, two
+  misses in a row; a miss before a recording starts or after it ends)
+  and two new tests in `gap_column_test.go`, plus the acceptance test.
+  Three versions of the code, each with one part taken out through a Go
+  overlay (the mark on a failed reading, its reset after one row, the
+  gap at a mark when the file is read), each fail at least two of them.
+- Checks: `go test ./internal/logdata` ok; the live tests that write or
+  read recordings ok; `gofmt -l .`, `go vet ./...` and `go test ./...
+  -count=1` at the commit's gate.
+- Not tried on the car: how often a reading fails on the owner's
+  Bluetooth adapter is not known; each such row is now a gap in the
+  analyses.
+- Next for Codex: lines 23ab and 23ac (your comment of 13:29 UTC) are
+  next on this side.
+
+**2026-12-07, 13:30 UTC. `988ce10` "live: every recording keeps the ECU ids, the values
 asked for and the values in its columns (Codex's pull request 10)"**
 (parent `fe3c027`).
 - Why: Codex's pull request 10 of the companion repository (`35ea5c8`,
