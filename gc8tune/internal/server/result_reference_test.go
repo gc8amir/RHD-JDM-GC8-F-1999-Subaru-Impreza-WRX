@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/model"
 	"gc8tune/internal/sim"
 	"gc8tune/internal/tune"
@@ -48,13 +49,37 @@ func newRestoreCase(t *testing.T) restoreCase {
 	rc.cur = cur.Bytes()
 	rc.must("POST", "/api/tune?slot=current", rc.cur, nil)
 	base := model.Bind(cur).Table(model.SparkBase)
-	var csv strings.Builder
-	csv.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Knock correction (°),Fine learning knock correction (°),Ignition advance multiplier,Front O2 sensor (V),Manifold absolute pressure (kPa),Target boost (kPa)\n")
-	for i := 0; i < 600; i++ {
-		fmt.Fprintf(&csv, "%.1f,%g,%g,70,90,0,0,1,0.88,160,160\n", float64(i)/10, base.Y[rc.r], base.X[rc.c])
-	}
-	rc.must("POST", "/api/logs", []byte(csv.String()), nil)
+	uploadMeasuredSparkDrive(rc.app, rc.cur, base.Y[rc.r], base.X[rc.c])
 	return rc
+}
+
+// uploadMeasuredSparkDrive creates a quiet bench visit to one cell using the
+// same uploaded measurements and recorded controller confirmation as the app.
+func uploadMeasuredSparkDrive(a *app, tune []byte, rpm, load float64) {
+	a.t.Helper()
+	var csv strings.Builder
+	csv.WriteString("Time (s),Engine speed (rpm),Engine load (g/rev),Throttle position (%),Coolant temperature (°C),Feedback knock correction (deg),Fine learning knock correction (deg),Ignition advance multiplier (fraction),Wideband lambda (lambda),Lambda target (lambda),Manifold absolute pressure (kPa),Barometric pressure (kPa),Boost target absolute (kPa),Injector duty cycle (%)\n")
+	for i := 0; i < 600; i++ {
+		fmt.Fprintf(&csv, "%.1f,%g,%g,70,90,0,0,1,.80,.80,160,100,160,55\n", float64(i)/10, rpm, load)
+	}
+	uploadSynchronousController(a, tune, []byte(csv.String()))
+}
+
+func uploadSynchronousController(a *app, tune, csv []byte) {
+	a.t.Helper()
+	var opened struct{ Log logSummary }
+	a.must("POST", "/api/logs", csv, &opened)
+	l := opened.Log
+	if len(l.OxygenChoices) != 1 {
+		a.t.Fatalf("expected one eligible synthetic controller, got %+v", l.OxygenChoices)
+	}
+	zero := 0.0
+	a.must("POST", "/api/logs/oxygen", oxygenRequest{
+		ID: l.ID, SourceSHA: l.SourceSHA, TuneSHA: sha(tune), Added: l.Added,
+		Column: l.OxygenChoices[0].Column, Key: logdata.ControllerLambda,
+		Controller: "separate simulated wideband input", Calibration: "bench publishes lambda directly",
+		Installation: "simulator loaded the named baseline", Timing: "bench recorded on the ECU clock", Delay: &zero,
+	}, nil)
 }
 
 // restore runs the ignition analysis with "restore timing" on.
@@ -249,7 +274,8 @@ func TestAResultSaysEveryReasonItIsNoLongerAccepted(t *testing.T) {
 	}
 	rc.must("POST", "/api/reference/close", nil, nil)
 	got := rc.result("knock").View.Outdated
-	want := "upload.bin was read again after this result was worked out, because what one of its columns is was set by hand. " +
+	want := "The oxygen source evidence for a recording changed after this result was calculated. " +
+		"upload.bin was read again after this result was worked out, because what one of its columns is was set by hand. " +
 		"The result was worked out from the log as it was before, not as it is now, so its suggestions are no longer accepted. " +
 		fmt.Sprintf("The reference tune was closed after this result was worked out: stock.tune (SHA-256 %s…).", sha(rc.ref)[:8]) + tookFromRef
 	if got != want {

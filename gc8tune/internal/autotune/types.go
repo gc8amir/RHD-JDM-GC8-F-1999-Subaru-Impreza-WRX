@@ -51,9 +51,10 @@ type Finding struct {
 
 // Evidence summarises the log samples attributed to one table cell.
 type Evidence struct {
-	Weight  float64 `json:"weight"`  // sample-equivalents
-	Seconds float64 `json:"seconds"` // time spent on the cell
-	Mean    float64 `json:"mean"`    // mean of the measured quantity
+	Hold    string  `json:"hold,omitempty"` // reason a proposed direction was withheld
+	Weight  float64 `json:"weight"`         // sample-equivalents
+	Seconds float64 `json:"seconds"`        // time spent on the cell
+	Mean    float64 `json:"mean"`           // mean of the measured quantity
 	Std     float64 `json:"std"`
 	Min     float64 `json:"min"`
 	Max     float64 `json:"max"`
@@ -423,7 +424,7 @@ func (s *sideRows) report(p *Proposal, wideband bool) {
 	}
 	what := "Nothing on those rows is used by this analysis."
 	if wideband {
-		what = "A wideband reading on one of those rows is still used, at the time of its own row; nothing else on them is."
+		what = "The analysis aligns a wideband reading on one of those rows to its recorded time."
 	}
 	hold := "hold no reading of engine speed, load, airflow, MAF voltage or throttle"
 	if s.kept != "" {

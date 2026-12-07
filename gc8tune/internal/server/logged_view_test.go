@@ -100,7 +100,7 @@ func handDrive(load, rpm []float64, oilUnits string) string {
 		{1.0, rpm[7], load[2], 0.5, 62},
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Time (s),Engine speed (rpm),Engine load (g/rev),Knock correction (°),Oil pressure (%s)\r\n", oilUnits)
+	fmt.Fprintf(&b, "Time (s),Engine speed (rpm),Engine load (g/rev),Feedback knock correction (°),Oil pressure (%s)\r\n", oilUnits)
 	for _, r := range rows {
 		fmt.Fprintf(&b, "%s,%s,%s,%s,%s\r\n", num(r[0]), num(r[1]), num(r[2]), num(r[3]), num(r[4]))
 	}

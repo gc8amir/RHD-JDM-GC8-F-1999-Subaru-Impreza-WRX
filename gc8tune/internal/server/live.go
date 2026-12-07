@@ -761,7 +761,7 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 	if len(r.t) < 2 {
 		return nil, errors.New("the recording holds no readings")
 	}
-	lg := &logdata.Log{Name: name, Time: r.t, Gap: make([]bool, len(r.t))}
+	lg := &logdata.Log{Name: name, SSMRecording: true, Time: r.t, Gap: make([]bool, len(r.t))}
 	for i, p := range r.params {
 		ch := &logdata.Channel{Name: p.Name, Units: p.Units, SrcUnits: p.Units, Data: r.cols[i]}
 		if info, ok := logdata.InfoFor(p.Key); ok {
@@ -885,7 +885,6 @@ func (sv *Server) endRecording(r *recording) (e *logEntry, saved, note string, e
 	defer sv.mu.Unlock()
 	e, err = sv.s.importLog(name, "live", path, data)
 	if err == nil && e != nil && e.Log != nil {
-		e.Log.Warnings = append(e.Log.Warnings, liveLogNote)
 		if saveErr != nil {
 			e.Log.Warnings = append(e.Log.Warnings, "This recording could not be saved to a file. It is lost when the program ends.")
 		}
@@ -917,12 +916,6 @@ func (sv *Server) keepSimRecording(r *recording) (*logEntry, string, string, err
 	e.Log.Warnings = append([]string{simLogNote}, e.Log.Warnings...)
 	return e, "", simNotSaved, nil
 }
-
-// liveLogNote is attached to every log recorded over the diagnostic link.
-const liveLogNote = "Recorded over the diagnostic link, which reads a few values several times a second. " +
-	"Knock correction is the single value the tuner reports at the standard address; what it holds on this ECU is not confirmed, " +
-	"and the advance multiplier and the fine learning value are not part of the recording. " +
-	"For knock work, prefer a projectLAMBDA log of the same drive."
 
 // readCodes reads the trouble code memory between two polls. It waits for
 // the request on the wire for as long as Disconnect waits for a reader

@@ -144,8 +144,9 @@ func TestKnockQuietEngineAndRestore(t *testing.T) {
 		}
 	}
 	cal = model.Bind(f)
-	e = sim.NewEngine(cal, sim.DefaultTruth(), 52)
-	l = e.Drive("quiet", sim.MixedDrive(3))
+	cols := quietCell(base)
+	cols[logdata.RPM], cols[logdata.Load] = konst(2800), konst(.82)
+	l = knockFixtureLog("quiet", 600, cols)
 	opt := DefaultKnockOptions()
 	if p, err = Knock(cal, ref, []*logdata.Log{l}, opt); err != nil {
 		t.Fatal(err)
@@ -221,12 +222,18 @@ func TestBoostLearnsBaseDuty(t *testing.T) {
 		f, cal := synth(t)
 		tr := sim.DefaultTruth()
 		tr.WGGain = tc.gain
-		// The correction is measured from 4000 to 6200 rpm, and from 5000
-		// rpm on only a wideband counts as a reading of the mixture
-		// (against.go; TestBoostWithoutAWidebandRaisesNoDutyFrom5000RPM).
-		tr.Wideband = true
-		e := sim.NewEngine(cal, tr, 61)
-		l := e.Drive("boost", sim.MixedDrive(4))
+		startingDuty := cal.WGBaseDuty(4800, 100)
+		relog := func(seed int64) *logdata.Log {
+			if tc.sign > 0 {
+				// A steady dyno hold whose target requires the same total
+				// duty on each pass. Re-measure the integral against the
+				// updated base each time.
+				trim := startingDuty + 8 - cal.WGBaseDuty(4800, 100)
+				return monitoredBoostDrive("steady dyno", steady(cal, 60, 4800, -.5, trim), true)
+			}
+			return sim.NewEngine(cal, tr, seed).Drive("boost", sim.MixedDrive(4))
+		}
+		l := relog(61)
 		start := meanTrim(l)
 		if start*tc.sign < 2 {
 			t.Fatalf("%s: simulated correction %.1f %% is not clearly in the expected direction", tc.name, start)
@@ -266,8 +273,7 @@ func TestBoostLearnsBaseDuty(t *testing.T) {
 				t.Fatal(err)
 			}
 			cal = model.Bind(f)
-			e = sim.NewEngine(cal, tr, int64(70+pass))
-			l = e.Drive("boost", sim.MixedDrive(4))
+			l = relog(int64(70 + pass))
 			end = meanTrim(l)
 			t.Logf("%s: pass %d, mean correction on boost %+.1f %%", tc.name, pass, end)
 		}
@@ -290,7 +296,20 @@ func TestBoostWithoutAWidebandRaisesNoDutyFrom5000RPM(t *testing.T) {
 	if l.Has(logdata.Lambda) || !l.Has(logdata.O2Front) {
 		t.Fatal("the simulated log should hold the front oxygen sensor and no wideband")
 	}
-	p, err := Boost(cal, []*logdata.Log{l}, DefaultBoostOptions())
+	// As the analysis is set at first, only a wideband counts: no duty is
+	// raised anywhere.
+	strict, err := Boost(cal, []*logdata.Log{l}, DefaultBoostOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := gains(strict); n > 0 {
+		t.Errorf("%d cell(s) gain duty on a log without a wideband, with the front sensor not set to count: %s", n, strict.Summary)
+	}
+	// Set to let the front sensor count below 5000 rpm, it still raises
+	// none from 5000 rpm on.
+	opt := DefaultBoostOptions()
+	opt.NarrowbandBelow5000 = true
+	p, err := Boost(cal, []*logdata.Log{l}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,8 +438,20 @@ func TestFuelCheck(t *testing.T) {
 	}
 	// Rich engine: nothing is removed unless explicitly allowed.
 	tr.FuelError = +0.07
+	// A deliberately under-target, steady pull isolates the effect of
+	// enabling a fuel reduction. The mixed drive also models overshoot.
+	tr.WGGain = 1.0
 	e = sim.NewEngine(cal, tr, 94)
-	l = e.Drive("rich", sim.MixedDrive(4))
+	e.Noise = 0
+	e.SetIAM(1)
+	l = e.Drive("rich", []sim.Segment{{Dur: 40, RPM0: 4000, RPM1: 4000, TPS0: 100, TPS1: 100, Gear: 3}})
+	// The in-memory engine supplies pulse width and RPM. Include the
+	// injector duty a logger can compute from these independent values.
+	duty := make([]float64, l.Len())
+	for i, r := range l.Get(logdata.RPM) {
+		duty[i] = r * l.Get(logdata.InjPW)[i] / 1200
+	}
+	l.Add(&logdata.Channel{Name: "simulated injector duty", Key: logdata.InjDuty, Units: "%", Data: duty})
 	if p, err = Fuel(cal, []*logdata.Log{l}, opt); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +463,15 @@ func TestFuelCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Changes() == 0 {
-		t.Error("no change with fuel removal allowed and a rich engine")
+		reasons := map[string]int{}
+		for _, row := range p.Maps[0].Evidence {
+			for _, cell := range row {
+				if cell.Weight > 0 {
+					reasons[cell.Hold]++
+				}
+			}
+		}
+		t.Errorf("no change with fuel removal allowed and a rich engine: %v", reasons)
 	}
 }
 

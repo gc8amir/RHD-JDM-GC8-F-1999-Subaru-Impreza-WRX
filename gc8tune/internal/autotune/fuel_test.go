@@ -56,7 +56,7 @@ func TestFuelNeverGoesAgainstTheWideband(t *testing.T) {
 	fb := cal.Table(model.FuelBase)
 	const row, col = 8, 11
 	mk := func(ratio, ltft float64) *logdata.Log {
-		return handLog("wb", 300, map[string]func(int) float64{
+		return nominalMixtureLog("wb", 300, map[string]func(int) float64{
 			logdata.RPM:          konst(fb.Y[row]),
 			logdata.Load:         konst(fb.X[col]),
 			logdata.TPS:          konst(100),
@@ -183,7 +183,7 @@ func TestFuelVeryLeanWidebandHoldsTheCell(t *testing.T) {
 	const n = 300
 	// The cell reads 8 % rich, except for two seconds at 40 % lean.
 	mk := func(leanFrom, leanTo int) *logdata.Log {
-		return handLog("wb", n, map[string]func(int) float64{
+		return nominalMixtureLog("wb", n, map[string]func(int) float64{
 			logdata.RPM:          konst(fb.Y[row]),
 			logdata.Load:         konst(fb.X[col]),
 			logdata.TPS:          konst(100),

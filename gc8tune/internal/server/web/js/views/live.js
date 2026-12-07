@@ -138,7 +138,7 @@ export default {
       const s = st();
       const on = s.state === 'on' || s.state === 'silent';
       clear(connectCard);
-      const select = h('select', { 'aria-label': 'Serial port', disabled: on || s.state === 'connecting', on: { change: (e) => { mem.port = e.target.value; } } },
+      const select = h('select', { 'aria-label': 'Serial port', disabled: on || s.state === 'connecting', on: { change: (e) => { mem.port = e.target.value; drawConnect(); } } },
         h('option', { value: '', text: 'Choose a port…', selected: !mem.port }),
         ports.map((p) => h('option', { value: p.name, text: p.sim ? 'Simulated car (no hardware needed)' : p.name + (p.detail ? ' — ' + p.detail : ''), selected: p.name === mem.port })));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
@@ -165,7 +165,7 @@ export default {
             h('li', { text: 'Choose the port above and connect.' })),
           h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
           h('p', { class: 'small muted', text: 'At this speed about four or five complete readings arrive per second. Logs recorded by projectLAMBDA itself are faster and carry more channels, so prefer those for the analyses.' }),
-          h('p', { class: 'small muted', text: 'Knock correction here is the one value found at the standard address. On standard ECUs it is the advance the knock control is adding: positive while the engine is quiet, negative when timing is being pulled. What the tuner reports there for this ECU is not confirmed. A recording is only used for knock analysis when the value never goes above zero, and the advance multiplier and fine learning are not part of it, so check knock with a projectLAMBDA log.' }))]);
+          h('p', { class: 'small muted', text: 'The diagnostic knock signal and front A/F reading are displayed for inspection. Their interpretation on this ECU is unverified, so recordings cannot supply feedback knock retard or calibrated wideband lambda. A vendor log can supply identified feedback retard and a separately verified controller can supply measured lambda.' }))]);
     }
 
     function rateText(s) {

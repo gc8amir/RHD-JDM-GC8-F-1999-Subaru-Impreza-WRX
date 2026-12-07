@@ -17,6 +17,13 @@ import (
 // readings that could speak against it, and the tune must not have switched
 // off what the change relies on.
 //
+// The rule has two halves, and a change that asks more of the engine goes
+// through only where both let it. This file is one: it notes what speaks
+// against a change, cell by cell, and lists a held change with the readings
+// that hold it. protection_evidence.go is the other: every row a cell has a
+// share in must hold clean readings of knock, knock learning, the mixture
+// and boost with their targets.
+//
 // The logs are gone through once (gather, and mixture for what the fuelling
 // check counts as lean), every row that speaks against a change, or lacks a
 // reading that could, is noted with where the engine was, and each analysis
@@ -49,11 +56,12 @@ const (
 	// engine ran and which does not hold what would show one of the signs
 	// above. Such a row cannot rule that sign out.
 	sNoKnock // no knock retard reading, or one above zero, which is not understood
-	sNoMix   // no reading of the mixture that is good enough for the cell (see wideOnlyRPM)
+	sNoMix   // no reading of the mixture that counts on the cell (see wideOnlyRPM)
 	sNoBoost // boost that cannot be judged against its target: no manifold pressure, or boost and no logged target
-	// sNarrow holds nothing. It notes the rows on a cell below wideOnlyRPM
-	// on which only the front oxygen sensor read the mixture, so that the
-	// reason of a change can say so.
+	// sNarrow holds nothing. It notes the rows on which only the front
+	// oxygen sensor read the mixture, on a cell below wideOnlyRPM and with
+	// the setting on that lets that sensor count there, so that the reason
+	// of a change can say so.
 	sNarrow
 	nSigns
 )
@@ -63,15 +71,25 @@ const (
 func (s sign) missing() bool { return s >= sNoKnock && s <= sNoBoost }
 
 // wideOnlyRPM is the engine speed from which only a wideband counts as a
-// reading of the mixture: the owner's rule, that tuning at 5000 rpm and
-// above needs a wideband. Below it the front oxygen sensor (a narrowband)
-// counts as well. A narrowband tells only whether the mixture is richer or
-// leaner than stoichiometric: in power mode, where the ECU commands a rich
-// mixture, it reads rich whether the engine runs at the commanded mixture or
-// well leaner than it, and it reads lean only when the mixture has gone
-// leaner than stoichiometric. A cell counts as at 5000 rpm or above when the
-// ECU reads it at any engine speed from 5000 rpm on (see reachesHigh).
+// reading of the mixture, whatever the settings: the owner's rule, that
+// tuning at 5000 rpm and above needs a wideband. A cell counts as at 5000
+// rpm or above when the ECU reads it at any engine speed from 5000 rpm on
+// (see reachesHigh).
+//
+// Below it a wideband is asked for as well, unless the analysis is run with
+// the setting that lets the front oxygen sensor (a narrowband) count there
+// (BoostOptions.NarrowbandBelow5000, KnockOptions.NarrowbandBelow5000). A
+// narrowband tells only whether the mixture is richer or leaner than
+// stoichiometric: in power mode, where the ECU commands a rich mixture, it
+// reads rich whether the engine runs at the commanded mixture or well
+// leaner than it, and it reads lean only when the mixture has gone leaner
+// than stoichiometric. That is why the setting is off unless it is asked
+// for.
 const wideOnlyRPM = 5000.0
+
+// NarrowSetting is the name of that setting on the page. What holds a
+// change names it, so the page must use the same words.
+const NarrowSetting = "Count the front oxygen sensor below 5000 rpm"
 
 // reachesHigh reports, for each breakpoint of an axis of engine speed,
 // whether the ECU reads the cells on it at wideOnlyRPM or above. A cell is
@@ -98,9 +116,9 @@ func reachesHigh(ys []float64) []bool {
 // shows the engine at a limit holds them, and so does every row on which the
 // logs cannot rule out knock, a lean mixture or boost above its target: a
 // row without a knock retard reading, without a reading of the mixture that
-// is good enough for the cell (a wideband; below wideOnlyRPM the front
-// oxygen sensor as well), or with boost and no logged boost target (or no
-// manifold pressure at all).
+// counts on the cell (a wideband; below wideOnlyRPM the front oxygen sensor
+// as well where the setting for it is on), or with boost and no logged
+// boost target (or no manifold pressure at all).
 //
 // Fuel and airflow taken out lean the mixture, which an engine that knocks
 // or already reads lean can do without. The fuelling check and the airflow
@@ -163,8 +181,9 @@ type mark struct {
 	front    bool
 	noTarget bool
 	// nb: on a row without a wideband reading (sNoMix), the front oxygen
-	// sensor read the mixture as a narrowband.
-	nb bool
+	// sensor read the mixture as a narrowband. high: the cell the row is
+	// counted on is one the ECU reads at wideOnlyRPM or above (forCell).
+	nb, high bool
 }
 
 // worse reports whether m shows more of its sign than o.
@@ -205,8 +224,11 @@ func (m mark) what() string {
 	case sNoKnock:
 		return "rows without a knock retard reading (or with one above zero, which is not understood): whether the ECU held timing back there is not known"
 	case sNoMix:
-		if m.nb {
+		if m.nb && m.high {
 			return "rows on which only the front oxygen sensor (a narrowband) read the mixture, on a cell the ECU reads at 5000 rpm or more: from 5000 rpm on only a wideband counts, so whether the mixture ran leaner than commanded there is not known"
+		}
+		if m.nb {
+			return "rows on which only the front oxygen sensor (a narrowband) read the mixture: it shows whether the mixture was leaner than stoichiometric, not whether it was as rich as commanded, so a wideband is asked for. The setting \"" + NarrowSetting + "\" lets these rows count on cells the ECU reads below 5000 rpm"
 		}
 		return "rows without a reading of the mixture (neither a wideband nor the front oxygen sensor): whether the mixture ran lean there is not known"
 	case sNarrow:
@@ -227,10 +249,13 @@ type watchFor struct {
 	minTPS     float64 // % throttle above which boost is judged against its target
 	nearTarget float64 // kPa above the target from which boost counts as above it
 	limitGap   float64 // kPa below the fuel-cut limit from which boost counts as close to it
+	// narrowLow: the front oxygen sensor counts as a reading of the mixture
+	// on cells the ECU reads below wideOnlyRPM.
+	narrowLow bool
 }
 
 func (o BoostOptions) watch() watchFor {
-	return watchFor{minTPS: o.MinTPS, nearTarget: o.NearTarget, limitGap: o.LimitGap}
+	return watchFor{minTPS: o.MinTPS, nearTarget: o.NearTarget, limitGap: o.LimitGap, narrowLow: o.NarrowbandBelow5000}
 }
 
 // against is what the logs of one run, and the tune, hold against changes.
@@ -253,6 +278,8 @@ type against struct {
 	// judge it by.
 	unjudged []string
 	logs     int
+	// narrowLow: see watchFor.
+	narrowLow bool
 }
 
 type markKey struct {
@@ -293,9 +320,13 @@ func narrowbandRead(v float64) bool { return !nan(v) && v >= 0 && v <= 1.2 }
 // it reads what the tune and the logs as a whole hold against a change. What
 // the mixture shows is added by mixture.
 func gather(cal *model.Cal, logs []*logdata.Log, o watchFor) *against {
-	a := &against{seen: map[markKey]int{}, minIAM: 1, logs: len(logs)}
+	a := &against{seen: map[markKey]int{}, minIAM: 1, logs: len(logs), narrowLow: o.narrowLow}
 	a.learningOff = cal.Table("learning_enable") != nil && !cal.Flag("learning_enable")
+	fingerprint := WidebandTuneFingerprint(cal)
 	for n, full := range logs {
+		// A column of an imported log counts as a wideband reading only
+		// where its source was verified for this tune (logdata/oxygen.go).
+		full = full.QualifiedWideband(fingerprint)
 		// Rows without an engine channel are set aside, as the analyses do,
 		// except those that hold a knock reading: retard on a row is retard
 		// the ECU held.
@@ -311,15 +342,14 @@ func gather(cal *model.Cal, logs []*logdata.Log, o watchFor) *against {
 		// a reading when one was taken on it or next to it (ShiftedRange);
 		// the richer of the two around it is the one judged, so that a
 		// reading no mixture gives next to a row is no reading for it.
-		lam, _ := full.ShiftedRange(logdata.Lambda, 0)
+		lam, _ := full.ShiftedRange(logdata.Lambda, mixtureDelay(full, 0))
 		lam = logdata.Pick(lam, rows)
-		// The front oxygen sensor reads the mixture as a narrowband unless
-		// the tune reads that input as a wideband signal, as the fuelling
-		// check has it: the voltage is then no narrow-band voltage.
-		o2 := l.Get(logdata.O2Front)
-		if cal.Flag(model.WidebandOn) {
-			o2 = nil
-		}
+		// The front oxygen sensor reads the mixture as a narrowband where
+		// the tune is known to read that input as one and the column is the
+		// sensor's own voltage, as the fuelling check has it
+		// (stockFrontVoltage): where the tune reads the input as a wideband
+		// signal the voltage is no narrow-band voltage.
+		o2 := stockFrontVoltage(cal, l)
 		if (l.Has(logdata.Lambda) || l.Has(logdata.O2Front)) && (rpm == nil || load == nil) {
 			a.unjudged = append(a.unjudged, full.Name)
 		}
@@ -467,13 +497,19 @@ func (g *grounds) note(m mark, share float64) {
 }
 
 // forCell returns the mark as it counts on a cell of an engine speed row
-// that the ECU reads at wideOnlyRPM or above (high) or not: a row on which
+// that the ECU reads at wideOnlyRPM or above (high) or not. A row on which
 // only the front oxygen sensor read the mixture lacks a reading on the
-// first, and on the second is noted as such (sNarrow), holding nothing.
-func (m mark) forCell(high bool) mark {
-	if m.sign == sNoMix && m.nb && !high {
-		m.sign = sNarrow
+// first. On the second it lacks one as well, unless the front sensor counts
+// there (narrowLow): then it is noted as such (sNarrow), holding nothing.
+func (a *against) forCell(m mark, high bool) mark {
+	if m.sign != sNoMix || !m.nb {
+		return m
 	}
+	if !high && a.narrowLow {
+		m.sign = sNarrow
+		return m
+	}
+	m.high = high
 	return m
 }
 
@@ -503,7 +539,7 @@ func (a *against) onDuty(ys, xs []float64) [][]grounds {
 		if (m.sign.missing() || m.sign == sNarrow) && !nan(m.tps) {
 			if cells, _, _, err := grid.Weights2(ys, xs, m.rpm, m.tps); err == nil {
 				for _, c := range cells {
-					out[c.Row][c.Col].note(m.forCell(high[c.Row]), c.Weight)
+					out[c.Row][c.Col].note(a.forCell(m, high[c.Row]), c.Weight)
 				}
 				continue
 			}
@@ -521,7 +557,7 @@ func (a *against) onDuty(ys, xs []float64) [][]grounds {
 		}
 		for _, r := range rows {
 			for c := range xs {
-				out[r][c].note(m.forCell(high[r]), 1)
+				out[r][c].note(a.forCell(m, high[r]), 1)
 			}
 		}
 	}
@@ -545,7 +581,7 @@ func (a *against) onCells(ys, xs []float64) [][]grounds {
 			continue
 		}
 		for _, c := range cells {
-			out[c.Row][c.Col].note(m.forCell(high[c.Row]), c.Weight)
+			out[c.Row][c.Col].note(a.forCell(m, high[c.Row]), c.Weight)
 		}
 	}
 	return out
@@ -672,7 +708,7 @@ func (h *heldBy) parts(where string) string {
 		out = append(out, fmt.Sprintf("on %d the logs hold rows without a knock retard reading (or with one above zero)", n))
 	}
 	if n := h.sign[sNoMix]; n > 0 {
-		out = append(out, fmt.Sprintf("on %d the logs hold rows without a reading of the mixture that counts there (none at all, or from 5000 rpm on only the front oxygen sensor)", n))
+		out = append(out, fmt.Sprintf("on %d the logs hold rows without a reading of the mixture that counts there (no wideband reading; the front oxygen sensor counts only below 5000 rpm, and only with the setting \"%s\")", n, NarrowSetting))
 	}
 	if n := h.sign[sNoBoost]; n > 0 {
 		out = append(out, fmt.Sprintf("on %d the logs hold rows with boost and no logged boost target, or without a usable manifold pressure reading", n))

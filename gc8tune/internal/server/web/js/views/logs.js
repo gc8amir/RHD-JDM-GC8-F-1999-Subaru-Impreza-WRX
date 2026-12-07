@@ -3,6 +3,7 @@
 import * as api from '../api.js';
 import { h, clear, add, icon, TUNES, tuneKey, fmtSig, signed, fmtTime, fmtDuration, plural } from '../util.js';
 import { TimePanels } from '../charts.js';
+import { oxygenPanel } from '../oxygen.js';
 
 const DEFAULT_MEASURED = ['rpm', 'tps', 'load', 'map', 'knock', 'stft'];
 const DEFAULT_PROJECTED = ['spark', 'fuel', 'boostTarget'];
@@ -53,6 +54,8 @@ export default {
     let proj = null;       // projection of the open log
     let projKey = '';
     let dead = false;
+    let requested = 0;
+    let unavailable = false;
     const cache = app.memory.logCache || (app.memory.logCache = new Map());
 
     const tunesKey = () => { const s = app.state; return (s.current ? s.current.sha256 + '|' + s.draft.rev : '') + '|' + (s.reference ? s.reference.sha256 : ''); };
@@ -60,11 +63,16 @@ export default {
     function pickLog() {
       const logs = app.state.logs;
       const want = Number(arg) || mem.id;
+      if (mem.focus && mem.focus.added && want === mem.focus.id) { mem.id = want; return; }
       const found = logs.find((l) => l.id === want) || logs[logs.length - 1];
       mem.id = found ? found.id : 0;
     }
 
     async function load() {
+      const request = ++requested;
+      const id = mem.id;
+      const focus = mem.focus && mem.focus.id === id ? mem.focus : null;
+      unavailable = false;
       data = null;
       proj = null;
       projKey = '';
@@ -73,14 +81,21 @@ export default {
         // A log file that grew is read again by the program and stays the
         // same entry, with a new time of reading: what was fetched of it
         // before is then out of date.
-        const entry = app.state.logs.find((l) => l.id === mem.id);
-        const have = cache.get(mem.id);
-        if (!have || (entry && have.added !== entry.added)) {
-          cache.set(mem.id, await api.get('/api/log?id=' + mem.id));
+        const entry = app.state.logs.find((l) => l.id === id);
+        let result = cache.get(id);
+        if (focus?.added || !result || (entry && result.added !== entry.added)) {
+          result = await api.get('/api/log?id=' + id);
+          if (dead || request !== requested) return;
+          cache.set(id, result);
           for (const k of [...cache.keys()]) if (!app.state.logs.some((l) => l.id === k)) cache.delete(k);
         }
-        if (dead) return;
-        data = cache.get(mem.id);
+        if (focus?.added && result.added !== focus.added) {
+          unavailable = true;
+          mem.focus = null;
+          draw();
+          return;
+        }
+        data = result;
         if (!mem.measured) mem.measured = new Set(DEFAULT_MEASURED);
         if (!data.data.some((c) => mem.measured.has(chanId(c)))) {
           // a log without the usual channels: start with its first few
@@ -88,10 +103,12 @@ export default {
         }
         if (mem.measured.has('map') && !data.data.some((c) => c.key === 'map') && data.data.some((c) => c.key === 'boost')) mem.measured.add('boost');
       } catch (e) {
-        app.toast('danger', e.message);
+        if (dead || request !== requested) return;
+        if (focus?.added) unavailable = true;
+        else app.toast('danger', e.message);
       }
       draw();
-      if (mem.focus && mem.focus.id === mem.id && tp) { tp.focusAt(mem.focus.t, 8); }
+      if (focus && data && tp) tp.focusAt(focus.t, 8);
       mem.focus = null;
       loadProjection();
     }
@@ -146,6 +163,10 @@ export default {
         h('span', { class: 'chip', text: `${fmtDuration(data.duration)} · ${data.samples.toLocaleString('en-US')} samples${rate ? ' · ' + fmtSig(rate, 2) + ' per second' : ''}` }),
         h('span', { class: 'spacer' }),
         h('button', { class: 'small quiet', text: 'Close this log', on: { click: async () => { const n = await app.run(() => api.post('/api/logs/remove', { id: data.id })); if (n) { mem.id = 0; app.setState(n); } } } })));
+      head.append(oxygenPanel(data, app.state.current, async (body) => {
+        const state = await app.run(() => api.post('/api/logs/oxygen', body));
+        if (state) app.setState(state);
+      }));
       for (const w of data.warnings || []) head.append(h('div', { class: 'notice', style: { marginTop: '8px' } }, icon('warn'), h('div', { text: w })));
     }
 
@@ -198,6 +219,10 @@ export default {
 
     function draw() {
       clear(root);
+      if (unavailable) {
+        root.append(h('div', { class: 'notice' }, icon('warn'), 'The original recording for this event was closed or changed. Return to the analysis and run it again on the available logs.'));
+        return;
+      }
       if (!app.state.logs.length) {
         root.style.display = 'block';
         root.append(h('div', { class: 'empty' }, h('h2', { text: 'No log is open' }), h('p', { text: 'Open data logs recorded by projectLAMBDA on the Start page, or record one from the Live page.' }), h('button', { class: 'primary', text: 'Go to Start', on: { click: () => app.go('start') } })));
@@ -228,6 +253,7 @@ export default {
         // again, with what was added to it.
         const open = st.logs.find((l) => l.id === mem.id);
         if (data && open && open.added !== data.added) { load(); return; }
+        if (data && st.current?.sha256 !== prev?.current?.sha256) drawHead();
         if (data) loadProjection();
       },
       retheme() { if (tp) tp.draw(); },

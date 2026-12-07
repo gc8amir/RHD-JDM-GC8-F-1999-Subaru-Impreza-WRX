@@ -33,13 +33,13 @@ func TestRowsWithTheEngineNotRunningAreNotRowsWithoutAReading(t *testing.T) {
 		{"the fine knock learning reads -1.4° while the engine is off", -1.4},
 	} {
 		var b bytes.Buffer
-		b.WriteString("Time,Engine Speed (rpm),Mass Airflow (g/s),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM,Front O2 Sensor #1 (V),Manifold Absolute Pressure (kPa),Target Boost (kPa)\r\n")
+		b.WriteString("Time (s),Engine Speed (rpm),Mass Airflow (g/s),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),Ignition advance multiplier (fraction),Wideband Lambda (lambda),Lambda target (lambda),Manifold Absolute Pressure (kPa),Boost target (kPa),Atmospheric Pressure (kPa),Injector duty (%)\r\n")
 		for i := 0; i < 900; i++ {
 			if i < 300 {
-				fmt.Fprintf(&b, "%.1f,0,0.00,0,90,0,%.1f,1,0.00,100,0\r\n", float64(i)*0.1, tc.fineOff)
+				fmt.Fprintf(&b, "%.1f,0,0.00,0,90,0,%.1f,1,0.8,0.8,100,100,100,55\r\n", float64(i)*0.1, tc.fineOff)
 				continue
 			}
-			fmt.Fprintf(&b, "%.1f,%.0f,%.2f,70,90,0,0,1,0.88,160,160\r\n", float64(i)*0.1, rpm, load*rpm/60)
+			fmt.Fprintf(&b, "%.1f,%.0f,%.2f,70,90,0,0,1,0.8,0.8,190,190,100,55\r\n", float64(i)*0.1, rpm, load*rpm/60)
 		}
 		l, err := logdata.ParseCSV("drive.csv", b.Bytes(), logdata.Options{})
 		if err != nil {
@@ -48,7 +48,7 @@ func TestRowsWithTheEngineNotRunningAreNotRowsWithoutAReading(t *testing.T) {
 		if c := l.Channel(logdata.Load); c == nil || !c.Derived {
 			t.Fatalf("%s: the load of this log should be worked out from the airflow: %+v", tc.name, c)
 		}
-		p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+		p, err := Knock(cal, ref, []*logdata.Log{qualifiedKnockFixture(cal, l)}, restoring())
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

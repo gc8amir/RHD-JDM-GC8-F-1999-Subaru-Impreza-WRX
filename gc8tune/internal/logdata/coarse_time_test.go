@@ -10,8 +10,13 @@ import (
 // stamped builds a log of n rows whose time column is whatever stamp gives.
 func stamped(t *testing.T, n int, stamp func(i int) string) *Log {
 	t.Helper()
+	return stampedClock(t, "Time (s)", n, stamp)
+}
+
+func stampedClock(t *testing.T, header string, n int, stamp func(int) string) *Log {
+	t.Helper()
 	var b strings.Builder
-	b.WriteString("Time,Engine Speed (rpm),Throttle Opening Angle (%)\r\n")
+	b.WriteString(header + ",Engine Speed (rpm),Throttle Opening Angle (%)\r\n")
 	for i := 0; i < n; i++ {
 		fmt.Fprintf(&b, "%s,%d,%d\r\n", stamp(i), 2000+i, 20+i%5)
 	}
@@ -46,7 +51,7 @@ func TestTimeColumnCoarserThanTheLoggingRate(t *testing.T) {
 		{"whole seconds, 24-hour clock", func(i int) string { return fmt.Sprintf("15:30:%02d", 20+i/10) }},
 		{"milliseconds in steps of a second", func(i int) string { return fmt.Sprint(1000 * (i / 10)) }},
 	} {
-		l := stamped(t, n, tc.stamp)
+		l := stampedClock(t, "Time", n, tc.stamp)
 		if !l.TimeEstimated || coarseNote(l) == "" {
 			t.Errorf("%s: not reported (estimated %v, notes %q)", tc.name, l.TimeEstimated, l.Warnings)
 		}

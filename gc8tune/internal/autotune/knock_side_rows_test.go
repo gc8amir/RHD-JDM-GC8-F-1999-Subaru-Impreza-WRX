@@ -83,7 +83,7 @@ func TestRowsWithAKnockReadingAreNeverSetAside(t *testing.T) {
 			c[logdata.Knock] = unless(tcc.knock, c[logdata.Knock])
 			c[logdata.FineKnock] = unless(tcc.fine, c[logdata.FineKnock])
 			c[logdata.IAM] = unless(tcc.iam, c[logdata.IAM])
-			p, err := Knock(cal, ref, []*logdata.Log{handLog("drive", 600, c)}, restoring())
+			p, err := Knock(cal, ref, []*logdata.Log{knockFixtureLog("drive", 600, c)}, restoring())
 			if err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
@@ -144,7 +144,7 @@ func TestALogPlacedOnItsFirstRowOnlyRulesOutRestoringWithoutAThrottleColumnToo(t
 	lowerAll(t, f, 2, model.SparkBase)
 	cal := model.Bind(f)
 	base := cal.Table(model.SparkBase)
-	complete := handLog("complete", 600, quietCell(base))
+	complete := knockFixtureLog("complete", 600, quietCell(base))
 	firstRowOnly := func(v float64) func(i int) float64 {
 		return func(i int) float64 {
 			if i == 0 {
@@ -166,7 +166,7 @@ func TestALogPlacedOnItsFirstRowOnlyRulesOutRestoringWithoutAThrottleColumnToo(t
 			}
 			return -4.2
 		}
-		other := handLog("other drive", 600, c)
+		other := knockFixtureLog("other drive", 600, c)
 		for _, logs := range [][]*logdata.Log{{complete, other}, {other, complete}} {
 			p, err := Knock(cal, ref, logs, restoring())
 			if err != nil {
@@ -199,8 +199,14 @@ func TestTheIgnitionAnalysisStillSetsAsideTheRowsOfASecondSource(t *testing.T) {
 	cal := model.Bind(f)
 	base := cal.Table(model.SparkBase)
 	c := quietCell(base)
-	c[logdata.Lambda] = konst(0.8) // the wideband, on the commanded mixture
-	asLogged := handLog("drive", 600, c)
+	c[logdata.Lambda] = konst(.8)
+	c[logdata.RPM] = func(i int) float64 {
+		if i == 0 {
+			return 0
+		}
+		return base.Y[9]
+	}
+	asLogged := knockFixtureLog("drive", 600, c)
 	p, err := Knock(cal, ref, []*logdata.Log{asLogged}, restoring())
 	if err != nil {
 		t.Fatal(err)
@@ -224,12 +230,11 @@ func TestTheIgnitionAnalysisStillSetsAsideTheRowsOfASecondSource(t *testing.T) {
 	if q.Samples.Rejected["row without an engine channel"] != 600 || q.Samples.Total != 1200 {
 		t.Errorf("samples of the merged log: %d in all, %d set aside; wanted 1200 and 600", q.Samples.Total, q.Samples.Rejected["row without an engine channel"])
 	}
-	// The other analyses keep no row for a knock reading, and their note
-	// does not say so.
+	// Boost also keeps rows with independent knock evidence.
 	b, err := Boost(cal, []*logdata.Log{merged(asLogged, 0.04)}, DefaultBoostOptions())
 	if err == nil {
-		if note := findingText(b, "Rows without an engine channel"); strings.Contains(note, "knock") {
-			t.Errorf("the boost analysis' note on rows that were set aside speaks of knock readings: %q", note)
+		if note := findingText(b, "Rows without an engine channel"); !strings.Contains(note, "knock") {
+			t.Errorf("the boost analysis' note on rows that were set aside omits knock readings: %q", note)
 		}
 	}
 }

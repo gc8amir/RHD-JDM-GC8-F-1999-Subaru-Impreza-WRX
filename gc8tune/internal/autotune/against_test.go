@@ -18,9 +18,10 @@ import (
 // protection switched off.
 
 // driveWith is a made-up boost drive (see boostDrive) with the wastegate
-// correction, a knock retard channel that reads zero and a wideband on the
-// commanded mixture (with the load to judge it by), and with the channels in
-// more added to it. A channel given as nil is left out.
+// correction, the knock readings at rest (no retard, nothing learned, the
+// advance multiplier at 1), a wideband on the commanded mixture (with the
+// load to judge it by), the barometer and the injector duty, and with the
+// channels in more added to it. A channel given as nil is left out.
 func driveWith(name string, rs []boostRow, more map[string]func(i int) float64) *logdata.Log {
 	cols := map[string]func(i int) float64{
 		logdata.RPM:          func(i int) float64 { return rs[i].rpm },
@@ -31,9 +32,12 @@ func driveWith(name string, rs []boostRow, more map[string]func(i int) float64) 
 		logdata.WGIntegral:   func(i int) float64 { return rs[i].integ },
 		logdata.Baro:         konst(100),
 		logdata.Knock:        konst(0),
+		logdata.FineKnock:    konst(0),
+		logdata.IAM:          konst(1),
 		logdata.Load:         konst(2),
 		logdata.LambdaTarget: konst(0.8),
 		logdata.Lambda:       konst(0.8),
+		logdata.InjDuty:      konst(55),
 	}
 	for k, f := range more {
 		if f == nil {
@@ -122,8 +126,10 @@ func TestDutyIsNotRaisedWhereSomethingSpeaksAgainstIt(t *testing.T) {
 		tune  func(t *testing.T, f *tune.File)
 		// want is part of the reason the cell is held for; "" means that
 		// duty is raised. inLog names the log the reason points to. says is
-		// part of the reason of a raised cell.
+		// part of the reason of a raised cell. narrow runs the analysis
+		// with the front oxygen sensor set to count below 5000 rpm.
 		want, inLog, says string
+		narrow            bool
 	}{
 		{name: "a quiet drive"},
 		{name: "knock retard on the same rows", more: map[string]func(int) float64{logdata.Knock: konst(-4.2)}, want: "knock retard, up to 4.2°", inLog: "pull"},
@@ -133,9 +139,12 @@ func TestDutyIsNotRaisedWhereSomethingSpeaksAgainstIt(t *testing.T) {
 		{name: "the wideband leaner than commanded", more: map[string]func(int) float64{logdata.Load: konst(2), logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(1.0)}, want: "25 % leaner than commanded", inLog: "pull"},
 		{name: "the wideband on the commanded mixture", more: map[string]func(int) float64{logdata.Load: konst(2), logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(0.8)}},
 		{name: "no wideband, the front sensor lean in power mode", more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.2)}, want: "front oxygen sensor read lean", inLog: "pull"},
-		// 4000 rpm is a row the ECU reads up to 4800 rpm: below 5000 rpm the
-		// front sensor counts as a reading of the mixture.
-		{name: "no wideband, the front sensor rich in power mode", more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.85)}, says: "only the front oxygen sensor (a narrowband) read the mixture"},
+		// 4000 rpm is a row the ECU reads up to 4800 rpm. Only a wideband
+		// counts there, unless the analysis is set to let the front sensor
+		// count below 5000 rpm.
+		{name: "no wideband, the front sensor rich in power mode", more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.85)}, want: "so a wideband is asked for. The setting \"" + NarrowSetting + "\" lets these rows count", inLog: "pull"},
+		{name: "no wideband, the front sensor rich in power mode and set to count below 5000 rpm", narrow: true, more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.85)}, says: "only the front oxygen sensor (a narrowband) read the mixture"},
+		{name: "no wideband, the front sensor lean in power mode and set to count below 5000 rpm", narrow: true, more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.2)}, want: "front oxygen sensor read lean", inLog: "pull"},
 		{name: "no reading of the mixture", more: map[string]func(int) float64{logdata.Lambda: nil}, want: "rows without a reading of the mixture", inLog: "pull"},
 		{name: "a wideband reading no mixture gives", more: map[string]func(int) float64{logdata.Lambda: konst(0.2)}, want: "rows without a reading of the mixture", inLog: "pull"},
 		{name: "boost without a logged target", more: map[string]func(int) float64{logdata.BoostTarget: nil}, want: "with no logged boost target", inLog: "pull"},
@@ -175,7 +184,9 @@ func TestDutyIsNotRaisedWhereSomethingSpeaksAgainstIt(t *testing.T) {
 			if tc.other != nil {
 				logs = append(logs, tc.other)
 			}
-			p, err := Boost(cal, logs, DefaultBoostOptions())
+			opt := DefaultBoostOptions()
+			opt.NarrowbandBelow5000 = tc.narrow
+			p, err := Boost(cal, logs, opt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -264,7 +275,7 @@ func TestDutyComesDownWhateverSpeaksAgainstMore(t *testing.T) {
 func TestTimingIsNotRestoredWhereSomethingSpeaksAgainstIt(t *testing.T) {
 	const row, col = 9, 9 // 4400 rpm, 1.94 g/rev
 	_, plain := synth(t)
-	cut := plain.BoostCut(101.3)
+	cut := plain.BoostCut(100) // the barometer of quietCell
 	for _, tc := range []struct {
 		name string
 		more map[string]func(int) float64
@@ -273,22 +284,26 @@ func TestTimingIsNotRestoredWhereSomethingSpeaksAgainstIt(t *testing.T) {
 		// timing is restored. nothing is part of the "Nothing restored"
 		// finding where the whole step is off. missing says that want is a
 		// reading that is missing. says is part of the reason of a restored
-		// cell.
+		// cell. narrow runs the analysis with the front oxygen sensor set
+		// to count below 5000 rpm.
 		want, nothing, says string
-		missing             bool
+		missing, narrow     bool
 	}{
 		{name: "a quiet drive"},
 		{name: "the wideband leaner than commanded", more: map[string]func(int) float64{logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(1.0)}, want: "25 % leaner than commanded"},
 		{name: "the wideband on the commanded mixture", more: map[string]func(int) float64{logdata.LambdaTarget: konst(0.8), logdata.Lambda: konst(0.79)}},
 		{name: "no wideband, the front sensor lean in power mode", more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.2)}, want: "front oxygen sensor read lean"},
-		// 4400 rpm is a row the ECU reads up to 4800 rpm: below 5000 rpm the
-		// front sensor counts as a reading of the mixture.
-		{name: "no wideband, the front sensor rich in power mode", more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.88)}, says: "only the front oxygen sensor (a narrowband) read the mixture"},
+		// 4400 rpm is a row the ECU reads up to 4800 rpm. Only a wideband
+		// counts there, unless the analysis is set to let the front sensor
+		// count below 5000 rpm.
+		{name: "no wideband, the front sensor rich in power mode", more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.88)}, want: "so a wideband is asked for. The setting \"" + NarrowSetting + "\" lets these rows count", missing: true},
+		{name: "no wideband, the front sensor rich in power mode and set to count below 5000 rpm", narrow: true, more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.88)}, says: "only the front oxygen sensor (a narrowband) read the mixture"},
+		{name: "no wideband, the front sensor lean in power mode and set to count below 5000 rpm", narrow: true, more: map[string]func(int) float64{logdata.Lambda: nil, logdata.O2Front: konst(0.2)}, want: "front oxygen sensor read lean"},
 		{name: "no reading of the mixture", more: map[string]func(int) float64{logdata.Lambda: nil}, want: "rows without a reading of the mixture", missing: true},
 		{name: "boost without a logged target", more: map[string]func(int) float64{logdata.BoostTarget: nil}, want: "with no logged boost target", missing: true},
 		{name: "no manifold pressure", more: map[string]func(int) float64{logdata.MAP: nil}, want: "rows without a usable boost reading", missing: true},
 		{name: "boost above its target", more: map[string]func(int) float64{logdata.BoostTarget: konst(200), logdata.MAP: konst(230)}, want: "30 kPa above its target"},
-		{name: "boost on its target", more: map[string]func(int) float64{logdata.BoostTarget: konst(200), logdata.MAP: konst(201)}},
+		{name: "boost on its target", more: map[string]func(int) float64{logdata.BoostTarget: konst(200), logdata.MAP: konst(200)}},
 		{name: "boost close to the fuel cut", more: map[string]func(int) float64{logdata.BoostTarget: konst(cut - 5), logdata.MAP: konst(cut - 5)}, want: "within 5 kPa of the fuel-cut limit"},
 		{name: "knock learning switched off in the tune", tune: func(t *testing.T, f *tune.File) {
 			if _, err := f.Map("learning_enable").Set(0, 0, 0); err != nil {
@@ -312,7 +327,9 @@ func TestTimingIsNotRestoredWhereSomethingSpeaksAgainstIt(t *testing.T) {
 					cols[k] = fn
 				}
 			}
-			p, err := Knock(cal, ref, []*logdata.Log{handLog("drive", 600, cols)}, restoring())
+			opt := restoring()
+			opt.NarrowbandBelow5000 = tc.narrow
+			p, err := Knock(cal, ref, []*logdata.Log{handLog("drive", 600, cols)}, opt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -568,15 +585,27 @@ func TestCellsTheECUReadsFrom5000RPM(t *testing.T) {
 // oxygen sensor reading the mixture, neither more duty nor more timing is
 // suggested, and the held change says why. With a wideband both are.
 func TestOnlyAWidebandCountsFrom5000RPM(t *testing.T) {
-	const narrow = "only the front oxygen sensor (a narrowband) read the mixture, on a cell the ECU reads at 5000 rpm or more"
 	for _, wideband := range []bool{false, true} {
+		// The setting that lets the front sensor count below 5000 rpm
+		// changes nothing from 5000 rpm on.
+		for _, setting := range []bool{false, true} {
+			onlyAWidebandCountsFrom5000RPM(t, wideband, setting)
+		}
+	}
+}
+
+func onlyAWidebandCountsFrom5000RPM(t *testing.T, wideband, setting bool) {
+	const narrow = "only the front oxygen sensor (a narrowband) read the mixture, on a cell the ECU reads at 5000 rpm or more"
+	{
 		more := map[string]func(int) float64{logdata.O2Front: konst(0.85)}
 		if !wideband {
 			more[logdata.Lambda] = nil
 		}
 
 		_, cal := synth(t)
-		p, err := Boost(cal, []*logdata.Log{driveWith("pull", steady(cal, 60, 4800, 0, 5), more)}, DefaultBoostOptions())
+		bo := DefaultBoostOptions()
+		bo.NarrowbandBelow5000 = setting
+		p, err := Boost(cal, []*logdata.Log{driveWith("pull", steady(cal, 60, 4800, 0, 5), more)}, bo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -608,7 +637,9 @@ func TestOnlyAWidebandCountsFrom5000RPM(t *testing.T) {
 		if !wideband {
 			delete(cols, logdata.Lambda)
 		}
-		k, err := Knock(kc, ref, []*logdata.Log{handLog("drive", 600, cols)}, restoring())
+		ko := restoring()
+		ko.NarrowbandBelow5000 = setting
+		k, err := Knock(kc, ref, []*logdata.Log{handLog("drive", 600, cols)}, ko)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -32,7 +32,7 @@ func sparseWidebandPull(t *testing.T, cal *model.Cal, every int, nb float64) (*l
 	const cell, nClosed, nOpen = 38, 300, 60
 	volts := cal.Table(model.MAFScale).X[cell]
 	var b bytes.Buffer
-	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),Lambda target,AEM Lambda Ratio,Front O2 Sensor (V)\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),Lambda target,AEM Lambda Ratio (lambda),Front O2 Sensor (V)\r\n")
 	for i := 0; i < nClosed+nOpen; i++ {
 		rpm, load, tps, stft, target, lam, o2 := 4400.0, 0.9, 22.0, -6+0.5*math.Sin(float64(i)), 1.0, 1.0, 0.5
 		if i >= nClosed {
@@ -48,6 +48,7 @@ func sparseWidebandPull(t *testing.T, cal *model.Cal, every int, nb float64) (*l
 	if err != nil {
 		t.Fatal(err)
 	}
+	l = knownMixtureSource(cal, nominalMixtureProtection(l), DefaultFuelOptions().WidebandDelay)
 	if len(l.Warnings) != 0 {
 		t.Fatalf("notes on the log: %q", l.Warnings)
 	}
@@ -169,7 +170,7 @@ func TestPullLogWithoutFuelTrimsKeepsItsWideband(t *testing.T) {
 			cols[logdata.STFT] = konst(0)
 			cols[logdata.LTFT] = konst(0)
 		}
-		return handLog("pull", 60, cols)
+		return nominalMixtureLog("pull", 60, cols)
 	}
 	run := func(withTrims bool) (*Proposal, float64) {
 		p, err := MAF(cal, []*logdata.Log{cruise, pull(withTrims)}, DefaultMAFOptions())
@@ -235,7 +236,7 @@ func quickPull(cal *model.Cal, pullSecs, lam float64) *logdata.Log {
 			return otherwise
 		}
 	}
-	return handLog("drive", nCruise+nPull+50, map[string]func(int) float64{
+	return nominalMixtureLog("drive", nCruise+nPull+50, map[string]func(int) float64{
 		logdata.MAFVolts: volts,
 		logdata.MAF:      func(i int) float64 { return cal.Airflow(volts(i)) },
 		logdata.Load:     func(i int) float64 { return cal.Airflow(volts(i)) * 60 / rpm(i) },
@@ -251,7 +252,15 @@ func quickPull(cal *model.Cal, pullSecs, lam float64) *logdata.Log {
 		logdata.LTFT:         konst(0),
 		logdata.LambdaTarget: either(0.80, 1),
 		logdata.Lambda:       either(lam, 1),
-		logdata.O2Front:      either(0.2, 0.5),
+		logdata.O2Front: func(i int) float64 {
+			if !pull(i) {
+				return .5
+			}
+			if lam <= .8 {
+				return .85
+			}
+			return .2
+		},
 	})
 }
 
@@ -445,7 +454,7 @@ func boostWithoutTarget(t *testing.T, cal *model.Cal, tps float64) (*logdata.Log
 	const cell, nClosed, nBoost = 38, 300, 60
 	volts := cal.Table(model.MAFScale).X[cell]
 	var b bytes.Buffer
-	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),AEM Lambda Ratio,Front O2 Sensor (V)\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),AEM Lambda Ratio (lambda),Front O2 Sensor (V)\r\n")
 	for i := 0; i < nClosed+nBoost; i++ {
 		rpm, load, th, stft, lam, o2 := 4400.0, 0.9, 22.0, -6+0.5*math.Sin(float64(i)), 1.0, 0.5
 		if i >= nClosed {
@@ -457,6 +466,7 @@ func boostWithoutTarget(t *testing.T, cal *model.Cal, tps float64) (*logdata.Log
 	if err != nil {
 		t.Fatal(err)
 	}
+	l = knownMixtureSource(cal, nominalMixtureProtection(l), DefaultFuelOptions().WidebandDelay)
 	if len(l.Warnings) != 0 {
 		t.Fatalf("notes on the log: %q", l.Warnings)
 	}
@@ -536,7 +546,7 @@ func leanNarrowBandPull(t *testing.T, cal *model.Cal, wideband bool) *logdata.Lo
 	var b bytes.Buffer
 	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),Front O2 Sensor (V)")
 	if wideband {
-		b.WriteString(",AEM Lambda Ratio")
+		b.WriteString(",AEM Lambda Ratio (lambda)")
 	}
 	b.WriteString("\r\n")
 	for i := 0; i < 360; i++ {
@@ -554,6 +564,7 @@ func leanNarrowBandPull(t *testing.T, cal *model.Cal, wideband bool) *logdata.Lo
 	if err != nil {
 		t.Fatal(err)
 	}
+	l = knownMixtureSource(cal, nominalMixtureProtection(l), DefaultFuelOptions().WidebandDelay)
 	if len(l.Warnings) != 0 {
 		t.Fatalf("notes on the log: %q", l.Warnings)
 	}
@@ -601,7 +612,7 @@ func oneLeanReadingPull(t *testing.T, cal *model.Cal, lean int) (*logdata.Log, i
 	const cell, nClosed, nOpen = 38, 300, 60
 	volts := cal.Table(model.MAFScale).X[cell]
 	var b bytes.Buffer
-	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),Lambda target,AEM Lambda Ratio\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Mass Airflow Sensor Voltage (V),A/F Correction #1 (%),A/F Learning #1 (%),Lambda target,AEM Lambda Ratio (lambda)\r\n")
 	for i := 0; i < nClosed+nOpen; i++ {
 		rpm, load, tps, stft, target, lam := 4400.0, 0.9, 22.0, -6+0.5*math.Sin(float64(i)), 1.0, 1.0
 		if i >= nClosed {
@@ -616,6 +627,7 @@ func oneLeanReadingPull(t *testing.T, cal *model.Cal, lean int) (*logdata.Log, i
 	if err != nil {
 		t.Fatal(err)
 	}
+	l = knownMixtureSource(cal, nominalMixtureProtection(l), DefaultFuelOptions().WidebandDelay)
 	if len(l.Warnings) != 0 {
 		t.Fatalf("notes on the log: %q", l.Warnings)
 	}

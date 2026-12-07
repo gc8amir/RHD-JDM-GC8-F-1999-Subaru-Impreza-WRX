@@ -168,7 +168,7 @@ func converter(key, units string) (conv conversion, note string, ok bool) {
 			return scale(1.609344), "mph→km/h", true
 		}
 		return nil, "", false
-	case Lambda, LambdaTarget:
+	case Lambda, ControllerLambda, UnspecifiedLambda, FrontLambda, DiagnosticLambda, LambdaTarget:
 		switch {
 		case any("λ", "lambda", "la", ""):
 			return identity, "", true
@@ -192,11 +192,15 @@ func converter(key, units string) (conv conversion, note string, ok bool) {
 		}
 		return nil, "", false
 	case IAM:
-		// Reported either as a 0..1 multiplier or as a percentage.
-		if any("%") {
+		switch {
+		case any("%"):
 			return scale(0.01), "%→fraction", true
+		case any("0..16", "0-16", "0–16", "0to16"):
+			return scale(1.0 / 16), "0..16→fraction", true
+		case any("fraction", "multiplier", "0..1", "0-1", "0–1", "0to1", "", "raw", "count", "counts", "estimate"):
+			return identity, "", true
 		}
-		return identity, "", true
+		return nil, "", false
 	case InjPW:
 		switch {
 		case any("ms", "msec", ""):
@@ -215,7 +219,7 @@ func converter(key, units string) (conv conversion, note string, ok bool) {
 			return identity, "", true
 		}
 		return nil, "", false
-	case MAFVolts, O2Front, Battery:
+	case MAFVolts, O2Front, FrontControllerVolts, Battery:
 		switch {
 		case any("v", "volts", "volt", ""):
 			return identity, "", true

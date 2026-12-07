@@ -334,3 +334,50 @@ func TestEngineRowsKeepsARowThatHoldsANamedReading(t *testing.T) {
 		t.Errorf("a log without an engine column was not returned as it is: %d rows left of %d", e.Len(), n)
 	}
 }
+
+func TestWidebandEvidenceNeedsADatedBracket(t *testing.T) {
+	l := &Log{Time: []float64{0, .2, .4, 2, 2.1}, Gap: []bool{false, false, false, false, true}}
+	l.Add(&Channel{Key: Lambda, Data: []float64{.8, .85, .9, .7, .72}})
+	value, _, _, safe := l.WidebandEvidence(.1)
+	if math.Abs(value[0]-.825) > 1e-8 || safe[0] != .85 {
+		t.Fatalf("close bracket: %v, worst %v", value[0], safe[0])
+	}
+	for _, i := range []int{2, 3, 4} {
+		if !math.IsNaN(value[i]) || !math.IsNaN(safe[i]) {
+			t.Errorf("row %d, sparsity, pause or endpoint produced value %v, validation %v", i, value[i], safe[i])
+		}
+	}
+	value, _, _, safe = l.WidebandEvidence(0)
+	if value[4] != .72 || safe[4] != .72 {
+		t.Fatal("direct reading after pause rejected")
+	}
+}
+
+func TestInvalidRichEndpointCannotQualifyAnOtherwisePlausiblePair(t *testing.T) {
+	l := &Log{Time: []float64{0, 0.1}, Gap: []bool{false, false}}
+	l.Add(&Channel{Key: Lambda, Data: []float64{.2, .75}})
+	v, lo, hi, qualified := l.WidebandEvidence(.05)
+	if !math.IsNaN(v[0]) || !math.IsNaN(qualified[0]) || lo[0] != .2 || hi[0] != .75 {
+		t.Fatalf("invalid %.2f/%.2f bracket used as %v, qualifies %v", lo[0], hi[0], v[0], qualified[0])
+	}
+}
+
+func TestConflictingCoTimedWidebandCannotClearTheCell(t *testing.T) {
+	l := &Log{Time: []float64{0, .1, .1, .2}, Gap: []bool{false, false, false, false}}
+	l.Add(&Channel{Key: Lambda, Data: []float64{.75, .75, .85, .75}})
+	v, _, _, q := l.WidebandEvidence(0)
+	for _, i := range []int{1, 2} {
+		if !math.IsNaN(q[i]) || !math.IsNaN(v[i]) {
+			t.Fatalf("conflicting readings accepted at row %d", i)
+		}
+	}
+	_, _, _, q = l.WidebandEvidence(.05)
+	if !math.IsNaN(q[0]) || !math.IsNaN(q[2]) {
+		t.Fatal("brackets touching conflicting evidence still accepted")
+	}
+	l.Get(Lambda)[2] = math.NaN()
+	_, _, _, q = l.WidebandEvidence(0)
+	if q[1] != .75 || q[2] != .75 {
+		t.Fatalf("a co-timed ECU row with no sensor reading must not invalidate the controller reading: %v", q)
+	}
+}

@@ -246,6 +246,9 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if err := s.locked(); err != nil {
 		return nil, err
 	}
+	if why := s.staleOxygenEdit(); why != "" {
+		return nil, errors.New(why)
+	}
 	changes := s.netChanges()
 	if len(changes) == 0 {
 		return nil, errors.New("the draft is identical to the current tune; there is nothing to write")
@@ -328,15 +331,23 @@ func (sv *Server) writeDraft(req writeRequest) (*writeResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the written file failed verification and %s: %w", setAside(part, path+".REJECTED"), err)
 	}
-	if err := publish(part, path); err != nil {
-		return nil, fmt.Errorf("the draft was written and verified but could not be given its name, and %s: %w", setAside(part, ""), err)
-	}
 	data := out.Bytes()
 	wd := writtenDraft{Path: path, SHA: sha(data), Time: now, Cells: len(changes), data: data}
+	for _, edit := range s.undo {
+		wd.sources = append(wd.sources, edit.From...)
+	}
 	wd.Report = reportPath
 	report := s.changeReport(name, wd, req.Note, verified, findings, commentsEdited)
+	// Publish the report first so an export is never visible without the
+	// evidence used to accept it. A competing writer may own either name.
 	if err := writeNewFile(wd.Report, []byte(report)); err != nil {
-		wd.Report = ""
+		return nil, fmt.Errorf("could not save the change report; the unpublished tune %s: %w", setAside(part, ""), err)
+	}
+	if err := publish(part, path); err != nil {
+		if cleanup := os.Remove(wd.Report); cleanup != nil {
+			return nil, fmt.Errorf("could not publish the tune (%w); the working file %s; the unused change report remains at %s (%v)", err, setAside(part, ""), wd.Report, cleanup)
+		}
+		return nil, fmt.Errorf("could not publish the verified tune; the working file %s: %w", setAside(part, ""), err)
 	}
 	s.written = append(s.written, wd)
 	return &writeResult{Draft: wd, Verified: verified, Checklist: Checklist, Findings: findings}, nil
@@ -393,7 +404,11 @@ func writeNewFile(path string, data []byte) error {
 		os.Remove(path)
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func mdEscape(s string) string {
@@ -471,6 +486,15 @@ func (s *session) changeReport(name string, wd writtenDraft, note string, verifi
 	}
 	for i, g := range s.undo {
 		fmt.Fprintf(&b, "%d. %s — %s (%d cells)\n", i+1, g.Time.Format("15:04:05"), mdEscape(g.Label), len(g.Cells))
+		for _, drive := range g.From {
+			fmt.Fprintf(&b, "   - %s, recording SHA-256 `%s`", mdEscape(drive.Name), drive.SHA)
+			if src := drive.Oxygen; src != nil {
+				fmt.Fprintf(&b, "; operator-verified %s (%s), controller/input %s, calibration %s, installed tune `%s` (%s), timing %s (%.3g s)", mdEscape(src.Column), mdEscape(src.Units), mdEscape(src.Controller), mdEscape(src.Calibration), src.TuneSHA, mdEscape(src.Installation), mdEscape(src.Timing), src.Delay)
+			} else {
+				b.WriteString("; no operator-verified wideband association")
+			}
+			b.WriteByte('\n')
+		}
 	}
 	b.WriteString("\nSteps that were undone are not listed. The table above is the net result.\n\n")
 	b.WriteString("## Verified when writing\n\n")

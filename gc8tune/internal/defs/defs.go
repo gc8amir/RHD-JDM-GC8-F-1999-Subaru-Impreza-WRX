@@ -418,8 +418,9 @@ const (
 
 // Kinds of issue that callers treat as a group.
 const (
-	NoDefinition = "no-definition" // the file holds a map this tool has no definition for
-	NotInFile    = "not-in-file"   // a defined map is absent from the file
+	ShapeMismatch = "shape-mismatch" // a defined table has different dimensions
+	NoDefinition  = "no-definition"  // the file holds a map this tool has no definition for
+	NotInFile     = "not-in-file"    // a defined map is absent from the file
 )
 
 // Issue is one finding from checking a tune against the definitions.
@@ -473,6 +474,7 @@ func (s *Set) Check(t *tune.File) *Report {
 		ok := true
 		if tm.Rows() != d.Rows() || tm.Cols() != d.Cols() {
 			add(Warn, tm.ID, "size is %d×%d but %d×%d is expected", tm.Rows(), tm.Cols(), d.Rows(), d.Cols())
+			r.Issues[len(r.Issues)-1].Kind = ShapeMismatch
 			ok = false
 		}
 		if tm.Units != d.Units {

@@ -187,7 +187,7 @@ func pullAtOnePoint(cal *model.Cal, lam func(k int) float64, change func(cols ma
 	if change != nil {
 		change(cols)
 	}
-	return handLog("pull", pullStart+pullRows+30, cols), cell
+	return nominalMixtureLog("pull", pullStart+pullRows+30, cols), cell
 }
 
 func cellChange(cal *model.Cal, p *Proposal, cell int) float64 {
@@ -498,7 +498,7 @@ func TestFuelStaysInWhereTheWidebandDataIsIncomplete(t *testing.T) {
 		if change != nil {
 			change(cols)
 		}
-		return handLog("rich", 300, cols)
+		return nominalMixtureLog("rich", 300, cols)
 	}
 	run := func(logs ...*logdata.Log) (*Proposal, float64) {
 		t.Helper()

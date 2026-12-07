@@ -146,9 +146,9 @@ func TestRowsThatShareATimeBeforeAHoleInTheClockRestoreNothing(t *testing.T) {
 	base := cal.Table(model.SparkBase)
 	const ra, ca, rb, cb = 5, 4, 12, 12
 	var b bytes.Buffer
-	b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+	b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),Ignition advance multiplier (fraction),Wideband Lambda (lambda),Lambda target (lambda),Manifold Absolute Pressure (kPa),Boost target (kPa),Atmospheric Pressure (kPa),Injector duty (%)\r\n")
 	row := func(stamp int, r, c int) {
-		fmt.Fprintf(&b, "%d,%.0f,%.3f,40,90,0,0,1\r\n", stamp, base.Y[r], base.X[c])
+		fmt.Fprintf(&b, "%d,%.0f,%.3f,40,90,0,0,1,0.8,0.8,160,160,100,55\r\n", stamp, base.Y[r], base.X[c])
 	}
 	for s := 0; s < 300; s++ { // one row a second
 		row(s, ra, ca)
@@ -167,7 +167,7 @@ func TestRowsThatShareATimeBeforeAHoleInTheClockRestoreNothing(t *testing.T) {
 	if !l.TimeEstimated && last-first >= 1 {
 		t.Errorf("the clock shows 300 s on ten rows in the middle of the recording; they are laid out from %.1f to %.1f s, %.1f s apart, and the log is not marked as having estimated times (notes %q)", first, last, l.Time[301]-l.Time[300], l.Warnings)
 	}
-	p, err := Knock(cal, ref, []*logdata.Log{l}, restoring())
+	p, err := Knock(cal, ref, []*logdata.Log{qualifiedKnockFixture(cal, l)}, restoring())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,9 +212,9 @@ func TestLastRowOfALogCountsForNoMoreThanTheRowsNextToIt(t *testing.T) {
 		{"a clock in milliseconds", func(sec, part int) string { return fmt.Sprintf("%d.%d00", sec, part) }},
 	} {
 		var b bytes.Buffer
-		b.WriteString("Time,Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),IAM\r\n")
+		b.WriteString("Time (s),Engine Speed (rpm),Engine Load (g/rev),Throttle Opening Angle (%),Coolant Temperature (C),Feedback Knock Correction (deg),Fine Learning Knock Correction (deg),Ignition advance multiplier (fraction),Wideband Lambda (lambda),Lambda target (lambda),Manifold Absolute Pressure (kPa),Boost target (kPa),Atmospheric Pressure (kPa),Injector duty (%)\r\n")
 		row := func(sec, part, r, c int) {
-			fmt.Fprintf(&b, "%s,%.0f,%.3f,40,90,0,0,1\r\n", tc.stamp(sec, part), base.Y[r], base.X[c])
+			fmt.Fprintf(&b, "%s,%.0f,%.3f,40,90,0,0,1,0.8,0.8,160,160,100,55\r\n", tc.stamp(sec, part), base.Y[r], base.X[c])
 		}
 		for s := 0; s < 600; s++ { // one row a second
 			row(s, 0, ra, ca)
@@ -239,7 +239,7 @@ func TestLastRowOfALogCountsForNoMoreThanTheRowsNextToIt(t *testing.T) {
 		}
 		n := l.Len()
 		opt := restoring()
-		p, err := Knock(cal, ref, []*logdata.Log{l}, opt)
+		p, err := Knock(cal, ref, []*logdata.Log{qualifiedKnockFixture(cal, l)}, opt)
 		if err != nil {
 			t.Fatal(err)
 		}

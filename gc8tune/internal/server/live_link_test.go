@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/ssm"
 )
 
@@ -270,7 +271,16 @@ func TestFaultOnTheLinkKeepsTheRecording(t *testing.T) {
 	if !strings.Contains(st.Error, "internal error") {
 		t.Errorf("status after the fault: %+v", st)
 	}
-	st = waitLink(t, a, "the recording to be put away", func(s linkStatus) bool { return !s.Recording })
+	// Capture stops before the log is opened and the file is published.
+	// The completion record appears only after both operations finish.
+	var out outcomeStatus
+	if !within(15*time.Second, func() bool {
+		out = outcomeStatus{}
+		a.must("GET", "/api/live/status", nil, &out)
+		return !out.Recording && out.LastRecording != nil
+	}) {
+		t.Errorf("the recording outcome was not published: %+v", out)
+	}
 	if n := book.stillOpen(); n != 0 {
 		t.Errorf("%d ports still open after the fault", n)
 	}
@@ -282,10 +292,14 @@ func TestFaultOnTheLinkKeepsTheRecording(t *testing.T) {
 	}
 	// The status says what became of the recording: no answer to a request
 	// could.
-	var out outcomeStatus
-	a.must("GET", "/api/live/status", nil, &out)
-	if out.LastRecording == nil || len(files) != 1 || out.LastRecording.Saved != files[0] || out.LastRecording.Samples < 1 {
+	if out.LastRecording == nil || len(files) != 1 || out.LastRecording.Saved != files[0] || out.LastRecording.Samples < 2 {
 		t.Errorf("outcome of the recording after the fault: %+v, files %v", out.LastRecording, files)
+	} else if data, err := os.ReadFile(files[0]); err != nil {
+		t.Errorf("read published recording: %v", err)
+	} else if saved, err := logdata.ParseCSV(filepath.Base(files[0]), data, logdata.Options{}); err != nil {
+		t.Errorf("reopen published recording: %v", err)
+	} else if saved.Len() != out.LastRecording.Samples {
+		t.Errorf("on disk: %d readings, completed recording: %d", saved.Len(), out.LastRecording.Samples)
 	}
 	// The program still answers and the link can be used again.
 	book.mu.Lock()
