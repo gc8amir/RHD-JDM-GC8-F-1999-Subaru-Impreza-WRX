@@ -188,6 +188,12 @@ type outage struct {
 	From, To float64 // seconds from the start of the recording
 	Row      int     // the first reading after it
 	Port     string  // the port the link came back on, when another than before
+	LostOn   string  // the port the link was on when it was lost
+}
+
+// ports is what the saved recording says of the ports of o.
+func (o outage) ports() logdata.PortChange {
+	return logdata.PortChange{LostOn: o.LostOn, BackOn: o.Port}
 }
 
 func unixMS(t time.Time) int64 { return t.UnixNano() / int64(time.Millisecond) }
@@ -330,6 +336,7 @@ func (sv *Server) loseLocked(why string) *holding {
 	// as lost: one that was on its way out of a port found stuck.
 	if l.rec != nil && l.rec.lostAt.IsZero() {
 		l.rec.lostAt = now
+		l.rec.lostOn = l.cur.req.Port
 	}
 	if l.hold != nil {
 		return l.hold
@@ -461,8 +468,8 @@ func (r *recording) resumeAt(now time.Time) bool {
 	if r.lostAt.IsZero() {
 		return false
 	}
-	r.outages = append(r.outages, outage{From: r.lostAt.Sub(r.start).Seconds(), To: now.Sub(r.start).Seconds(), Row: r.samples(), Port: r.backOn})
-	r.lostAt, r.backOn = time.Time{}, ""
+	r.outages = append(r.outages, outage{From: r.lostAt.Sub(r.start).Seconds(), To: now.Sub(r.start).Seconds(), Row: r.samples(), Port: r.backOn, LostOn: r.lostOn})
+	r.lostAt, r.lostOn, r.backOn = time.Time{}, "", ""
 	return true
 }
 

@@ -128,7 +128,10 @@ func newCaptureSpoolWithDetails(root string, start time.Time, params []ssm.Param
 }
 
 // append writes one complete reading, including separate scan and link markers.
-func (s *captureSpool) append(stamp float64, vals []float64, missed, linkLost bool) error {
+// Where it is the first reading after a lost link that came back on another
+// port than the one it was lost on (ports), the line that says so
+// (logdata.LinkPortsLine) goes before it, in the same write.
+func (s *captureSpool) append(stamp float64, vals []float64, missed, linkLost bool, ports logdata.PortChange) error {
 	width := len(vals) + 2
 	if s.gapColumn {
 		width++
@@ -136,7 +139,11 @@ func (s *captureSpool) append(stamp float64, vals []float64, missed, linkLost bo
 	if width != s.columns {
 		return errors.New("scan has a different channel count")
 	}
-	b := strconv.AppendFloat(s.row[:0], stamp, 'f', 3, 64)
+	b := s.row[:0]
+	if linkLost && s.gapColumn && s.rows > 0 && ports.Changed() {
+		b = append(b, logdata.LinkPortsLine(ports)...)
+	}
+	b = strconv.AppendFloat(b, stamp, 'f', 3, 64)
 	for _, v := range vals {
 		b = append(b, ',')
 		if !math.IsNaN(v) {
@@ -330,12 +337,17 @@ func (sv *Server) finishCapture(s *captureSpool, warn string) (*logEntry, string
 // only removable fragment is the unterminated tail of an interrupted write.
 func (s *captureSpool) inspect() error {
 	r := bufio.NewReaderSize(s.file, 128<<10) // bounded by one native numeric scan
-	_, columns, size, err := logdata.ReadRecordingHeading(r)
+	_, headings, size, err := logdata.ReadRecordingHeading(r)
 	if err != nil {
 		return err
 	}
-	s.columns, s.size = columns, size
+	s.columns, s.size = len(headings), size
+	s.gapColumn = headings[len(headings)-1] == logdata.GapColumn
 	var previous float64
+	// ports is the length of a line that says on which ports a lost link was
+	// lost and came back (logdata.LinkPortsLine), until the reading after
+	// it: the two were written together and count together.
+	ports := 0
 	for {
 		line, err := r.ReadSlice('\n')
 		if err == io.EOF {
@@ -344,9 +356,19 @@ func (s *captureSpool) inspect() error {
 		if err != nil {
 			return err
 		}
+		if _, ok := logdata.LinkPorts(line); ok {
+			if !s.gapColumn || s.rows == 0 || ports > 0 {
+				return fmt.Errorf("a line on the ports of a lost link where there can be none, after scan %d", s.rows)
+			}
+			ports = len(line)
+			continue
+		}
 		fields := bytes.Split(bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r")), []byte(","))
 		if len(fields) != s.columns || len(fields[0]) == 0 {
 			return fmt.Errorf("invalid width or missing time on scan %d", s.rows+1)
+		}
+		if ports > 0 && string(fields[len(fields)-1]) != "1" {
+			return fmt.Errorf("a line on the ports of a lost link before scan %d, which follows no lost link", s.rows+1)
 		}
 		for i, f := range fields {
 			if len(f) == 0 {
@@ -364,7 +386,8 @@ func (s *captureSpool) inspect() error {
 			}
 		}
 		s.rows++
-		s.size += int64(len(line))
+		s.size += int64(ports + len(line))
+		ports = 0
 	}
 }
 

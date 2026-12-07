@@ -282,9 +282,10 @@ type recording struct {
 	missedRows map[int]bool
 	lostAt     time.Time
 	outages    []outage
-	// backOn is the port the link came back on after it was lost, when
-	// that is another than the one it was lost on, until the first
-	// reading after it (see resumeAt).
+	// lostOn is the port the link was on when it was lost, and backOn the
+	// port it came back on, where that is another than the port it was on
+	// before; both until the first reading after it (see resumeAt).
+	lostOn string
 	backOn string
 	spool  *captureSpool // real link recordings append directly to disk
 }
@@ -1452,7 +1453,11 @@ func (r *recording) addScan(at time.Time, vals []float64) bool {
 	stamp := at.Sub(r.start).Seconds()
 	if r.spool != nil {
 		if r.spool.fault == nil {
-			r.spool.fault = r.spool.append(stamp, vals, missed, linkLost)
+			var ports logdata.PortChange
+			if linkLost {
+				ports = r.outages[len(r.outages)-1].ports()
+			}
+			r.spool.fault = r.spool.append(stamp, vals, missed, linkLost, ports)
 			return r.spool.fault != nil
 		}
 		return false
@@ -1489,6 +1494,12 @@ func recordingLog(r *recording, name string) ([]byte, error) {
 		if o.Row > 0 && o.Row < len(r.t) {
 			lg.LinkLosses[o.Row] = true
 			lg.Gap[o.Row] = true
+			if c := o.ports(); c.Changed() {
+				if lg.PortChanges == nil {
+					lg.PortChanges = make(map[int]logdata.PortChange)
+				}
+				lg.PortChanges[o.Row] = c
+			}
 		}
 	}
 	for i, ch := range lg.Channels {
@@ -1606,15 +1617,17 @@ func (sv *Server) endRecording(r *recording) (*logEntry, string, string, error) 
 		}
 		r.spool = s
 		after := map[int]bool{}
+		ports := map[int]logdata.PortChange{}
 		for _, o := range r.outages {
 			after[o.Row] = true
+			ports[o.Row] = o.ports()
 		}
 		row := make([]float64, len(r.params))
 		for i, stamp := range r.t {
 			for j := range row {
 				row[j] = r.cols[j][i]
 			}
-			if err := s.append(stamp, row, r.missedRows[i], i > 0 && after[i]); err != nil {
+			if err := s.append(stamp, row, r.missedRows[i], i > 0 && after[i], ports[i]); err != nil {
 				s.fault = err
 				break
 			}

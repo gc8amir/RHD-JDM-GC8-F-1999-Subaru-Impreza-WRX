@@ -289,14 +289,24 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	// on its first line, is line r of it: the way the clock exclusion list
 	// counts rows.
 	aligned := hdr == 0
+	// ports holds, by row, what a line of this tool's own layout before the
+	// row says of the ports of a lost link (LinkPortsLine); pending is what
+	// such a line said of the row that comes next.
+	var ports map[int]PortChange
+	var pending PortChange
 	for i := first; i < len(lines); i++ {
 		ln := lines[i]
+		if c, ok := linkPortsOf(ln); ok {
+			pending = c
+			continue
+		}
 		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue
 		}
 		f, ok := rowFields(ln, delim, ncol)
 		if !ok {
 			skipped++
+			pending = PortChange{}
 			continue
 		}
 		if rows >= maxRows {
@@ -315,6 +325,13 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 		if i != rows+1 {
 			aligned = false
+		}
+		if pending.Changed() {
+			if ports == nil {
+				ports = make(map[int]PortChange)
+			}
+			ports[rows] = pending
+			pending = PortChange{}
 		}
 		rows++
 	}
@@ -374,6 +391,26 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		return marks
 	}
 	l.LinkLosses = readMarks(gcol, GapColumn)
+	// What the file says of the ports of a lost link is kept with the row
+	// after it where the column marks that row, and said. Before any other
+	// row it says nothing.
+	var changed []int
+	for row := range ports {
+		if l.LinkLosses[row] {
+			changed = append(changed, row)
+		}
+	}
+	if len(changed) > 0 {
+		sort.Ints(changed)
+		l.PortChanges = make(map[int]PortChange, len(changed))
+		parts := make([]string, len(changed))
+		for k, row := range changed {
+			c := ports[row]
+			l.PortChanges[row] = c
+			parts[k] = fmt.Sprintf("lost on %s and back on %s before the reading at %.1f s", c.LostOn, c.BackOn, l.Time[row])
+		}
+		l.Warnings = append(l.Warnings, fmt.Sprintf("at %d of the places the column %q marks, the file says that the link came back on another port than the one it was lost on: %s", len(changed), GapColumn, strings.Join(parts, "; ")))
+	}
 	l.MissedScans = readMarks(mcol, MissedScanColumn)
 	if plainGapCol >= 0 {
 		for i := 1; i < rows; i++ {
@@ -1976,6 +2013,65 @@ func minOf(v []float64) float64 {
 // is next to the logging rate.
 const GapColumn = "Link lost before this row"
 
+// PortChange is what this tool's own CSV layout says of a stretch without
+// readings where the link to the logger was lost on one port and came
+// back on another: the line LinkPortsLine, before the first row after it.
+// Nothing else of the device is written.
+type PortChange struct {
+	LostOn string `json:"lostOn"`
+	BackOn string `json:"backOn"`
+}
+
+// Changed reports whether c names two ports, and two different ones: only
+// then is the line written, or read.
+func (c PortChange) Changed() bool {
+	return c.LostOn != "" && c.BackOn != "" && !strings.EqualFold(c.LostOn, c.BackOn)
+}
+
+const (
+	linkPortsPrefix = "# gc8tune link lost on "
+	linkPortsBack   = ", back on "
+)
+
+// LinkPortsLine is the line that says c, with its line end. Each port is
+// quoted as Go quotes a string.
+func LinkPortsLine(c PortChange) string {
+	return linkPortsPrefix + strconv.Quote(c.LostOn) + linkPortsBack + strconv.Quote(c.BackOn) + "\r\n"
+}
+
+// LinkPorts reads such a line, with or without its line end. ok is false
+// for any other line, and for one whose ports Changed does not take.
+func LinkPorts(line []byte) (PortChange, bool) {
+	if len(line) < len(linkPortsPrefix) || string(line[:len(linkPortsPrefix)]) != linkPortsPrefix {
+		return PortChange{}, false
+	}
+	return linkPortsOf(string(line))
+}
+
+func linkPortsOf(line string) (PortChange, bool) {
+	rest, found := strings.CutPrefix(line, linkPortsPrefix)
+	if !found {
+		return PortChange{}, false
+	}
+	rest = strings.TrimSuffix(strings.TrimSuffix(rest, "\n"), "\r")
+	lost, err := strconv.QuotedPrefix(rest)
+	if err != nil || lost[0] != '"' {
+		return PortChange{}, false
+	}
+	back, found := strings.CutPrefix(rest[len(lost):], linkPortsBack)
+	if !found || !strings.HasPrefix(back, `"`) {
+		return PortChange{}, false
+	}
+	var c PortChange
+	if c.LostOn, err = strconv.Unquote(lost); err != nil {
+		return PortChange{}, false
+	}
+	if c.BackOn, err = strconv.Unquote(back); err != nil || !c.Changed() {
+		return PortChange{}, false
+	}
+	return c, true
+}
+
 // MissedScanColumn marks the first complete row after one or more failed
 // scans. A later success on the same open link can carry this marker.
 const MissedScanColumn = "Scan missed before this row"
@@ -1987,6 +2083,8 @@ const BoundaryColumn = "Gap before this row"
 
 // WriteCSV writes a log in this tool's own CSV layout: a "Time (s)" column
 // followed by one column per channel and any saved scan or link markers.
+// Before a row of LinkLosses with a PortChanges entry goes the line that
+// says on which ports that link was lost and came back (LinkPortsLine).
 func WriteCSV(w io.Writer, l *Log) error {
 	bw := bufio.NewWriter(w)
 	otherGaps := false
@@ -1999,6 +2097,9 @@ func WriteCSV(w io.Writer, l *Log) error {
 	chans := writeCSVHeading(bw, l, l.LinkLosses != nil, otherGaps, "") // normalized exports may have different signal columns
 	var stamp float64
 	for i := range l.Time {
+		if c := l.PortChanges[i]; l.LinkLosses[i] && c.Changed() {
+			bw.WriteString(LinkPortsLine(c))
+		}
 		if l.sourceRepeats == nil || !l.sourceRepeats[i] {
 			stamp = l.Time[i]
 		}

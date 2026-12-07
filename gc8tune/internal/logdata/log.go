@@ -46,6 +46,9 @@ type Log struct {
 	// was absent; Gap also includes discontinuities inferred from the clock.
 	MissedScans map[int]bool
 	LinkLosses  map[int]bool
+	// PortChanges holds, for a row of LinkLosses, what the file says of the
+	// ports of that lost link (LinkPortsLine). Nil when it says nothing.
+	PortChanges map[int]PortChange
 	// Restart[i] is set where a new recording begins at sample i: the time
 	// in the file went backwards, or the date in front of it changed in a
 	// way that could not be read or jumped by more than 366 days. How long
@@ -310,6 +313,10 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	if l.LinkLosses != nil {
 		out.LinkLosses = make(map[int]bool)
 	}
+	out.PortChanges = nil
+	if l.PortChanges != nil {
+		out.PortChanges = make(map[int]PortChange)
+	}
 	if l.Restart != nil {
 		out.Restart = make([]bool, len(rows))
 	}
@@ -326,6 +333,9 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 			out.sourceRepeats[k] = true
 		}
 		// A break anywhere since the row before is a break before this row.
+		// Of the ports of the links lost there, the first lost on and the
+		// last back on are those of the rows on either side.
+		var ports PortChange
 		for j := rows[k-1] + 1; j <= i; j++ {
 			if out.sourceRepeats != nil && !l.sourceRepeats[j] {
 				out.sourceRepeats[k] = false
@@ -338,10 +348,19 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 			}
 			if l.LinkLosses[j] {
 				out.LinkLosses[k] = true
+				if c, ok := l.PortChanges[j]; ok {
+					if ports.LostOn == "" {
+						ports.LostOn = c.LostOn
+					}
+					ports.BackOn = c.BackOn
+				}
 			}
 			if l.Restarts(j) {
 				out.Restart[k] = true
 			}
+		}
+		if ports.Changed() {
+			out.PortChanges[k] = ports
 		}
 	}
 	for _, c := range l.Channels {

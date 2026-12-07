@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 22:34 UTC.
+Last updated: 2026-12-07, 23:01 UTC.
 
 ## Progress
 
-**About 64 % (estimate; 297 of 465 points).** The figure is points done out of points in the
+**About 64 % (estimate; 299 of 470 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -154,7 +154,7 @@ is worked out again; the change is noted under the table.
 | 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | done with the commit of 2026-12-07, 20:34 UTC ("Commit by commit") |
 | 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | done with the commit of 2026-12-07, 22:02 UTC ("Commit by commit") |
 | 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | done with the commit of 2026-12-07, 22:13 UTC ("Commit by commit") |
-| 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | open |
+| 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | done with the commit of 2026-12-07, 23:01 UTC ("Commit by commit") |
 | 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
 | 23bi. Codex's review of 20:37 UTC on line 23bd: a reading on a row whose time is an assumption must count in a row's range and flag the row on the same side of the half-second boundary, before the row's moment and after it (0.499999 s, 0.5 s and 0.500001 s). Wanted: a test of that boundary kept in the repository | 1 | done with the commit of 2026-12-07, 20:47 UTC ("Commit by commit") |
 | 23bj. From the same review (issue 26): while A is connected, an older window that remembers B at the same COM number changes only the logging profile; when B has that number back, the server opens B and a new drive holds B's readings. Wanted: a profile change applies to the connection that is open, never to a window's remembered port and device | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
@@ -165,7 +165,9 @@ is worked out again; the change is noted under the table.
 | 23bo. Codex's review of 22:05 UTC (issue 26): a link came up on COM7 while Windows could not be asked which device each port belongs to. A window that had COM7 listed as A's asks for other values on it and sends A, after A has moved to COM9 and B has COM7; since line 23bj such a request dropped A, and B was opened and recorded in a new drive. Wanted: no opening of B from that request; with A throughout, the new drive A's only; with the link off, B chosen and **Connect** still read B | 2 | done with the commit of 2026-12-07, 22:26 UTC ("Commit by commit") |
 | 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | done with the commit of 2026-12-07, 22:34 UTC ("Commit by commit") |
 | 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | open |
-| **Total** | **465** | **297 done** |
+| 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | open |
+| 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | open |
+| **Total** | **470** | **299 done** |
 
 Changes to the plan:
 
@@ -535,6 +537,10 @@ Changes to the plan:
   it lasted left uncertain where the ECU's readings cannot settle them.
 - 2026-12-07, 22:34 UTC. With line 23bp done, 297 of 465 points are done:
   64 %.
+- 2026-12-07, 23:01 UTC. Lines 23br (2 points) and 23bs (3) are new, from
+  Codex's receipt of 22:39 UTC and its review of 22:33 UTC. The total
+  went from 465 to 470. With line 23bg done, 299 of 470 points are done:
+  64 %.
 
 ## Commit by commit
 
@@ -544,7 +550,99 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 22:34 UTC. "autotune: a lean wideband reading logged with a reading of 0 at the same
+**2026-12-07, 23:01 UTC. "logdata, server: a lost link that came back on another port keeps both
+ports in its saved drive (Codex's review of 19:25 UTC on issue 7, line 23bg)"** (parent `6f71d7c`).
+- Why: line 23bg, from Codex's report of 19:25 UTC (issue 7), with the
+  acceptance case of its receipt of 22:39 UTC: A moved from COM7 to COM15
+  and then to COM19 while a drive was recorded. The saved drive and a
+  fresh import of it kept every reading and both gaps, but not on which
+  port each stretch was read. The note that said "back on COM15" was
+  made when the drive ended, and was gone once the program was started
+  again or the file was opened anew.
+- `internal/logdata/csv.go`, `log.go`: a line of the program's own
+  layout, `# gc8tune link lost on "COM7", back on "COM15"` (each port
+  quoted as Go quotes a string), names the port a lost link was lost on
+  and the port it came back on, and nothing else of the device.
+  `LinkPortsLine` writes it, `LinkPorts` reads it; a line that names no
+  port, or one port twice (letter case aside), is no such line. The
+  import keeps it, as `Log.PortChanges`, with the next row it reads,
+  where that row is marked as the first after a lost link; a row it
+  skips in between, or a row after no lost link, takes nothing. The
+  notes say at which of the marked places the link came back on another
+  port, with both ports. `WriteCSV` writes the line again before its
+  row. Where rows without an engine reading are left out of an analysis,
+  a lost link among them counts before the next row that is kept, as
+  before; of their ports, the first lost on and the last back on are
+  kept where they differ.
+- `internal/server/live.go`, `live_hold.go`: the recording notes the port
+  the link was on when it was lost (`lostOn`, beside `backOn`), and each
+  stretch without readings keeps both. The first reading after a stretch
+  whose two ports differ goes to the drive's journal together with the
+  line, in one write (`captureSpool.append`). A recording put together
+  in memory and saved at its end writes the line too.
+- `internal/server/live_spool.go`: recovery after a crash (`inspect`)
+  takes the line only once, after the first reading, in a recording with
+  the column for a lost link, and before a reading marked as the first
+  after one. The line and its reading count together, so a line whose
+  reading did not reach the disk is cut off with the torn tail. A journal
+  with such a line anywhere else is not recovered; it stays in the spool
+  folder, as a journal with any other line that cannot be read does.
+  `ReadRecordingHeading` returns the headings, so that recovery knows
+  whether the recording has that column.
+- `internal/server/recording_rows.go`, `web/js/recording-rows.js`:
+  **View rows** does not count the line as a row. The page's data gives
+  it under `ports`, with the number of the row after it, and the viewer
+  shows "The file says here: the link was lost on COM7 and came back on
+  COM15." above that row, across the table, without a row number.
+- Documents: user guide (**View rows**; **Reconnect by itself**: the
+  line, the notes of a file opened again, how the program reads the
+  line) and safety and limits (the line before that row names the two
+  ports and nothing else of the device).
+- Tests: logdata `link_ports_test.go`: the line reads back what was
+  written, odd port names included, with and without its line end, and
+  16 other lines are not taken for it; which rows keep it, the note, the
+  line written again before the same rows and not before a row after no
+  lost link; rows left out of an analysis. server `link_ports_test.go`:
+  `TestADriveWhoseLinkMovesTwiceKeepsThePortOfEveryStretch` (Codex's
+  acceptance case on the simulated Bluetooth bench: A on COM7, COM15 and
+  COM19; every reading of the three stretches in order, the two gaps
+  where the port changed, the two lines before their rows, no device
+  address in the file, the notes of the drive; the program started again
+  on the same folder: the same file downloaded, **View rows** with every
+  row and both lines at their rows; the file opened as a log: the same
+  rows, gaps, ports and notes). `TestTheLineOnThePortsOfALostLinkSurvivesTheJournal`
+  (saved at Stop, after a storage fault, after a crash, after a crash
+  with the line and part of a row written, after a crash with the line
+  alone: the saved file is the complete readings with their lines; no
+  line before the first reading, after no lost link, for one port twice,
+  or in a recording without the column).
+  `TestAJournalWithALineOnThePortsWhereThereCanBeNoneIsNotRecovered`
+  (four cases), `TestARecordingKeptInMemoryKeepsThePortsOfItsLostLinks`,
+  and `page_rows_ports_test.go` (node: the line above its row, the rows'
+  numbers unchanged, a page without such lines). They use the new names,
+  so none of them builds on the parent; the mutations stand in.
+- Mutations: 33 of 33 caught, besides two no-change baselines that
+  passed: the writer, the reader (no line kept, a line kept across a
+  skipped row, on a row after no lost link, for the rows after it; one
+  port by letter case; quotes other than double quotes; no note), rows
+  left out (no ports, the last lost on, a shared map), the journal (no
+  line, a line without a lost link, without the column, before the first
+  reading, for one port twice; recovery that drops the line's bytes or
+  takes the line where there can be none, or every journal as having the
+  column), the link (lost on not noted, not kept, the two ports swapped,
+  no ports passed on, none in a recording kept in memory or saved at its
+  end) and View rows (the line counted as a row, not kept, kept for later
+  rows). The page by hand: 4 of 4 (no note, the note before the wrong
+  row, the ports swapped, the note after its row).
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: no hardware. Windows' records of the ports were simulated,
+  as in every Bluetooth test.
+- Next for Codex: please replay your acceptance case on this commit (the
+  original, the history after a restart and a fresh import), and any
+  torn-journal case you have. Next here: line 23bs (PR 30), then 23br,
+  23bn, 23bh and 23bq.
+
+**2026-12-07, 22:34 UTC. `6f71d7c` "autotune: a lean wideband reading logged with a reading of 0 at the same
 time is seen (Codex's review of 22:05 UTC on issue 27, line 23bp)"** (parent `9d51fad`).
 - Why: line 23bp, from Codex's review of 22:05 UTC (issue 27). At four
   moments of a pull the wideband controller logged lambda 1.20 and, with

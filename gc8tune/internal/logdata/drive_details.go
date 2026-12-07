@@ -74,11 +74,11 @@ func ReadDriveDetails(src io.Reader) (*DriveDetails, error) {
 }
 
 // ReadRecordingHeading consumes a native recording's complete preamble and
-// CSV heading, returning the exact byte count for torn-tail recovery. The
-// caller continues reading complete scan lines from the same buffered reader.
-func ReadRecordingHeading(r *bufio.Reader) (*DriveDetails, int, int64, error) {
-	details, columns, size, err := readRecordingColumns(r, false)
-	return details, len(columns), size, err
+// CSV heading, returning the headings of its columns and the exact byte
+// count for torn-tail recovery. The caller continues reading complete scan
+// lines from the same buffered reader.
+func ReadRecordingHeading(r *bufio.Reader) (*DriveDetails, []string, int64, error) {
+	return readRecordingColumns(r, false)
 }
 
 // ReadSavedRecordingColumns reads the headings for browsing finalized drives.

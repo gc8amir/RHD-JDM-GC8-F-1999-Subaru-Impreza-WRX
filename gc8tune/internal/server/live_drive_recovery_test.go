@@ -25,7 +25,7 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := 0; i < 3; i++ {
-				if err := s.append(float64(i), []float64{float64(1000 + i)}, i == 1, i == 2); err != nil {
+				if err := s.append(float64(i), []float64{float64(1000 + i)}, i == 1, i == 2, logdata.PortChange{}); err != nil {
 					t.Fatal(err)
 				}
 			}

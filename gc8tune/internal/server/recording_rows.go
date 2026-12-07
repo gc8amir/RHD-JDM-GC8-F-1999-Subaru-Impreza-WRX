@@ -23,8 +23,17 @@ const recordingPageRows = 50
 type recordingRowsPage struct {
 	Headers []string   `json:"headers"`
 	Rows    [][]string `json:"rows"`
+	// Ports holds, for a row of the page, what a line of its own before
+	// the row says of the ports of a lost link (logdata.LinkPortsLine).
+	// Such a line is no row.
+	Ports   []rowPorts `json:"ports,omitempty"`
 	First   int64      `json:"first"`
 	HasMore bool       `json:"hasMore"`
+}
+
+type rowPorts struct {
+	Row int64 `json:"row"`
+	logdata.PortChange
 }
 
 func (sv *Server) hRecordingRows(w http.ResponseWriter, req *http.Request) {
@@ -79,9 +88,11 @@ func readRecordingPage(ctx context.Context, src io.Reader, start int64) (recordi
 	type rawRow struct {
 		line    []byte
 		tooLong bool
+		ports   logdata.PortChange
 	}
 	var kept [recordingPageRows]rawRow
 	var count int64
+	var ports logdata.PortChange // what a line before the next row said
 	for {
 		if err := ctx.Err(); err != nil {
 			return page, err
@@ -100,14 +111,20 @@ func readRecordingPage(ctx context.Context, src io.Reader, start int64) (recordi
 		if err != nil && err != io.EOF {
 			return page, err
 		}
+		if c, ok := logdata.LinkPorts(line); ok && !tooLong {
+			ports = c
+			continue
+		}
 		count++
 		if count >= start {
 			slot := &kept[(count-1)%recordingPageRows]
 			slot.tooLong = tooLong
+			slot.ports = ports
 			if !tooLong {
 				slot.line = append(slot.line[:0], line...)
 			}
 		}
+		ports = logdata.PortChange{}
 		if start > 0 && count-start == recordingPageRows-1 {
 			_, err := r.Peek(1)
 			if err != nil && err != io.EOF {
@@ -132,6 +149,9 @@ func readRecordingPage(ctx context.Context, src io.Reader, start int64) (recordi
 		fields, err := recordingRowFields(row.line, headers)
 		if err != nil {
 			return page, fmt.Errorf("row %d: %w", i, err)
+		}
+		if row.ports.Changed() {
+			page.Ports = append(page.Ports, rowPorts{Row: i, PortChange: row.ports})
 		}
 		page.Rows = append(page.Rows, fields)
 	}

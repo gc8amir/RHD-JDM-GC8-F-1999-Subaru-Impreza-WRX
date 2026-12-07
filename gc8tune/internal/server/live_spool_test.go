@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/ssm"
 )
 
@@ -168,7 +169,7 @@ func TestRecoverLiveDiskRowsAfterProcessExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 0; i < 3; i++ {
-			if err := s.append(float64(i), []float64{float64(i), 2}, i == 1, false); err != nil {
+			if err := s.append(float64(i), []float64{float64(i), 2}, i == 1, false, logdata.PortChange{}); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -3,11 +3,23 @@ import { h } from './util.js';
 
 const pageSize = 50;
 
+// portsNote is what a line of the file before a row says of the ports of
+// a lost link; it is no row of its own.
+function portsNote(p) {
+  return 'The file says here: the link was lost on ' + p.lostOn + ' and came back on ' + p.backOn + '.';
+}
+
 function rowsTable(page) {
   const heading = h('tr', null, ['Row', ...page.headers].map((text) => h('th', { scope: 'col', text })));
-  const body = page.rows.map((cells, index) => h('tr', null,
-    h('th', { scope: 'row', text: page.first + index, style: { position: 'static' } }),
-    cells.map((text) => h('td', { text }))));
+  const ports = new Map((page.ports || []).map((p) => [p.row, p]));
+  const body = page.rows.flatMap((cells, index) => {
+    const number = page.first + index;
+    const row = h('tr', null,
+      h('th', { scope: 'row', text: number, style: { position: 'static' } }),
+      cells.map((text) => h('td', { text })));
+    const p = ports.get(number);
+    return p ? [h('tr', null, h('td', { colSpan: page.headers.length + 1, class: 'small', text: portsNote(p) })), row] : [row];
+  });
   return h('div', { class: 'gridwrap', role: 'region', tabIndex: 0, 'aria-label': 'Scroll recorded rows',
     style: { maxHeight: '24rem', contain: 'inline-size' } },
     h('table', { class: 'data', 'aria-label': 'Recorded CSV rows', style: { whiteSpace: 'pre' } },
