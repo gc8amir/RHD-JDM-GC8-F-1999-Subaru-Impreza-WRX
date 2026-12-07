@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"time"
 )
@@ -19,8 +18,11 @@ type StreamPort interface {
 
 var errStreamActive = errors.New("ssm: continuous read may be active; stop it before another request")
 
+var errUnexpectedRepeat = errors.New("ssm: unexpected command or length in continuous reply")
+
 type continuousRead struct {
 	plan    *Plan
+	size    int // data bytes in each answer: those of the plan, and what the request was lengthened by
 	request []byte
 	buffer  []byte
 	arrival time.Time
@@ -32,13 +34,28 @@ type continuousRead struct {
 // in a single continuous read. It sends nothing to the port.
 func (c *Client) CanStream(pl *Plan) bool {
 	_, ok := c.port.(StreamPort)
-	return ok && c.stream == nil && pl != nil && pl.Requests() == 1 && pl.Bytes() > 0 && pl.Bytes() <= maxPerFrame
+	return ok && c.stream == nil && pl != nil && pl.Requests() == 1 && pl.Bytes() > 0 && pl.Bytes() <= planMax
 }
 
 // StartStream sends one continuous read of a fixed layout. After an error,
 // call StopStream before trying ordinary polling; on a failed stop close the
 // port. All client operations (including stop) share the caller's wire lock.
-func (c *Client) StartStream(pl *Plan) error {
+//
+// The answers of a continuous read have a size no answer still on its way
+// has, as those of every read (Client). After a continuous read of the
+// same selection that was stopped a moment ago, that takes one address
+// more, and every answer is one byte longer for as long as the read runs.
+func (c *Client) StartStream(pl *Plan) error { return c.startStream(pl, 0) }
+
+// StartTrialStream starts a continuous read that is meant to be stopped
+// after a few answers, to see whether the ECU repeats and whether the
+// interruption ends it. It asks for one address more than the selection
+// has, so that the continuous read of the same selection which follows
+// needs none: an answer of the trial that arrives late then differs in
+// size from every answer of that read.
+func (c *Client) StartTrialStream(pl *Plan) error { return c.startStream(pl, 1) }
+
+func (c *Client) startStream(pl *Plan, least int) error {
 	if c.stream != nil {
 		return errStreamActive
 	}
@@ -51,11 +68,7 @@ func (c *Client) StartStream(pl *Plan) error {
 	if err != nil || !slices.Equal(frozen.addrs, pl.addrs) || !slices.Equal(frozen.offs, pl.offs) {
 		return errors.New("ssm: continuous read plan changed after it was prepared")
 	}
-	request, err := addressRequest(frozen.addrs, true)
-	if err != nil {
-		return err
-	}
-	s := &continuousRead{plan: frozen, request: request}
+	s := &continuousRead{plan: frozen}
 	c.stream = s
 	// A flowing or unreadable line before we sent anything may belong to
 	// another reader. Never interrupt it or fall back on it.
@@ -63,17 +76,21 @@ func (c *Client) StartStream(pl *Plan) error {
 		s.stopErr = fmt.Errorf("ssm: line was not quiet before continuous read: %w", err)
 		return s.stopErr
 	}
-	if c.Trace != nil {
-		c.Trace("tx", request)
-	}
-	n, err := c.port.Write(request)
-	if err == nil && n != len(request) {
-		err = io.ErrShortWrite
+	// Where a size for the answers takes the ECU's identification first
+	// (sizeFor) and it does not come, nothing of the continuous read has
+	// been written: the client stays free for ordinary reads.
+	if s.size, err = c.sizeFor(frozen.Bytes(), least); err == nil {
+		s.request, err = addressRequest(lengthened(frozen.addrs, s.size), true)
 	}
 	if err != nil {
-		s.readErr = &PortError{Op: "write", Err: err}
+		c.stream = nil
+		return fmt.Errorf("ssm: continuous read not started: %w", err)
 	}
-	return s.readErr
+	if err := c.write(s.request, asked{kind: askedRepeat, size: s.size}); err != nil {
+		s.readErr = err
+		return err
+	}
+	return nil
 }
 
 // NextStream returns the next complete reply in wire order. Arrival is the
@@ -107,9 +124,12 @@ func (c *Client) nextRepeat(s *continuousRead) ([]float64, error) {
 			if state == frameIncomplete {
 				// Discard a misaligned header. A plausible foreign packet
 				// must be consumed whole: its data can resemble an E8 reply.
-				if len(s.buffer) >= 5 && !expectedReply(s.buffer, respRead, s.plan.Bytes()) && !bytes.HasPrefix(s.request, s.buffer) {
+				if len(s.buffer) >= 5 && !c.accounts(s.buffer) && !bytes.HasPrefix(s.request, s.buffer) {
 					if s.buffer[1] == toolAdr && s.buffer[2] == ecuAddr {
-						return nil, errors.New("ssm: unexpected command or length in continuous reply")
+						if s.buffer[4] != respInit {
+							c.stray()
+						}
+						return nil, errUnexpectedRepeat
 					}
 					if s.buffer[1] != toolAdr && s.buffer[2] != toolAdr {
 						s.buffer = s.buffer[1:]
@@ -118,24 +138,39 @@ func (c *Client) nextRepeat(s *continuousRead) ([]float64, error) {
 				}
 				break
 			}
-			s.buffer = rest
 			if state == frameBadChecksum {
+				if c.accounts(f) && !expectedReply(f, respRead, s.size) {
+					// The answer to an earlier request, late and damaged:
+					// all of it is passed over.
+					s.buffer = s.buffer[len(f):]
+					continue
+				}
 				// Never interpret bytes inside a damaged frame as data
 				// from a separate reply.
+				s.buffer = rest
 				return nil, ErrDamaged
 			}
+			s.buffer = rest
 			if state != frameOK {
 				continue
 			}
 			if c.Trace != nil {
 				c.Trace("rx", f)
 			}
-			if f[1] == toolAdr && f[2] == ecuAddr {
-				if !expectedReply(f, respRead, s.plan.Bytes()) {
-					return nil, errors.New("ssm: unexpected command or length in continuous reply")
+			if f[1] != toolAdr || f[2] != ecuAddr {
+				continue
+			}
+			e, newest, ok := c.arrived(f[4], len(f)-6)
+			if !ok {
+				if f[4] != respInit {
+					c.stray()
 				}
+				return nil, errUnexpectedRepeat
+			}
+			if newest && e.kind == askedRepeat {
 				return s.plan.decode(f[5 : len(f)-1]), nil
 			}
+			// The answer to an earlier request, late: it is passed over.
 		}
 		left := time.Until(deadline)
 		if left <= 0 {

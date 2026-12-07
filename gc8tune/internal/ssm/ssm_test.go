@@ -343,27 +343,3 @@ func TestADamagedAnswerIsAskedForAgainAtOnce(t *testing.T) {
 		t.Errorf("three damaged answers: err = %v, want ErrDamaged", err)
 	}
 }
-
-func TestDamagedAnswerIsOnlyAWholeFrameFromTheECU(t *testing.T) {
-	good := []byte{0x80, 0xF0, 0x10, 0x02, 0xE8, 0x05}
-	good = append(good, checksum(good))
-	bad := append([]byte(nil), good...)
-	bad[6] ^= 0x55
-	echo := append([]byte(nil), bad...)
-	echo[1], echo[2] = 0x10, 0xF0
-	for _, tc := range []struct {
-		name string
-		b    []byte
-		want bool
-	}{
-		{"good", good, false},
-		{"damaged", bad, true},
-		{"damaged, not all there yet", bad[:5], false},
-		{"our own echo", echo, false},
-		{"noise first", append([]byte{0x13}, bad...), false},
-	} {
-		if got := damagedAnswer(tc.b); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}

@@ -5,7 +5,7 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 05:50 UTC.
+Last updated: 2026-12-07, 06:41 UTC.
 
 ## Progress
 
@@ -104,7 +104,11 @@ is worked out again; the change is noted under the table.
 | 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | done on 2026-12-07 at 05:50 UTC: merged three ways (base `acf2780`, 23 conflicts) with the late-answer handling of line 23p, the reconnect and the marked gaps kept. Added in the merge: a continuous read whose port fails is brought back by "Reconnect by itself"; the recorder on disk writes the gap column; a test that only identify and read requests are written. A continuous read is ended with a serial break, which the rule "identify and read, nothing else" did not cover: it is written into `AGENTS.md` as an exception the owner has not ruled on ("Open", item 13). The whole suite, the race detector on the link and the server, the three Windows builds and a browser check of the Live page (30 of 30) pass. None of it was run on the car |
 | 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
 | 23s. What the review of the continuous read found ("Open", item 13; sent to Codex in issue 1 of the companion repository): a connect by polling does not look for a stream left running by a link that was retired; an adapter that does not pass a break leaves no way to end a stream; Disconnect can close the port under a stop when the wait for the reader is set shorter than the stop takes; the simulated car shows -64° as its knock signal since that value lost its key in `f62aee5` | 2 | open; the second point needs the owner |
-| **Total** | **334** | **201 done** |
+| 23t-1. Codex's review of `037da41` (companion repository, `review/2026-12-07-037da41.md` at `59d661f`; issue 1, 05:49 UTC), the reader: an answer as long as the one that is waited for was taken for it. Live values were read from a late answer to the trouble-code request and the other way round, a reading of the same values was an older one, and an answer of a stopped continuous read was read as "no codes" or as the first value of the next continuous read | 4 | done: every read request asks for a size that no answer still on its way has, and when no size is left the ECU identifies itself first ("Open", item 14). Codex's three reader fixtures pass and return the current values in every case. Not tried on the car |
+| 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | open: being written by a background run |
+| 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | open: the merged tree has a guard; a test of it is being written |
+| 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | open: being written by a background run |
+| **Total** | **342** | **205 done** |
 
 Changes to the plan:
 
@@ -349,6 +353,12 @@ Changes to the plan:
   points). Reviewing it turned up four things that are new work (line
   23s, 2 points, open). The total went from 332 to 334; 201 points are
   done: 60 %. Without the new line it would have been 201 of 332, 61 %.
+- 2026-12-07, 06:41 UTC. Codex reviewed `037da41` and found six things,
+  all of which show on the merged tree as well. One is line 23r. The
+  other five are new work: lines 23t-1 to 23t-4, 8 points. The total
+  went from 334 to 342. Line 23t-1 is done with this commit: 205 of
+  342 points, 60 %. Without the new lines it would have been 201 of
+  334, 60 %.
 
 ## Commit by commit
 
@@ -358,7 +368,105 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 05:50 UTC. "merge Codex's second stack: continuous
+**2026-12-07, 06:41 UTC. "ssm: an answer is told from a late one by
+its size; the ECU identifies itself when no size is left"** (parent
+`ba458cb`).
+- Why: Codex's review of `037da41` (issue 1 of the companion
+  repository, 05:49 UTC; `review/2026-12-07-037da41.md` at `59d661f`).
+  An answer carries a command and a size and nothing else. Its three
+  findings on the reader, all reproduced on `ba458cb` with its own
+  fixtures before anything was changed:
+    - with 18 values chosen, the reading and the trouble-code request
+      both ask for 22 bytes. On a link that holds answers back, a late
+      answer to the one was read as the other: 0 rpm where the engine
+      turned 1285, and 53 fault flags that were not set;
+    - a reading of the same values returned the answer to an earlier
+      try: 512 rpm where the ECU read 2048;
+    - after a continuous read was stopped and the line was found
+      quiet, one more of its answers arrived: 22 zero bytes were read
+      as "no codes" where code 24 was stored, and an answer of one
+      continuous read was the first value of the next (19 for 93).
+  The waiting of line 23p (`5c30fc1`) did not help where the link
+  released the answers only when the next request was written.
+- Change, `internal/ssm`:
+    - `ssm.go`. The client keeps a ledger of the requests it has
+      written whose answers may still arrive (`Client.out`). A read is
+      never written with an answer size that an open read has: it is
+      lengthened by one to three addresses, its last address repeated
+      (`sizeFor`, `free`, `lengthened`). An answer of the size just
+      asked for is the answer; one of an older size is late and passed
+      over; either settles everything written before it (`arrived`).
+      An answer nothing accounts for ends the read at once
+      (`astray`). With no size left, or after such an answer, the ECU
+      is asked to identify itself, and no read is written until an
+      identification has arrived that was asked for after everything
+      open (`settle`). Every try of a read is a request of its own
+      size; a damaged answer is still asked for again at once, as it
+      was (`gotDamaged`). The count of owed answers and the wait for
+      them are gone, with `exchange` and `damagedAnswer`.
+    - `params.go`. A reading is divided into requests of 29 addresses
+      at most (`planMax`; 32 before), which leaves each the room to be
+      lengthened. A selection of 30 to 32 bytes now takes two requests
+      and is no longer offered as a continuous read. `MaxPoll` counts
+      three tries of 2 × 1.2 s + 0.4 s for each request: 8.4 s for one
+      request, 5.8 s before. A port that is stuck is therefore noticed
+      after about 23 s with the standard set, 21 s before.
+    - `continuous.go`. A continuous read asks for a size by the same
+      rule. `StartTrialStream` asks for one address more than the
+      selection has, so that the continuous read which follows the
+      trial asks for exactly the selection. An answer of an older
+      size is passed over, also a damaged one.
+- Change, `internal/server/live_acquisition.go`: the trial before a
+  continuous read uses `StartTrialStream`.
+- Documents: "Answers that arrive late." in the user guide and the
+  bullet on the same in `docs/safety-and-limits.md` are rewritten; the
+  continuous-read texts name the trial's extra byte; "about 21
+  seconds" is now "about 23 seconds".
+- What it rests on: the link hands answers over in the order in which
+  they were asked for. Not covered, and said so in both documents: a
+  link that changes the order of whole answers; an answer asked for
+  before the port was opened (another program, an earlier run) that
+  arrives after the ECU's identification with exactly the size then
+  waited for; how this ECU answers a request that names an address
+  twice, or an identify request in the middle of a session.
+- Tests (new, `internal/ssm/attribution_test.go`, and
+  `internal/server/live_trial_test.go`): a late answer of the same
+  size is passed over; with no size left the ECU identifies itself
+  first; without an identification no read is written; an answer
+  nobody asked for ends the read; on a link that keeps back and loses
+  answers at random (three seeds, 160 readings each) no reading is an
+  older one and no answer goes unaccounted for; a stopped continuous
+  read is not read as trouble codes; the trial is told from the read
+  that follows; two continuous reads one after the other; the trial
+  asks for three addresses and the read for two when engine speed is
+  chosen. Run against the reader of `ba458cb` (through an overlay)
+  nine of them fail: the old reader returns the first request's answer
+  as the fourth's, reads no codes, reads 19 for 93, and asks for
+  `[2 3]` addresses where `[3 2]` are wanted. Two tests of line 23p
+  were rewritten: a late answer is now passed over where it was
+  taken, and a reading that old answers slip into is now right where
+  it failed. The test of `damagedAnswer` went with the function.
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; `go test ./...
+  -count=1` ok (the outcome is in the commit's gate; server about
+  145 s, ssm about 16 s). Codex's fixtures replayed with the race
+  detector through an overlay (`public_fifo`, `private_codes`,
+  `private_layout`; 8 tests with 10 cases): all pass, and every
+  operation after the held ones returns the current values, none is
+  "unavailable".
+- Not done here: an independent review of this change is running;
+  what it finds goes into the next commit. The fixtures for the
+  reconnect limit and the saved selection (lines 23t-2 to 23t-4) are
+  not expected to pass yet.
+- Open on hardware: how the ECU answers a lengthened request and a
+  second identify request; whether the adapter holds answers at all.
+  If the ECU did not answer a lengthened request, a missing answer
+  would cost three more tries before the identify request clears the
+  ledger and the plain request goes out again.
+- Next for Codex: replay your reader fixtures on this commit and try
+  to break the ledger (`arrived`, `settle`, `gotDamaged`); say whether
+  the three limits above are acceptable as stated.
+
+**2026-12-07, 05:50 UTC. `ba458cb` "merge Codex's second stack: continuous
 read, recordings on disk, scan age, Windows on ARM"** (parent `037da41`).
 - Why: the owner asked both sides to use the faster way of reading at
   4800 baud that Codex built (companion repository, `7ef90ea`,
@@ -2478,6 +2586,43 @@ current tune's text exactly.
       studies of the owner's uploads are worth (23o); collect the
       review run of line 18; the design of the coach (23c).
 
+14. **State on 2026-12-07, 06:41 UTC: Codex's review of `037da41`**
+    (lines 23t-1 to 23t-4 and 23r).
+    - Codex's review (issue 1, 05:49 UTC) holds on the merged tree:
+      its five fixtures were replayed on `ba458cb` and every finding
+      showed. The reader findings are fixed with line 23t-1; how is in
+      the commit's entry above and in the comment on `Client` in
+      `internal/ssm/ssm.go`.
+    - The rule in one sentence: no read is written whose answer could
+      be mistaken, by its size, for one that may still arrive; when
+      that cannot be had, the ECU is asked to identify itself, and the
+      identification settles what was asked before it.
+    - It rests on answers arriving in the order they were asked for.
+      That is how a serial line and a Bluetooth serial link work; it
+      was not measured on the vendor's adapter.
+    - Three things for the parked test on the car (user guide, "Parked
+      comparison of polling and continuous reads"), in addition to
+      those of item 13: does the ECU answer a read that names its last
+      address twice; does it answer an identify request while values
+      are being read; does the adapter ever deliver an answer late.
+      The trace of the Live screen shows each request and answer.
+    - Still open from the same review: the time limit of a lost link
+      (23t-2), the status of an older recording (23t-3), the saved
+      selection (23t-4), the date in imported logs (23r). A background
+      run is writing the fixes; each gets its own commit and entry.
+    - R1 of item 13 gains weight: after a link was retired with the
+      ECU still repeating, the next connect sees answers nobody in the
+      new ledger asked for. They are refused now where they have
+      another size than the one asked for, and the ECU is asked to
+      identify itself; where they have the same size they are still
+      taken. The check of the line before identifying remains to be
+      built.
+    - Next, in this order: the independent review of this change; the
+      background run's fixes; the simulated car's knock value (R4);
+      the check of the line before identifying (R1); what the two
+      studies of the owner's uploads are worth (23o); the review run
+      of line 18; the design of the coach (23c).
+
 ## Not verified
 
 - The layout of a real projectLAMBDA log file: no sample log was available,
@@ -2504,6 +2649,11 @@ current tune's text exactly.
   nobody asked for, and what rate results. Tested against a simulated
   ECU only. That switching the ignition off and on ends a stream is
   expected, not checked.
+- Answers told apart by their size (line 23t-1). Whether this ECU
+  answers a read request that names an address twice, and an identify
+  request in the middle of a session, and whether the vendor's
+  Bluetooth adapter ever hands an answer over late or out of order.
+  Tested against simulated links only.
 - The program on Windows on an ARM processor. The package builds and
   its executable has the right machine type; it was not run there.
 - The meaning of trouble codes.

@@ -101,7 +101,7 @@ func TestMaxPollCoversAnECUThatSaysNothing(t *testing.T) {
 	}
 	one, _ := NewPlan(few)
 	var many []Param
-	for i := range 2*maxPerFrame + 1 {
+	for i := range 2*planMax + 1 {
 		many = append(many, Param{Addr: uint32(i), Size: 1})
 	}
 	big, err := NewPlan(many)

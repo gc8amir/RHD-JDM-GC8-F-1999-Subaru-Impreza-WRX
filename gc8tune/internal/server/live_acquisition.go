@@ -97,7 +97,14 @@ func (a *acquisition) next() ([]float64, time.Time, error) {
 		// Even a failed write may have reached the ECU. Stop must verify
 		// the link before another request can be sent.
 		a.running = true
-		if err := a.client.StartStream(a.plan); err != nil {
+		// The trial asks for one address more than the selection has, so
+		// that an answer of it which arrives late differs in size from the
+		// answers of the continuous read that follows (ssm.Client).
+		start := a.client.StartStream
+		if a.mode == "qualifying" {
+			start = a.client.StartTrialStream
+		}
+		if err := start(a.plan); err != nil {
 			return a.streamFailure(err)
 		}
 	}

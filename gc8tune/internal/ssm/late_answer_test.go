@@ -145,11 +145,10 @@ func checkLate(t *testing.T, what string, got []float64, ps []Param) {
 
 // An SSM2 answer names neither its request nor the addresses read. The
 // link holds the answer to the first request back until the client has
-// given up on it and asked again. The answer that then arrives is taken
-// (it is an answer to the same request), and the answer to the second try
-// is still on its way. It must not be taken for the answer to the next
-// request: the client waits for it and discards it, and the reading is
-// whole and right.
+// given up on it and asked again. The second try asks for one address
+// more, so the answer that then arrives is known to be the late one and is
+// passed over; the answer to the second try follows it and is taken. The
+// reading is whole and right, and nothing is left over for the next one.
 func TestALateAnswerIsNotTakenForTheNextRequest(t *testing.T) {
 	l, c, pl, ps := lateFixture(t, map[int]int{1: 2})
 	if pl.Requests() < 2 {
@@ -171,32 +170,32 @@ func TestALateAnswerIsNotTakenForTheNextRequest(t *testing.T) {
 	checkLate(t, "the reading after it", got, ps)
 }
 
-// The link stalls for longer than the client waits for late answers, and
-// an answer to an earlier request slips in after all. The requests of one
-// reading differ in length, so the answer cannot pass for another
-// request's: the reading fails as a whole, no value of it is used, and the
-// next reading is right again.
-func TestAnAnswerThatSlipsInFailsTheReadingInsteadOfMisleadingIt(t *testing.T) {
-	// Both tries of the first reading stay unanswered until the second
-	// reading asks; their answers then arrive at once, and the answer to
-	// that third request arrives while the fourth is being waited for.
+// The link stalls: both tries of the first request stay unanswered until
+// the second reading asks, and their answers then arrive at once, ahead of
+// the answer to that request. Each of the three asked for a size of its
+// own, so the two late answers are told from the one that is waited for:
+// they are passed over, and the second reading is whole and right.
+func TestAnswersThatSlipInArePassedOver(t *testing.T) {
 	l, c, pl, ps := lateFixture(t, map[int]int{1: 3, 2: 3})
 	if _, err := c.Poll(pl); !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("a reading on a stalled link: %v, want no answer", err)
 	}
 	got, err := c.Poll(pl)
-	if err == nil {
-		checkLate(t, "the reading an old answer slipped into", got, ps)
-		t.Fatal("the reading was accepted although an answer to another request had slipped in")
+	if err != nil {
+		t.Fatalf("the reading the old answers slipped into: %v (requests so far: %v)", err, l.asked())
 	}
-	if got != nil {
-		t.Errorf("a failed reading returned values: %v", got)
+	checkLate(t, "the reading the old answers slipped into", got, ps)
+	if a := l.asked(); len(a) < 3 || a[0] == a[1] || a[0] == a[2] || a[1] == a[2] {
+		t.Errorf("the first three requests asked for %v addresses; want three different sizes", a[:min(3, len(a))])
 	}
 	got, err = c.Poll(pl)
 	if err != nil {
-		t.Fatalf("the reading after the link had settled: %v (requests so far: %v)", err, l.asked())
+		t.Fatalf("the reading after it: %v (requests so far: %v)", err, l.asked())
 	}
-	checkLate(t, "the reading after the link had settled", got, ps)
+	checkLate(t, "the reading after it", got, ps)
+	if a := l.asked(); len(a) != 2+2*pl.Requests() {
+		t.Errorf("%d requests were written, want %d: two that stayed unanswered and two whole readings", len(a), 2+2*pl.Requests())
+	}
 }
 
 // The requests of one reading all differ in length, whatever is read, and
@@ -222,7 +221,7 @@ func TestTheRequestsOfAReadingDifferInLength(t *testing.T) {
 			start := 0
 			for _, end := range pl.ends {
 				size := end - start
-				if size < 1 || size > maxPerFrame || seen[size] {
+				if size < 1 || size > planMax || seen[size] {
 					t.Fatalf("%d values, words %v: request sizes %v: a size out of range or used twice", n, words, sizes(pl))
 				}
 				seen[size] = true

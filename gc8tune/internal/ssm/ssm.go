@@ -34,6 +34,21 @@ const (
 	respRead    = 0xE8
 	respInit    = 0xFF
 	maxPerFrame = 32 // addresses per request; keeps a frame well inside the ECU's buffer
+
+	// A read request can be lengthened by up to maxPad addresses, so that
+	// its answer differs in size from every answer that may still arrive
+	// (see Client). A reading is divided into requests of planMax
+	// addresses at most, which leaves each of them that room.
+	maxPad  = 3
+	planMax = maxPerFrame - maxPad
+
+	// identBytes is the least an identification carries: three bytes of
+	// SSM id and five of ROM id.
+	identBytes = 8
+	// maxIdents is how many identify requests without an answer the
+	// ledger holds. One more is still written; its answer is then counted
+	// as that of an older one, which claims less.
+	maxIdents = 8
 )
 
 // Baud is the line speed of SSM2 on the K-line.
@@ -57,12 +72,187 @@ type Client struct {
 	Trace func(dir string, frame []byte)
 
 	// An SSM2 answer names neither the request it answers nor the
-	// addresses it read. One that comes late would be taken for the answer
-	// to whatever was asked last. The client therefore keeps count of the
-	// answers that may still be on their way, and lets them arrive before
-	// it asks for anything else (see settle).
-	owed   int  // requests given up on whose answers may still arrive
-	astray bool // an answer arrived that cannot belong to the request it followed
+	// addresses it read: it has a command and a size, nothing else. One
+	// that comes late would be taken for the answer to whatever was asked
+	// last. The client therefore keeps a ledger of the requests it has
+	// written whose answers may still arrive, oldest first, and writes no
+	// read whose answer would have the size of one of them: the request is
+	// lengthened by repeating its last address (sizeFor). An answer of the
+	// size just asked for is then the answer to that request, and an answer
+	// of a size asked for earlier is a late one and is passed over.
+	//
+	// Answers arrive in the order their requests were written. An answer
+	// that is attributed to a request therefore settles every request
+	// written before it (arrived).
+	//
+	// When no size is left, or an answer arrived that nothing in the ledger
+	// accounts for, the ECU is asked to identify itself before the next
+	// read is written. An identification cannot be taken for the answer to
+	// a read, and once it has arrived no answer to a read written before it
+	// is still on its way (settle).
+	out []asked
+}
+
+// asked is a request that was written and whose answer may still arrive.
+type asked struct {
+	kind byte // askedOnce, askedRepeat, askedIdent or unexplained
+	size int  // data bytes in the answer to a read
+}
+
+const (
+	askedOnce   = 'r' // a read, answered once
+	askedRepeat = 's' // a read the ECU answers again and again until the line is interrupted
+	askedIdent  = 'i' // identify
+	// unexplained marks the moment an answer arrived that no request in
+	// the ledger accounts for. What else may arrive is then unknown, and no
+	// read is written until the answer to a request written after that
+	// moment has arrived.
+	unexplained = 'x'
+)
+
+// arrived takes note of a whole, undamaged answer from the ECU with command
+// cmd and n data bytes. An answer to a read is attributed to the read in
+// the ledger that asked for n bytes, an identification to the oldest
+// identify request in it (the client cannot tell their answers apart, and
+// the oldest claims the least). That request and everything written before
+// it then leave the ledger. A continuous read stays: more of its answers
+// can follow. newest says that the answer is to the request written last;
+// ok is false for an answer nothing in the ledger accounts for.
+func (c *Client) arrived(cmd byte, n int) (e asked, newest, ok bool) {
+	at := -1
+	for i, s := range c.out {
+		if s.kind == askedIdent && cmd == respInit && n >= identBytes ||
+			(s.kind == askedOnce || s.kind == askedRepeat) && cmd == respRead && s.size == n {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return asked{}, false, false
+	}
+	e, newest = c.out[at], at == len(c.out)-1
+	if e.kind != askedRepeat {
+		at++
+	}
+	c.out = append(c.out[:0], c.out[at:]...)
+	return e, newest, true
+}
+
+// stray records that an answer arrived which nothing in the ledger accounts
+// for.
+func (c *Client) stray() {
+	if n := len(c.out); n == 0 || c.out[n-1].kind != unexplained {
+		c.out = append(c.out, asked{kind: unexplained})
+	}
+}
+
+// open reports whether the answer to a read, or an answer that cannot be
+// accounted for, may still arrive.
+func (c *Client) open() bool {
+	for _, s := range c.out {
+		if s.kind != askedIdent {
+			return true
+		}
+	}
+	return false
+}
+
+// free returns the smallest number of addresses from n+least to n+maxPad
+// that no read in the ledger asked for. It returns 0 when there is none,
+// and after an answer that could not be accounted for: no size is then
+// known to be safe.
+func (c *Client) free(n, least int) int {
+	var taken [maxPerFrame + 1]bool
+	for _, s := range c.out {
+		switch s.kind {
+		case unexplained:
+			return 0
+		case askedOnce, askedRepeat:
+			if s.size <= maxPerFrame {
+				taken[s.size] = true
+			}
+		}
+	}
+	for size := n + least; size <= n+maxPad && size <= maxPerFrame; size++ {
+		if !taken[size] {
+			return size
+		}
+	}
+	return 0
+}
+
+// sizeFor returns how many addresses the next read asks for when it is to
+// read n of them: n, or up to maxPad more (at least least more), so that
+// its answer has a size no answer still on its way has. Where there is no
+// such size the ECU is first asked to identify itself (settle); if that
+// fails the read is not written.
+func (c *Client) sizeFor(n, least int) (int, error) {
+	if size := c.free(n, least); size > 0 {
+		return size, nil
+	}
+	if err := c.settle(); err != nil {
+		return 0, err
+	}
+	return n + least, nil
+}
+
+// lengthened returns addrs with its last address repeated until there are
+// size of them. The ECU reads that byte again; no address is read that the
+// request did not already read.
+func lengthened(addrs []uint32, size int) []uint32 {
+	if size <= len(addrs) || len(addrs) == 0 {
+		return addrs
+	}
+	out := make([]uint32, 0, size)
+	out = append(out, addrs...)
+	for len(out) < size {
+		out = append(out, addrs[len(addrs)-1])
+	}
+	return out
+}
+
+// settle asks the ECU to identify itself and waits until no answer to a
+// read is open any more. The identification that arrives is attributed to
+// the oldest identify request still in the ledger, so after requests to
+// identify that went unanswered it can take more than one call. It returns
+// nil only with nothing open.
+func (c *Client) settle() error {
+	c.drain()
+	if !c.open() {
+		return nil // what was open arrived while the line was being cleared
+	}
+	req := frame(cmdInit)
+	if err := c.write(req, asked{kind: askedIdent}); err != nil {
+		return err
+	}
+	_, err := c.readAnswer(req, respInit, 0, true)
+	return err
+}
+
+// write puts a request on the line and enters it in the ledger. It is
+// entered whatever the port reports: a request the port could not write, or
+// wrote in part, may have reached the ECU all the same.
+func (c *Client) write(req []byte, e asked) error {
+	if c.Trace != nil {
+		c.Trace("tx", req)
+	}
+	n, err := c.port.Write(req)
+	idents := 0
+	for _, s := range c.out {
+		if s.kind == askedIdent {
+			idents++
+		}
+	}
+	if e.kind != askedIdent || idents < maxIdents {
+		c.out = append(c.out, e)
+	}
+	if err != nil {
+		return &PortError{Op: "write", Err: err}
+	}
+	if n != len(req) {
+		return &PortError{Op: "write", Err: io.ErrShortWrite}
+	}
+	return nil
 }
 
 // NewClient wraps an open port.
@@ -130,121 +320,96 @@ type outOfStep struct{ msg string }
 func (e *outOfStep) Error() string        { return e.msg }
 func (e *outOfStep) Is(target error) bool { return target == errOutOfStep }
 
-// exchange sends a request and returns the payload of the ECU's answer.
+// read asks once for one byte from each of the addresses and returns them.
 // A K-line is a single wire, so most interfaces echo what was sent; the
 // reader therefore scans the incoming bytes for a frame addressed from the
 // ECU to the tool and skips everything else, including its own echo.
-func (c *Client) exchange(req []byte, want byte, readBytes int) ([]byte, error) {
+//
+// Every try is a request of its own size (sizeFor): a try that got no
+// answer leaves an answer that may still arrive, and the next try must not
+// take it for its own.
+func (c *Client) read(addrs []uint32) ([]byte, error) {
 	if c.stream != nil {
 		return nil, errStreamActive
 	}
+	n := len(addrs)
 	var last error
 	for attempt := 0; attempt <= c.Retries; attempt++ {
-		// A try that repeats the request before it can take the late
-		// answer to that one: both read the same. Before a request that
-		// asks for something else, answers still on their way are let
-		// arrive and discarded.
-		if attempt == 0 {
-			c.settle()
-		} else {
-			c.drain()
-		}
-		if c.Trace != nil {
-			c.Trace("tx", req)
-		}
-		n, err := c.port.Write(req)
+		c.drain()
+		size, err := c.sizeFor(n, 0)
 		if err != nil {
-			return nil, &PortError{Op: "write", Err: err}
+			var pe *PortError
+			if errors.As(err, &pe) && pe.Op == "write" {
+				return nil, err
+			}
+			last = err
+			continue
 		}
-		if n != len(req) {
-			return nil, &PortError{Op: "write", Err: io.ErrShortWrite}
+		req, err := addressRequest(lengthened(addrs, size), false)
+		if err != nil {
+			return nil, err
 		}
-		p, err := c.readAnswer(req, want, readBytes)
+		if err := c.write(req, asked{kind: askedOnce, size: size}); err != nil {
+			return nil, err
+		}
+		p, err := c.readAnswer(req, respRead, size, false)
 		if err == nil {
-			return p, nil
-		}
-		// A try that got no answer, or the answer to something else, has
-		// its own answer still to come. A damaged answer has arrived.
-		if errors.Is(err, ErrNoAnswer) || errors.Is(err, errOutOfStep) {
-			c.owed++
+			return p[:n], nil
 		}
 		last = err
 	}
 	return nil, last
 }
 
-// settle is called before a request that asks for something new. With
-// nothing on its way it only discards what is already there. Otherwise it
-// waits until the answers that are owed have arrived, or, after an answer
-// that was out of step, until none has arrived for half of Timeout; in
-// both cases for no longer than Timeout. What arrives is discarded.
-func (c *Client) settle() {
-	if c.owed == 0 && !c.astray {
-		c.drain()
-		return
-	}
-	start := time.Now()
-	deadline, quietSince := start.Add(c.Timeout), start
-	c.port.SetReadTimeout(60 * time.Millisecond)
-	var acc []byte
-	buf := make([]byte, 256)
-	for time.Now().Before(deadline) {
-		if c.astray {
-			if time.Since(quietSince) >= c.Timeout/2 {
-				break
-			}
-		} else if c.owed <= 0 {
-			break
-		}
-		n, err := c.port.Read(buf)
-		if err != nil && err != io.EOF {
-			break // the request that follows reports the port
-		}
-		acc = append(acc, buf[:n]...)
-		for {
-			late := damagedAnswer(acc)
-			var f []byte
-			if late {
-				f, acc = acc[:int(acc[3])+5], acc[int(acc[3])+5:]
-			} else {
-				var state int
-				var rest []byte
-				f, rest, state = nextFrame(acc)
-				if state == frameIncomplete {
-					break
-				}
-				acc = rest
-				late = state == frameOK && f[1] == toolAdr && f[2] == ecuAddr
-			}
-			if late {
-				if c.Trace != nil {
-					c.Trace("late", f)
-				}
-				c.owed--
-				quietSince = time.Now()
-			}
-		}
-	}
-	c.owed, c.astray = 0, false
-}
-
-// drain discards bytes left over from an earlier exchange.
+// drain discards bytes left over from an earlier exchange. A whole answer
+// among them is noted in the ledger first, so that a late one no longer
+// counts as on its way and one that nothing accounts for is not missed.
 func (c *Client) drain() {
 	c.port.SetReadTimeout(15 * time.Millisecond)
 	buf := make([]byte, 256)
+	var acc []byte
 	for i := 0; i < 8; i++ {
 		n, err := c.port.Read(buf)
 		if n == 0 || err != nil {
+			break
+		}
+		acc = append(acc, buf[:n]...)
+	}
+	for len(acc) > 0 {
+		f, rest, state := nextFrame(acc)
+		if state == frameIncomplete {
 			return
+		}
+		if state == frameBadChecksum && answerHeader(f) {
+			// Nothing inside a damaged answer is read as another answer.
+			acc = acc[len(f):]
+			continue
+		}
+		acc = rest
+		if state != frameOK || f[1] != toolAdr || f[2] != ecuAddr {
+			continue
+		}
+		if c.Trace != nil {
+			c.Trace("late", f)
+		}
+		if _, _, ok := c.arrived(f[4], len(f)-6); !ok && f[4] != respInit {
+			c.stray()
 		}
 	}
 }
 
-func (c *Client) readAnswer(req []byte, want byte, readBytes int) ([]byte, error) {
+// readAnswer waits for the answer to the request just written: to a read
+// (want respRead) the answer with size data bytes, to identify (want
+// respInit) an identification. Every whole answer from the ECU that arrives
+// meanwhile is attributed with the ledger (arrived). One to an earlier
+// request is passed over. While a read is waited for, one that nothing
+// accounts for ends the wait: an answer that followed it could be anyone's.
+// With settling set, an identification ends the wait only once no answer
+// to a read is open.
+func (c *Client) readAnswer(req []byte, want byte, size int, settling bool) ([]byte, error) {
 	deadline := time.Now().Add(c.Timeout)
 	c.port.SetReadTimeout(60 * time.Millisecond)
 	var acc []byte
-	var unexpected error
 	damaged := false
 	buf := make([]byte, 256)
 	for time.Now().Before(deadline) {
@@ -257,26 +422,34 @@ func (c *Client) readAnswer(req []byte, want byte, readBytes int) ([]byte, error
 			f, rest, state := nextFrame(acc)
 			if state == frameIncomplete {
 				// A spurious length in junk must not hide a good reply later in
-				// this read. Preserve a partial real reply or the exact request echo.
-				if len(acc) >= 5 && !expectedReply(acc, want, readBytes) && !bytes.HasPrefix(req, acc) {
+				// this read. Preserve a partial answer that a request in the
+				// ledger accounts for, and the exact request echo.
+				if len(acc) >= 5 && !c.accounts(acc) && !bytes.HasPrefix(req, acc) {
+					if want == respRead && answerHeader(acc) && acc[4] != respInit {
+						return nil, c.astray(acc[:5], size)
+					}
 					acc = acc[1:]
 					continue
 				}
 				if damaged && (len(acc) == 0 || n == 0) {
-					return nil, ErrDamaged
+					return nil, c.gotDamaged(want, size)
 				}
 				break
 			}
-			if state == frameBadChecksum && expectedReply(f, want, readBytes) {
-				damaged = true
+			if state == frameBadChecksum && c.accounts(f) {
+				// The answer waited for, damaged; or a late answer to an
+				// earlier request, damaged: that one is passed over whole.
+				if expectedReply(f, want, size) {
+					damaged = true
+				}
 				rest = acc[len(f):]
 				// A truncated answer can borrow bytes from the next header.
-				// Recover a matching frame that crosses that boundary, never
-				// one embedded entirely within the damaged answer's data.
+				// Recover a frame that crosses that boundary, never one
+				// embedded entirely within the damaged answer's data.
 				if len(rest) > 0 && rest[0] != header {
 					for i := 1; i < len(f); i++ {
 						next := acc[i:]
-						if expectedReply(next, want, readBytes) && i+5+int(next[3]) > len(f) {
+						if c.accounts(next) && i+5+int(next[3]) > len(f) {
 							rest = next
 							break
 						}
@@ -290,34 +463,95 @@ func (c *Client) readAnswer(req []byte, want byte, readBytes int) ([]byte, error
 			if c.Trace != nil {
 				c.Trace("rx", f)
 			}
-			if f[1] == toolAdr && f[2] == ecuAddr {
-				if f[4] == want {
-					return f[5 : len(f)-1], nil // caller checks valid replies' sizes
+			if f[1] != toolAdr || f[2] != ecuAddr {
+				continue
+			}
+			_, newest, ok := c.arrived(f[4], len(f)-6)
+			switch {
+			case ok && want == respInit && f[4] == respInit:
+				if !settling || !c.open() {
+					return f[5 : len(f)-1], nil
 				}
-				// The answer to something else: a late one. The answer to
-				// this request may still follow it within the time allowed.
-				unexpected = &outOfStep{"ssm: unexpected answer " + hexs(f)}
+			case ok && want == respRead && f[4] == respRead && newest:
+				return f[5 : len(f)-1], nil
+			case ok:
+				// The answer to an earlier request, late. The answer to
+				// this one may still follow it within the time allowed.
+			case f[4] == respInit || want == respInit:
+				// An identification nobody waits for cannot be taken for
+				// the answer to a read. And whatever arrives while an
+				// identification is waited for was asked before it: the
+				// identification settles it.
+			default:
+				return nil, c.astray(f, size)
 			}
 		}
 	}
 	if damaged {
-		return nil, ErrDamaged
-	}
-	if unexpected != nil {
-		return nil, unexpected
+		return nil, c.gotDamaged(want, size)
 	}
 	return nil, ErrNoAnswer
 }
 
-// damagedAnswer reports whether b begins with a whole frame from the ECU to
-// the tool whose checksum is wrong, whatever it answers. settle counts such
-// a frame as an answer that has arrived.
-func damagedAnswer(b []byte) bool {
-	if len(b) < 5 || b[0] != header || b[1] != toolAdr || b[2] != ecuAddr || b[3] == 0 {
+// astray records an answer that nothing in the ledger accounts for, and
+// returns the error for the read it ends. b holds at least its header.
+func (c *Client) astray(b []byte, size int) error {
+	c.stray()
+	if b[4] == respRead {
+		return &outOfStep{fmt.Sprintf("ssm: an answer of %d bytes arrived that no request accounts for (%d were asked for)", int(b[3])-1, size)}
+	}
+	return &outOfStep{"ssm: unexpected answer " + hexs(b)}
+}
+
+// gotDamaged is called when the answer that was waited for came back
+// damaged. It has arrived all the same and leaves the ledger: the request
+// is then repeated as it was. For an identification that is the oldest
+// identify request, as in arrived; nothing else is taken as settled by a
+// frame that cannot be trusted.
+func (c *Client) gotDamaged(want byte, size int) error {
+	at := -1
+	for i, s := range c.out {
+		switch {
+		case want == respRead && s.kind == askedOnce && s.size == size:
+			at = i // the sizes in the ledger differ: this is the read written last
+		case want == respInit && s.kind == askedIdent && at < 0:
+			at = i
+		}
+	}
+	if at >= 0 {
+		c.out = append(c.out[:at], c.out[at+1:]...)
+	}
+	return ErrDamaged
+}
+
+// answerHeader reports whether b begins like a frame from the ECU to the
+// tool that carries a command.
+func answerHeader(b []byte) bool {
+	return len(b) >= 5 && b[0] == header && b[1] == toolAdr && b[2] == ecuAddr && b[3] != 0
+}
+
+// accounts reports whether b begins like an answer that a request in the
+// ledger accounts for: the answer to a read of a size that was asked for,
+// or an identification while one is open. It looks at the header and the
+// declared size only.
+func (c *Client) accounts(b []byte) bool {
+	if !answerHeader(b) {
 		return false
 	}
-	n := int(b[3]) + 5
-	return len(b) >= n && checksum(b[:n-1]) != b[n-1]
+	n := int(b[3]) - 1
+	for _, s := range c.out {
+		switch s.kind {
+		case askedIdent:
+			if b[4] == respInit && n >= identBytes {
+				return true
+			}
+		case askedOnce, askedRepeat:
+			if b[4] == respRead && s.size == n {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // expectedReply checks the header and declared payload size. Identification has
@@ -396,12 +630,24 @@ func (e *ECUInfo) Supports(byteNo, bit int) bool {
 
 // Init asks the ECU to identify itself.
 func (c *Client) Init() (*ECUInfo, error) {
-	p, err := c.exchange(frame(cmdInit), respInit, 0)
-	if err != nil {
-		return nil, err
+	if c.stream != nil {
+		return nil, errStreamActive
 	}
-	if len(p) < 8 {
-		return nil, fmt.Errorf("ssm: identification answer too short (%d bytes)", len(p))
+	req := frame(cmdInit)
+	var p []byte
+	for attempt := 0; ; attempt++ {
+		c.drain()
+		err := c.write(req, asked{kind: askedIdent})
+		if err != nil {
+			return nil, err
+		}
+		// An identification has identBytes at least (arrived).
+		if p, err = c.readAnswer(req, respInit, 0, false); err == nil {
+			break
+		}
+		if attempt >= c.Retries {
+			return nil, err
+		}
 	}
 	return &ECUInfo{
 		SSMID: strings.ReplaceAll(hexs(p[0:3]), " ", ""),
@@ -412,26 +658,17 @@ func (c *Client) Init() (*ECUInfo, error) {
 
 // ReadBytes reads one byte from each address.
 func (c *Client) ReadBytes(addrs []uint32) ([]byte, error) {
+	for _, a := range addrs {
+		if a > 0xFFFFFF {
+			return nil, fmt.Errorf("ssm: address %#x out of range", a)
+		}
+	}
 	out := make([]byte, 0, len(addrs))
 	for len(addrs) > 0 {
-		n := len(addrs)
-		if n > maxPerFrame {
-			n = maxPerFrame
-		}
-		req, err := addressRequest(addrs[:n], false)
+		n := min(len(addrs), planMax)
+		p, err := c.read(addrs[:n])
 		if err != nil {
 			return nil, err
-		}
-		p, err := c.exchange(req, respRead, n)
-		if err != nil {
-			return nil, err
-		}
-		if len(p) != n {
-			// The answer to another request, or an ECU that reads less
-			// than it was asked for. Whatever else is on its way is let
-			// arrive before the next request.
-			c.astray = true
-			return nil, &outOfStep{fmt.Sprintf("ssm: asked for %d bytes, got %d", n, len(p))}
 		}
 		out = append(out, p...)
 		addrs = addrs[n:]
