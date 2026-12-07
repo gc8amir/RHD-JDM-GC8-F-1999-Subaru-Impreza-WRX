@@ -15,10 +15,10 @@ function findToken() {
 
 export const token = findToken();
 
-async function request(method, path, body, headers = {}) {
+async function request(method, path, body, headers = {}, signal) {
   let resp;
   try {
-    resp = await fetch(path, { method, body, headers: { 'X-GC8-Token': token, ...headers }, cache: 'no-store' });
+    resp = await fetch(path, { method, body, headers: { 'X-GC8-Token': token, ...headers }, cache: 'no-store', signal });
   } catch (e) {
     throw new Error('The program is not answering. Is the gc8tune window still open?');
   }
@@ -37,7 +37,7 @@ async function request(method, path, body, headers = {}) {
   return data;
 }
 
-export const get = (path) => request('GET', path);
+export const get = (path, signal) => request('GET', path, undefined, {}, signal);
 export const post = (path, body) => request('POST', path, body === undefined ? undefined : JSON.stringify(body), { 'Content-Type': 'application/json' });
 export const upload = (path, file) => request('POST', path, file, { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name || 'file') });
 export const streamURL = () => `/api/live/stream?t=${encodeURIComponent(token)}`;

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -193,7 +195,8 @@ func (sv *Server) hRecordingHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, page)
 }
 
-func (sv *Server) hRecordingDownload(w http.ResponseWriter, r *http.Request) {
+// Keep the validated directory and file open for the entire operation.
+func (sv *Server) withSavedRecording(w http.ResponseWriter, r *http.Request, serve func(*os.Root, string, *os.File, fs.FileInfo)) {
 	name := r.URL.Query().Get("name")
 	if !finalRecordingName.MatchString(name) {
 		fail(w, http.StatusBadRequest, "Choose a filename from Saved recordings.")
@@ -225,7 +228,51 @@ func (sv *Server) hRecordingDownload(w http.ResponseWriter, r *http.Request) {
 		recordingReadError(w, fs.ErrNotExist)
 		return
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	http.ServeContent(w, r, name, actual.ModTime(), file)
+	serve(dir, name, file, actual)
+}
+
+func (sv *Server) hRecordingDownload(w http.ResponseWriter, r *http.Request) {
+	sv.withSavedRecording(w, r, func(_ *os.Root, name string, file *os.File, info fs.FileInfo) {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		http.ServeContent(w, r, name, info.ModTime(), file)
+	})
+}
+
+func (sv *Server) hRecordingSHA256(w http.ResponseWriter, r *http.Request) {
+	sv.withSavedRecording(w, r, func(dir *os.Root, name string, file *os.File, before fs.FileInfo) {
+		h := sha256.New()
+		buf := make([]byte, 64<<10)
+		remaining := before.Size()
+		for {
+			if err := r.Context().Err(); err != nil {
+				fail(w, http.StatusRequestTimeout, "The checksum request ended before the file was read.")
+				return
+			}
+			if remaining == 0 {
+				break
+			}
+			n, err := io.ReadFull(file, buf[:min(int64(len(buf)), remaining)])
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				fail(w, http.StatusConflict, "The saved recording changed while its checksum was being calculated. Try again.")
+				return
+			}
+			if err != nil {
+				recordingReadError(w, err)
+				return
+			}
+			h.Write(buf[:n])
+			remaining -= int64(n)
+		}
+		after, err := dir.Lstat(name)
+		if err != nil {
+			recordingReadError(w, err)
+			return
+		}
+		if !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+			fail(w, http.StatusConflict, "The saved recording changed while its checksum was being calculated. Try again.")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"name": name, "bytes": before.Size(), "sha256": hex.EncodeToString(h.Sum(nil))})
+	})
 }

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 13:07 UTC.
+Last updated: 2026-12-07, 13:18 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 224 of 364 points).** The figure is points done out of points in the
+**About 62 % (estimate; 225 of 364 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -109,10 +109,10 @@ is worked out again; the change is noted under the table.
 | 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | done with the commit of 2026-12-07, 12:59 UTC ("Commit by commit"), with two more defects the attack on it found |
 | 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | done: the guard was in the merged tree; its test came with the commit of 2026-12-07, 12:59 UTC (`TestAnOlderRecordingFinishedLateLeavesTheNewerOneInTheStatus`) |
 | 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | done with the commit of 2026-12-07, 13:07 UTC |
-| 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, {now} UTC ("Commit by commit"); Codex's probes replayed there. Not tried on the car |
+| 23u. Codex's review of `e4c851a` (companion repository, `review/2026-12-07-e4c851a.md`), the reader: a read lengthened by repeating its last address gives a wrong reading on an ECU that answers each distinct address once; an answer split across the stop of a continuous read is read as another; the ninth request to identify is not counted; a damaged answer frees its length; another ECU in the middle of a session is read on; a reopen after a break the ECU ignored takes the old stream's answers. Also what the rework turned up (a late answer in two parts after an identification; a silent ECU ending the link after about 23 minutes; an adapter's own bytes stopping every connect; the SSM id in the message) | 6 | done with the commit of 2026-12-07, 12:26 UTC (`d75be25`, "Commit by commit"); Codex's probes replayed there. Not tried on the car |
 | 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
 | 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | open |
-| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | open |
+| 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | half done: pull request 9 with the commit of 2026-12-07, 13:18 UTC ("Commit by commit"); pull request 10 open |
 | 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
 | **Total** | **364** | **224 done** |
@@ -394,7 +394,58 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 13:07 UTC. "live, logs: what is remembered for an ECU is what
+**2026-12-07, 13:18 UTC. "live: the SHA-256 of a saved recording, worked
+out on request (Codex's pull request 9)"** (parent `867ad51`).
+- Why: Codex's pull request 9 of the companion repository (`f410759`,
+  line 23x). A copy of a saved recording can be checked against the
+  file the program wrote, also a recording too large to open under
+  Logs.
+- Change (Codex's code, taken as written except where named):
+    - `internal/server/recording_history.go`: `GET
+      /api/live/history/sha256?name=` reads a finished recording of
+      Saved recordings in pieces of 64 KiB and answers its size and
+      SHA-256. The checks that keep the download to a plain file of the
+      recordings folder (the name, no link, the file opened is the file
+      listed) are shared by both (`withSavedRecording`). A request that
+      ends before the file is read answers 408; a file that gets shorter
+      or longer, is replaced, or has its time changed while it is read
+      answers 409 and no checksum. A Range header does not shorten what
+      is read. Nothing is sent to the ECU.
+    - `server.go`: the route.
+    - `web/js/recording-history.js`, `api.js`: **Show SHA-256** beside
+      each recording and a **Compare with SHA-256** box. Loading the
+      list again stops the requests of the list before it.
+    - Added on this side: `web/js/checksum.js` (the comparison on its
+      own, so that it can be tested without a browser) and
+      `page_checksum_test.go`: a checksum pasted from PowerShell's
+      `Get-FileHash`, in capitals and with a space or line break around
+      it, matches. The test fails with the lowercasing taken out.
+- Tests: Codex's four (`recording_fingerprint_test.go`: the same bytes
+  after a restart and after a same-length change with the time kept;
+  a file longer than the 128 MiB import limit read to its end; only
+  files of Saved recordings, no link; a read that is cut off) and the
+  page test.
+- Checks: Codex's command `go test -race -count=2 -run
+  'TestRecording(Fingerprint|History)' ./internal/server` ok. Three
+  versions of the handler, each with one check taken out through a Go
+  overlay (the end of the request, the comparison after reading, a file
+  that got shorter), each fail one subtest of
+  `TestRecordingFingerprintRejectsInterruptedReads`. `gofmt -l .`,
+  `go vet ./...` and `go test ./... -count=1` at the commit's gate.
+- Integration: applied to `867ad51` with a three-way merge. One
+  conflict, in `docs/safety-and-limits.md`: Codex's sentences on the
+  checksum and the paragraph on the time between rows of `867ad51`
+  were both kept.
+- Documents: `docs/user-guide.md` (Saved recordings: Show SHA-256 and
+  the PowerShell command); `docs/safety-and-limits.md` (what the
+  checksum shows and what it does not).
+- Not tried: the PowerShell command was not run here (no Windows); the
+  owner's computer has not shown the button.
+- Also in this commit: line 23u carried a placeholder where it should
+  name `d75be25`; corrected.
+- Next for Codex: pull request 10 is next on this side.
+
+**2026-12-07, 13:07 UTC. `867ad51` "live, logs: what is remembered for an ECU is what
 was asked for; a date in the time column of a log counts"** (parent
 `3bc1858`).
 - Why: two findings of Codex. Line 23t-4 (review of `037da41`,
