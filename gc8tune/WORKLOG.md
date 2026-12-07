@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 02:39 UTC.
+Last updated: 2026-12-07, 03:50 UTC.
 
 ## Progress
 
-**About 67 % (estimate).** The figure is points done out of points in the
+**About 69 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -71,9 +71,11 @@ is worked out again; the change is noted under the table.
 | 16c. The AEM 30-0310 wideband the owner has: its analog output from AEM's own manual, the tune's wideband calibration checked against it, and a log of it recorded apart and merged by time | 3 | open; a guess |
 | 17. The staged e-tuning loop asked for in issue 2 of the review repository: the closed-loop cruise revisions end to end, with restart and rollback replay | 8 | open; a guess. Codex's branch `codex/staged-cruise` (draft pull request 5 of the companion repository, `f5f16a0`) records which tune is installed and pairs drives with it; the candidate, its installation and the comparison of a fresh drive are still to be written |
 | 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | open |
-| 19. Owner's request of 2026-12-07: everything projectLAMBDA does with this car and its OBD adapter, and what can be improved, the Bluetooth link included. First the comparison against both builds again; then what can be closed without the vendor's flash routines (logging profiles kept, a wideband on a second port, finding and holding the link); what cannot be closed is said plainly | 6 | open; a guess until the comparison is in |
+| 19a. Owner's request of 2026-12-07 (line 19), the Bluetooth part, built from the vendor's public guide for beta 1.7.3.6 (its licence forbids decompiling): reconnect by itself when the link drops, with a running recording going on; "Find the tuner" asks every port to identify the ECU; the values chosen are kept per firmware id between runs | 3 | done on branch `claude/project-thread-tc5f8u` (commit `f3db71b`); browser check of the off, find, reconnecting and back states |
+| 19b. Found while testing 19a: at the noise rate of the owner's own logs a damaged answer waited out the whole 1.2 s before it was asked for again (40 readings took about 20 s); a short loss of the link was not a gap in the saved recording; the retry status was changed in place while being written out (race detector) | 1 | done (commit `f3db71b`) |
+| 19. The rest of line 19: the comparison against both builds again; a wideband on a second port; a direct Bluetooth socket connection as projectLAMBDA's own logs show it using (cannot be tested here); what cannot be closed is said plainly | 3 | open; a guess until the comparison is in |
 | 20. Two independent final reviews together with Codex (owner, 2026-12-07): each one a review here by agents that did not write the code, the same commit handed to Codex, and what both turn up fixed | 6 | open; a guess |
-| **Total** | **253** | **170 done** |
+| **Total** | **254** | **174 done** |
 
 Changes to the plan:
 
@@ -268,6 +270,12 @@ Changes to the plan:
   guess). Line 17 grows from 5 to 8 points now that its parts are
   known. The total went from 234 to 253; 170 points are done: 67 %.
   Without today's additions it would have been 170 of 234, 73 %.
+- 2026-12-07, 03:50 UTC. The Bluetooth part of line 19 is done on the
+  project thread's branch `claude/project-thread-tc5f8u` (commit
+  `f3db71b`): line 19a, 3 of its 6 points. Testing it turned up three
+  defects (line 19b, 1 point, new, done in the same commit). The rest of
+  line 19 keeps 3 points. The total went from 253 to 254; 174 points are
+  done: 69 %. Without the new line it would have been 173 of 253, 68 %.
 
 ## Done
 
@@ -1940,7 +1948,11 @@ current tune's text exactly.
   recording; a request that does not come back at all ends the link
   after the longest a reading can take plus 15 s and saves the
   recording; if the port just goes quiet, the link stays up and says
-  that it is still trying until it is disconnected.
+  that it is still trying until it is disconnected. With "Reconnect by
+  itself" (line 19a) the first two bring the link back on the same port
+  instead; how long Windows takes to let the tuner's port be opened
+  again was not measured, and "Find the tuner" was tested with
+  simulated ports only.
 - The knock value read at address 0x22. It comes from an open-source
   definition and is unconfirmed for this ECU.
 - The meaning of trouble codes.
