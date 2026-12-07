@@ -773,6 +773,56 @@ func TestALostLinkIsNotBroughtBackOnAPortItsRecordsDoNotConfirm(t *testing.T) {
 	}
 }
 
+// Matching ECU IDs cannot prove which Bluetooth device answered the first
+// time. If the lost link had no identity, a later Bluetooth listing stops
+// the old recording, even if the listing appears only after serial open.
+func TestAnUnidentifiedLinkCannotResumeThroughNewlyListedBluetooth(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		late      bool
+		wantOpens int
+	}{
+		{"known before reopen", false, 0}, {"known at identification", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+			b := newBench()
+			b.known, b.at["COM7"] = false, A
+			a := newBenchApp(t, b, 20*time.Second)
+			recordOnA(t, a)
+			b.set(func(b *bench) {
+				b.at["COM7"], b.at["COM9"] = B, A
+				b.known = !tc.late
+				if tc.late {
+					b.afterOpen = func(b *bench, _ string) { b.known = true }
+				}
+			})
+			A.last().gone.Store(true)
+			st := waitHold(t, a, 8*time.Second, "held drive to finish or resume", func(s holdStatus) bool {
+				return s.State == "off" && s.LastRecording != nil && s.LastRecording.Saved != "" || s.Restored > 0 && s.Polls >= 2
+			})
+			if st.State != "off" || !strings.Contains(st.Error, deviceB) {
+				t.Errorf("automatic reconnect: state %q, error %q", st.State, st.Error)
+			}
+			if inits, reads := B.requests(); inits != int64(tc.wantOpens) || reads != 0 || b.opened() != 1+tc.wantOpens {
+				t.Errorf("replacement: %d opens, %d identifies, %d reads", b.opened()-1, inits, reads)
+			}
+			if st.LastRecording == nil || st.LastRecording.Saved == "" {
+				t.Fatal("original recording was not finalized")
+			}
+			_, rows := downloadedDrive(t, a, st.LastRecording.Saved)
+			if len(rows) < 2 {
+				t.Fatal("empty original recording")
+			}
+			for _, row := range rows[1:] {
+				if row[1] != "1000" {
+					t.Fatalf("unexpected engine speed in original: %v", row)
+				}
+			}
+		})
+	}
+}
+
 // The same holds for a port Windows listed as the incoming port of its
 // Bluetooth serial service before it was opened (an adapter answers on it
 // here): once the ECU has answered, the records must say so again, in
@@ -888,54 +938,173 @@ func TestARequestForOtherValuesNamingAnotherDeviceIsHeldToTheLinkThatIsUp(t *tes
 	}
 }
 
-// Codex's review of 22:05 UTC on issue 26: a link comes up on COM7 while
-// Windows cannot be asked which device each port belongs to, so nothing is
-// known of the port. A window that had COM7 listed as A's then asks for
-// other values on that link and sends A, after A has moved to COM9 and B
-// has COM7. The link that is up says nothing of the port, so the device the
-// request names counts: nothing is opened and B gets nothing. With A still
-// on COM7 the same request reads the other values on A, and with the link
-// off a request for B reads B.
-func TestARequestNamingADeviceIsHeldToItOnALinkWindowsSaidNothingAbout(t *testing.T) {
-	A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
-	b := newBench()
-	b.at["COM7"] = A
-	a := newBenchApp(t, b, 20*time.Second)
-	a.must("POST", "/api/tune?slot=current", plainTune(), nil)
-	unidentified := func() {
-		t.Helper()
-		a.must("POST", "/api/live/disconnect", nil, nil)
-		b.set(func(b *bench) { b.known = false })
-		connectFor(t, a, map[string]any{"port": "COM7", "params": []string{"rpm"}})
-		a.must("POST", "/api/live/record", map[string]any{"on": true}, nil)
-		waitForPolls(t, a, 3)
-		b.set(func(b *bench) { b.known = true })
+// The active COM number was never identified. A request from another window
+// or a fresh Windows listing cannot prove which adapter gave the original
+// readings. A refusal must leave the original handle and its recording live.
+func TestChangingProfileOnAnUnidentifiedBluetoothLinkKeepsItsRecording(t *testing.T) {
+	for _, tc := range []struct {
+		name, device     string
+		moved, inventory bool
+	}{
+		{"same A", deviceA, false, true},
+		{"remembered A after B took COM7", deviceA, true, true},
+		{"stale B after B took COM7", deviceB, true, true},
+		{"no address but COM7 is now Bluetooth", "", true, true},
+		{"window knows A but Windows still cannot identify it", deviceA, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+			b := newBench()
+			b.known, b.at["COM7"] = false, A
+			a := newBenchApp(t, b, 20*time.Second)
+			recordOnA(t, a)
+			b.set(func(b *bench) {
+				b.known = tc.inventory
+				if tc.moved {
+					b.at["COM7"], b.at["COM9"] = B, A
+				}
+			})
+			code, msg := a.errorOf("POST", "/api/live/connect", map[string]any{"port": "COM7", "device": tc.device, "profile": allSupportedProfile})
+			if code != 422 || !strings.Contains(msg, "Disconnect") || !strings.Contains(msg, "Look again") {
+				t.Fatalf("profile request: HTTP %d, %q", code, msg)
+			}
+			var after holdStatus
+			a.must("GET", "/api/live/status", nil, &after)
+			if after.State != "on" || !after.Recording || len(after.Params) != 1 || after.Params[0].ID != "rpm" {
+				t.Fatalf("original profile or recording changed: %+v", after)
+			}
+			waitHold(t, a, 4*time.Second, "more original readings after refusal", func(s holdStatus) bool {
+				return s.Recording && s.Polls > after.Polls
+			})
+			a.must("POST", "/api/live/disconnect", map[string]any{}, nil)
+			a.must("GET", "/api/live/status", nil, &after)
+			if after.LastRecording == nil || after.LastRecording.Saved == "" {
+				t.Fatal("original recording was not saved at disconnect")
+			}
+			_, rows := downloadedDrive(t, a, after.LastRecording.Saved)
+			if len(rows) < 2 {
+				t.Fatal("empty original recording")
+			}
+			for _, row := range rows[1:] {
+				if row[1] != "1000" {
+					t.Fatalf("unexpected engine speed in original: %v", row)
+				}
+			}
+			if inits, reads := B.requests(); b.opened() != 1 || inits != 0 || reads != 0 {
+				t.Errorf("%d total opens; replacement got %d identifications and %d reads", b.opened(), inits, reads)
+			}
+			if tc.inventory {
+				selected := A
+				if tc.moved {
+					selected = B
+				}
+				connectFor(t, a, map[string]any{"port": "COM7", "device": selected.address, "profile": allSupportedProfile})
+				if _, reads := selected.requests(); reads == 0 || b.opened() != 2 {
+					t.Fatalf("deliberate connection: %d opens, %d reads", b.opened(), reads)
+				}
+			}
+		})
 	}
-	unidentified()
-	_, before := A.requests()
-	connectFor(t, a, map[string]any{"port": "COM7", "device": deviceA, "profile": "all-supported"})
-	if _, reads := A.requests(); reads <= before {
-		t.Fatalf("with COM7 still A's: %d read request(s) to A before, %d after", before, reads)
-	}
+}
 
-	unidentified()
-	b.set(func(b *bench) { b.at["COM7"], b.at["COM9"] = B, A })
-	opens := b.opened()
-	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "device": deviceA, "profile": "all-supported"}, nil)
-	st := waitHold(t, a, 6*time.Second, "the request refused", func(s holdStatus) bool { return s.State == "off" && s.Error != "" })
-	want := "COM7 was listed as the outgoing port of Bluetooth device " + deviceA + ", and Windows now lists it as the outgoing port of Bluetooth device " + deviceB + ". Nothing was opened."
-	if !strings.Contains(st.Error, want) {
-		t.Errorf("status: %q, want %q", st.Error, want)
+// The inventory can become readable only after the previous connection has
+// been released. A profile change must still take no data from a new device.
+func TestUnidentifiedLinkBecomesBluetoothWhileReopening(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		visibleAt int32
+		wantInits int64
+	}{
+		{"before opening", 2, 0}, {"after identification", 3, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+			b := newBench()
+			b.at["COM7"] = A
+			var changed atomic.Bool
+			var inventories atomic.Int32
+			a := newAppWith(t, func(cfg *Config) {
+				cfg.OpenPort, cfg.ListPorts = b.open, b.names
+				cfg.btInventory = func() btInventory {
+					if changed.Load() && inventories.Add(1) >= tc.visibleAt {
+						return b.inventory()
+					}
+					return btInventory{}
+				}
+			})
+			recordOnA(t, a)
+			b.set(func(b *bench) { b.at["COM7"], b.at["COM9"] = B, A })
+			changed.Store(true)
+			a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "profile": allSupportedProfile}, nil)
+			st := waitHold(t, a, 5*time.Second, "reopen checked", func(s holdStatus) bool {
+				return s.State == "off" && s.Error != "" || s.State == "on" && s.Polls > 0
+			})
+			if st.State != "off" || !strings.Contains(st.Error, "Which device the link that was on that port before was on is not known") || st.LastRecording == nil || st.LastRecording.Saved == "" {
+				t.Fatalf("reopen: %+v", st)
+			}
+			if inits, reads := B.requests(); inits != tc.wantInits || reads != 0 {
+				t.Errorf("replacement got %d identifications and %d reads", inits, reads)
+			}
+		})
 	}
-	if n := b.opened() - opens; n != 0 {
-		t.Errorf("%d port(s) opened", n)
+}
+
+// A second window can change the profile again before the preceding Connect
+// finishes opening the port. Keep any device already named by the first
+// request or found by its pre-open Windows inventory.
+func TestConnectingPortKeepsItsDeviceAcrossAnotherProfileRequest(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		label := "device from first request"
+		first := map[string]any{"port": "COM7", "device": deviceA, "params": []string{"rpm"}}
+		if known {
+			label = "device from first inventory"
+			delete(first, "device")
+		}
+		t.Run(label, func(t *testing.T) {
+			A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+			b := newBench()
+			b.known, b.at["COM7"] = known, A
+			entered, release := make(chan struct{}), make(chan struct{})
+			var firstOpen atomic.Bool
+			a := newAppWith(t, func(cfg *Config) {
+				cfg.ListPorts, cfg.btInventory = b.names, b.inventory
+				cfg.OpenPort = func(port string) (ssm.Port, error) {
+					p, err := b.open(port)
+					if firstOpen.CompareAndSwap(false, true) {
+						close(entered)
+						<-release
+					}
+					return p, err
+				}
+				cfg.LinkWait = 25 * time.Millisecond
+			})
+			defer close(release)
+			a.must("POST", "/api/live/connect", first, nil)
+			select {
+			case <-entered:
+			case <-time.After(4 * time.Second):
+				t.Fatal("first request did not reach the serial open")
+			}
+			b.set(func(b *bench) { b.known, b.at["COM7"], b.at["COM9"] = true, B, A })
+			a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "device": deviceB, "profile": allSupportedProfile}, nil)
+			checkReplacementWasHeld(t, a, B)
+		})
 	}
-	if inits, reads := B.requests(); inits != 0 || reads != 0 || len(B.opened) != 0 {
-		t.Errorf("B: %d opening(s), %d identify and %d read request(s)", len(B.opened), inits, reads)
+}
+
+func checkReplacementWasHeld(t *testing.T, a *app, replacement *adapter) {
+	t.Helper()
+	st := waitHold(t, a, 6*time.Second, "profile request to finish", func(s holdStatus) bool {
+		return s.State == "on" && s.Polls >= 1 || s.State == "off" && s.Error != ""
+	})
+	if st.State != "off" || !strings.Contains(st.Error, deviceA) || !strings.Contains(st.Error, deviceB) {
+		t.Errorf("profile change: state %q, error %q", st.State, st.Error)
 	}
-	connectFor(t, a, map[string]any{"port": "COM7", "device": deviceB, "params": []string{"rpm"}})
-	if _, reads := B.requests(); reads == 0 {
-		t.Error("B was not read once the link was off")
+	replacement.mu.Lock()
+	opens := len(replacement.opened)
+	replacement.mu.Unlock()
+	if init, reads := replacement.requests(); opens != 0 || init != 0 || reads != 0 {
+		t.Errorf("replacement adapter: %d opens, %d identifications and %d reads", opens, init, reads)
 	}
 }
 

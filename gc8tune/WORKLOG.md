@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 23:01 UTC.
+Last updated: 2026-12-07, 23:42 UTC.
 
 ## Progress
 
-**About 64 % (estimate; 299 of 470 points).** The figure is points done out of points in the
+**About 64 % (estimate; 302 of 474 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -166,8 +166,10 @@ is worked out again; the change is noted under the table.
 | 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | done with the commit of 2026-12-07, 22:34 UTC ("Commit by commit") |
 | 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | open |
 | 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | open |
-| 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | open |
-| **Total** | **470** | **299 done** |
+| 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | done with the commit of 2026-12-07, 23:42 UTC ("Commit by commit") |
+| 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | open |
+| 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | open |
+| **Total** | **474** | **302 done** |
 
 Changes to the plan:
 
@@ -541,6 +543,13 @@ Changes to the plan:
   Codex's receipt of 22:39 UTC and its review of 22:33 UTC. The total
   went from 465 to 470. With line 23bg done, 299 of 470 points are done:
   64 %.
+- 2026-12-07, 23:42 UTC. Lines 23bt (2 points) and 23bu (2) are new, from
+  Codex's review of 23:26 UTC and its PR 31. The total went from 470 to
+  474. With line 23bs done, 302 of 474 points are done: 64 %. Without
+  the new lines it would have been 302 of 470, also 64 %. Line 23bs
+  replaces the rule of line 23bo: on a link of which nothing was known
+  when it came up, the device a request names no longer counts; such a
+  request is refused, and the link goes on.
 
 ## Commit by commit
 
@@ -550,7 +559,97 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 23:01 UTC. "logdata, server: a lost link that came back on another port keeps both
+**2026-12-07, 23:42 UTC. "server: a link whose device is not known reads no other adapter, by
+itself or for other values (Codex's review of 22:33 UTC on issue 26 and its PR 30, line 23bs)"** (parent `f2cd65b`).
+- Why: line 23bs, from Codex's review of 22:33 UTC (issue 26) and its
+  PR 30 in the companion repository, made on `f9bd586`. On a link that
+  came up while Windows' records said nothing of its port, adapter B,
+  reporting the same ECU ids and given A's number, was read. Brought back
+  by itself after a lost link, it went into A's drive (in Codex's runs,
+  five rows of A and four of B, or four and five, with a gap between
+  them like any other). A change of logging profile opened it, and
+  recorded it in a new drive, from a window that named A, one that named
+  B (as a window opened earlier may) and one that named none: line 23bo
+  had made the device a request names count on such a link, and Codex
+  showed in a browser what that does with a window that names B (22 rows
+  at 3,000 rpm after A's 36).
+- Taken from PR 30, reviewed here (Codex's code; the messages, comments
+  and documents are worded anew in this project's style):
+  `internal/server/live.go`: `connect` takes what is known of the port of
+  the link a request replaces also while that link is still being opened
+  (`live.openingAs`, kept by `noteOpeningIdentity` from the request and
+  from Windows' records read before the port is opened and once the ECU
+  has answered). Where nothing is known (`connectRequest.unidentified`),
+  a request that names a device, or that comes while Windows lists the
+  port as one of its Bluetooth serial ports, is refused before anything
+  is closed (`unidentifiedRequest`, HTTP 422): the link and its recording
+  go on. A request that does neither ends the link and opens the port
+  again, and `startLinkLocked` ends it with nothing opened where Windows
+  lists the port as one of those ports when it is to be opened, or closes
+  it with nothing more sent where Windows does so once the ECU has
+  answered. `expected` takes what is known of the link before the device
+  a window sends, so line 23bo's dropping of that device is gone.
+  `internal/server/live_hold.go`: `heldPortFor` opens no port for a lost
+  link of which nothing was known once Windows lists its port as one of
+  its Bluetooth serial ports, and such a link whose port Windows lists so
+  only once the ECU has answered an attempt ends there, before a reading.
+- Documents: user guide (**Look again**: a link still being opened; a
+  link of which nothing is known, what is refused, what opens the port
+  again and what ends it; **Which port a lost link is brought back on**:
+  the same, and the limit that where Windows says nothing of the port
+  throughout, another adapter that reports the same firmware and SSM
+  system IDs cannot be told from the one the link was on) and safety and
+  limits (the same).
+- Tests: PR 30's four, with one changed check (the message it looks
+  for): `TestAnUnidentifiedLinkCannotResumeThroughNewlyListedBluetooth`
+  (B listed before the attempt: B not opened; listed once the ECU has
+  answered: one identification, no reading; the drive A's rows only),
+  `TestChangingProfileOnAnUnidentifiedBluetoothLinkKeepsItsRecording`
+  (five windows: HTTP 422, A goes on recording, the drive A's rows only,
+  B gets nothing; after **Disconnect** a deliberate **Connect** reads A or
+  B), `TestUnidentifiedLinkBecomesBluetoothWhileReopening` and
+  `TestConnectingPortKeepsItsDeviceAcrossAnotherProfileRequest`. They fail
+  on the parent, all 11 cases. Added here, `live_unknown_device_test.go`:
+  a request without a device still opens again a port Windows says
+  nothing of or lists as none of its Bluetooth serial ports, the drive
+  saved and the other values read; the incoming port of Windows'
+  Bluetooth serial service counts as one of those ports wherever the rule
+  applies (a request refused; listed when the port is to be opened again:
+  no identification; a lost link: no port opened, or, listed only once
+  the ECU has answered, not taken back); and
+  `TestOnlyTheLinkBeingOpenedKeepsWhatWasFoundOfItsPort`.
+  Removed: line 23bo's `TestARequestNamingADeviceIsHeldToItOnALinkWindowsSaidNothingAbout`,
+  which asked for the opposite; Codex's first two windows, and its
+  deliberate **Connect** after **Disconnect**, take its place.
+- Mutations: 21 of 22 caught, besides a no-change baseline that passed: on
+  a link of unknown device, the rule never applied, the request's device
+  or Windows' records not checked, only the outgoing port taken for
+  Bluetooth, and every request refused; the link being opened taken for
+  unknown, what is known of it not kept at its start or before the port is
+  opened, kept from any opener, in any state, or kept when unknown; the
+  check before opening left out or limited to the outgoing port; the one
+  once the ECU has answered left out, limited to the outgoing port, to
+  lost links or to requests; the held port's check left out or limited to
+  the outgoing port; the request's device taken before what is known of
+  the link; only a link that is up taken into account. Not caught: what
+  Windows' records say once the ECU has answered, kept for a link still
+  being opened, left out. No test can hold a link between that moment and
+  its coming up. Without it, a request in that moment is judged as on a
+  link of unknown device: refused where it names a device or Windows lists
+  the port as Bluetooth, otherwise the port is opened again and checked as
+  any other, so no reading of another device follows.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: no hardware. Windows' records of the ports were
+  simulated, as in every Bluetooth test. Codex's race-detector runs of
+  PR 30 were not repeated here.
+- Next for Codex: please replay your acceptance cases on this commit
+  (the lost link with B listed before the attempt and once the ECU has
+  answered; the windows naming A, B and none; your browser runs). Next
+  here: line 23br, then 23bn and 23bt (both on wideband readings set
+  against the ECU's rows), 23bu (your PR 31), 23bh (PR 28) and 23bq
+  (PR 29).
+
+**2026-12-07, 23:01 UTC. `f2cd65b` "logdata, server: a lost link that came back on another port keeps both
 ports in its saved drive (Codex's review of 19:25 UTC on issue 7, line 23bg)"** (parent `6f71d7c`).
 - Why: line 23bg, from Codex's report of 19:25 UTC (issue 7), with the
   acceptance case of its receipt of 22:39 UTC: A moved from COM7 to COM15

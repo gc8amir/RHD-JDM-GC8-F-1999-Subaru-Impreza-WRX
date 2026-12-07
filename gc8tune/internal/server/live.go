@@ -344,6 +344,13 @@ type live struct {
 	// cur is what the link that is up, or being reconnected, was asked for
 	// and found: what reconnecting needs to bring the same link back.
 	cur *linkInfo
+	// openingAs is what is known so far of the port of a link that Connect
+	// is opening, until it is up and cur is set: what the request named or
+	// replaced, and then what Windows' records said of the port before it
+	// was opened and once the ECU had answered (see noteOpeningIdentity).
+	// A request for the same port in the meantime is held to it, as to
+	// cur's (see connect).
+	openingAs portIdentity
 	// hold is the lost link being brought back, from the moment the link is
 	// lost until it is back, given up or ended (see live_hold.go). It holds
 	// the time at which trying stops, and the clock that gives the link up
@@ -431,23 +438,35 @@ type connectRequest struct {
 	// Device is the Bluetooth device the page listed Port as the outgoing
 	// port of, when it did. A port Windows lists as anything else when it
 	// is to be opened is not opened (see bindIdentity). For the port of the
-	// link that is up, active counts instead (see connect).
+	// link that is up or being opened, what is known of that link counts
+	// instead (active; see connect).
 	Device string `json:"device,omitempty"`
-	// active is what Windows' records said of Port while the ECU first
-	// answered on the link this request replaces, when that link is on the
-	// same port (see connect). It stands in for Device: a window asking for
-	// other values on the link that is up opens no other device, whether it
-	// sends no device or another one.
+	// active is what is known of Port from the link this request replaces,
+	// when that link is on the same port: what Windows' records said of it
+	// while the ECU first answered on the link that is up, or what was
+	// known so far of a link still being opened (live.openingAs). Where it
+	// is known, it stands in for Device: a window asking for other values
+	// on that link opens no other device, whether it sends no device or
+	// another one.
 	active portIdentity
+	// unidentified is set when the link this request replaces, on the same
+	// port, is one of which nothing is known (active is not known): which
+	// device it is on cannot be told. Such a request is refused where it
+	// names a device or Windows lists the port as one of its Bluetooth
+	// serial ports (see unidentifiedRequest); otherwise the port is opened
+	// again, and the new link is ended where Windows lists the port as one
+	// of them before it is opened or once the ECU has answered (see
+	// startLinkLocked).
+	unidentified bool
 }
 
-// expected is what Port is to be, by what the page listed it as or by the
-// link this request replaces.
+// expected is what Port is to be: what is known of it from the link this
+// request replaces, or else what the page listed it as.
 func (req connectRequest) expected() portIdentity {
-	if req.Device != "" {
-		return listedAs(req.Device)
+	if req.active.known {
+		return req.active
 	}
-	return req.active
+	return listedAs(req.Device)
 }
 
 const allSupportedProfile = "all-supported"
@@ -534,19 +553,30 @@ func (sv *Server) connect(req connectRequest) error {
 		// another device is connected to once the link is off (Codex's
 		// review of 20:37 UTC on issue 26: a window that remembered B at
 		// A's number had B opened, and recorded, once B had that number
-		// back). Where those records said nothing of the port, the device
-		// the request names still counts (Codex's review of 22:05 UTC on
-		// issue 26: a window that had the port listed as A's asked for
-		// other values on such a link, and B, which had the number by
-		// then, was opened and recorded).
+		// back). A link still being opened says what was known of its port
+		// so far (live.openingAs). Where nothing is known of the port of
+		// the link this request replaces, which device that link is on
+		// cannot be told, and so neither whether the device the request
+		// names, or the one Windows lists the port as now, is that one
+		// (Codex's review of 22:33 UTC on issue 26, and its PR 30: from a
+		// window that named A, one that named B and one that named none,
+		// B, which had A's number by then, was opened and recorded): such
+		// a request is refused, and the link goes on as it was.
 		l.mu.Lock()
-		if c := l.cur; c != nil && l.st.State != "off" && strings.EqualFold(l.st.Port, req.Port) {
-			req.active = c.ident
-			if c.ident.known {
-				req.Device = ""
+		if l.st.State != "off" && strings.EqualFold(l.st.Port, req.Port) {
+			if l.cur != nil {
+				req.active = l.cur.ident
+			} else if l.st.State == "connecting" {
+				req.active = l.openingAs
 			}
+			req.unidentified = !req.active.known
 		}
 		l.mu.Unlock()
+		if req.unidentified {
+			if err := unidentifiedRequest(req, sv.btInventory()); err != nil {
+				return err
+			}
+		}
 	}
 	sv.disconnectLocked()
 	l.mu.Lock()
@@ -554,6 +584,37 @@ func (sv *Server) connect(req connectRequest) error {
 	l.mu.Unlock()
 	sv.startLinkLocked(req, nil)
 	return nil
+}
+
+// unidentifiedRequest refuses a request for the port of a link of which
+// nothing is known (connectRequest.unidentified) where the request names a
+// device or Windows lists the port as one of its Bluetooth serial ports
+// (inv): which device the link is on cannot be told, so it cannot be
+// checked against either. A request that does neither is not refused.
+func unidentifiedRequest(req connectRequest, inv btInventory) error {
+	var against string
+	if req.Device != "" {
+		against = "Bluetooth device " + req.Device + ", which this request names"
+	} else if now := inv.identify(req.Port); now.side != "" {
+		against = "what Windows now lists that port as: " + now.String()
+	} else {
+		return nil
+	}
+	return fmt.Errorf("Which device the link on %s is on is not known, so it cannot be checked against %s. Nothing was changed: the link goes on as it was. To read other values, choose \"Disconnect\", then \"Look again\", then the tuner's port, and connect.", req.Port, against)
+}
+
+// noteOpeningIdentity keeps what has been found of the port of the link
+// Connect is opening (live.openingAs), while it is the link being opened
+// (stop) and has not come up. Nothing that is not known is kept.
+func (l *live) noteOpeningIdentity(stop chan struct{}, id portIdentity) {
+	if !id.known {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stop == stop && l.st.State == "connecting" {
+		l.openingAs = id
+	}
 }
 
 // dialed is what opening a port and identifying the ECU gave.
@@ -682,6 +743,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 	stop, ended := make(chan struct{}), make(chan struct{})
 	l.mu.Lock()
 	if hold == nil {
+		l.openingAs = req.expected()
 		l.st = liveStatus{State: "connecting", Port: req.Port, Profile: req.Profile, Sim: req.Port == SimPort, Reconnect: req.Reconnect}
 	} else {
 		if l.hold != hold {
@@ -783,10 +845,18 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				l.mu.Unlock()
 			} else if req.Port != SimPort {
 				before = sv.btInventory().identify(req.Port)
+				// A request for the port of a link of which nothing was
+				// known opens it again only while Windows does not list it
+				// as one of its Bluetooth serial ports (see connect).
+				if req.unidentified && before.side != "" {
+					fail(fmt.Sprintf("Windows now lists %s as %s. Which device the link that was on that port before was on is not known, so it cannot be checked against that: nothing was opened. Choose \"Look again\", then the tuner's port, and connect.", req.Port, before))
+					return
+				}
 				if _, was, now, clash := bindIdentity(req.expected(), before); clash {
 					fail(fmt.Sprintf("%s was listed as %s, and Windows now lists it as %s. Nothing was opened. Choose \"Look again\", then the tuner's port.", req.Port, was, now))
 					return
 				}
+				l.noteOpeningIdentity(stop, before)
 			}
 			d = dialed{}
 			msg, givenUp := sv.dial(req, cal, stop, hold, &d)
@@ -825,7 +895,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		// not known, and nothing more is sent to it. Where the port was
 		// known before as a port of Windows' Bluetooth serial service, they
 		// must say so again: records that cannot be read then confirm
-		// nothing.
+		// nothing. A lost link of which nothing was known when it came up,
+		// and a request for the port of such a link, end where the records
+		// now list the port as one of Windows' Bluetooth serial ports:
+		// which device the link was on cannot be told, so the device that
+		// answered cannot be checked against it.
 		var ident portIdentity
 		if req.Port != SimPort {
 			first := req.expected()
@@ -833,6 +907,15 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				first = hold.link.ident
 			}
 			at := sv.btInventory().identify(req.Port)
+			if !first.known && at.side != "" && (hold != nil || req.unidentified) {
+				closeNow()
+				if hold != nil {
+					endWith(fmt.Sprintf("The link to the tuner was lost (%s) and the ECU answered on %s, but once it had answered Windows listed that port as %s, and which device the link was on is not known: Windows' records said nothing of the port when the link came up. The link has ended rather than read another device into the same recording. Choose \"Look again\" or \"Find the tuner\", then connect.", hold.why, req.Port, at))
+					return
+				}
+				fail(fmt.Sprintf("The ECU answered on %s, but once it had answered Windows listed that port as %s. Which device the link that was on that port before was on is not known, so it cannot be checked against that: nothing more is sent to the ECU, the port is closed and nothing is remembered. Choose \"Look again\", then the tuner's port, and connect.", req.Port, at))
+				return
+			}
 			var was, now portIdentity
 			var clash bool
 			ident, was, now, clash = bindIdentity(first, before, at)
@@ -856,6 +939,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				return
 			}
 		}
+		l.noteOpeningIdentity(stop, ident)
 		var chosen []ssm.Param
 		link := &linkInfo{req: req}
 		if hold != nil {

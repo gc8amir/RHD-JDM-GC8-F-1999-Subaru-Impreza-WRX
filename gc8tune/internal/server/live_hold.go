@@ -509,11 +509,16 @@ func outageNote(r *recording) string {
 // old number, the device has more than one outgoing port or none, or the
 // records cannot be read or not all of them. Any other link is tried on
 // the same port, unless Windows now lists that port as something else
-// than it did.
+// than it did, or, where the records said nothing of it when the link
+// came up, as one of Windows' Bluetooth serial ports: which device such a
+// link was on cannot be told (Codex's review of 22:33 UTC on issue 26).
 func heldPortFor(ident portIdentity, port string, inv btInventory) (next, why string) {
 	now := inv.identify(port)
 	was := fmt.Sprintf("It was on %s, %s", port, ident)
 	if ident.side != btOutgoing {
+		if !ident.known && now.side != "" {
+			return "", fmt.Sprintf("%s; Windows now lists that port as %s, and which device the link was on is not known, so it cannot be checked against that", was, now)
+		}
 		if ident.known && now.known && now != ident {
 			return "", fmt.Sprintf("%s; Windows now lists that port as %s", was, now)
 		}
