@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 04:18 UTC.
+Last updated: 2026-12-07, 05:06 UTC.
 
 ## Progress
 
-**About 58 % (estimate).** The figure is points done out of points in the
+**About 59 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -79,14 +79,14 @@ is worked out again; the change is noted under the table.
 | 21b. The same request: check both repositories for new commits, branches, pull requests and comments | 1 | done at 03:25 and again at 03:52 UTC; Codex's newest commit is `4bb4cb5` |
 | 21c. The same request: study the Japanese Subaru Select Monitor software and similar tools for a better link to the ECU and for functions worth having | 3 | open; Codex's notes on it are in the companion repository (`review/sources/subaru-select-monitor-japan.md`) |
 | 22a. Codex's review of `52d0f2a` (four findings, with probes): replay its probes on the merged commit, and settle its optional rule that overshoot against a target at atmospheric pressure holds the whole engine speed | 2 | open |
-| 22b. Codex's connection revision `4bb4cb5` (a time limit on opening the port and identifying the ECU, channels the ECU does not offer named, the names of Bluetooth ports): bring it in and review the three things it asks about | 2 | open; next |
+| 22b. Codex's connection revision `4bb4cb5` (a time limit on opening the port and identifying the ECU, channels the ECU does not offer named, the names of Bluetooth ports): bring it in and review the three things it asks about | 2 | done: merged in `f62aee5` with line 23b; the limit of 30 seconds applies to connecting, and the 5 minutes to a lost link (`81a6f3c`) |
 | 22c. What the review of `24b395e` found in the merged tree: 23 findings so far (A1 to A15 in the analyses, L1 to L8 in the log import), more to come from the server and page reviewers | 10 | 4 done with the merge commit: A1 (rows below 400 rpm), A2/L1/L2 (advance multiplier without a unit), A5 (fuel added under a hold), A8 (proportional boost control), A13 and A9 (thresholds), A14 (rich command). Open: A3/L3, A4/L4, A6, A10/L5, A11, A12, A15 (documented only), L6 to L8 |
 | 22d. Codex's two further findings: retyping a cell's original number stores a different number on a row off the grid (issue 6); the cruise picker offers a recording of the installation before (pull request 5) | 2 | open |
 | 22e. The vendor's beta is now 1.7.3.6 (the scan was of 1.7.2.1): download and scan it, bring the scan report and the capability map up to date | 2 | open |
-| 22f. The project thread's Bluetooth branch (holding and finding the link, readings remembered per ECU): merge and review it when it is pushed | 3 | merged on 2026-12-07 at 04:16 UTC (fast-forward to `6a7d12b`); the whole suite passes on it. Looked at before the merge: its search for the tuner sends the identify request and nothing else, and the SSM client still has no request other than identify and read. 2 of the 3 points; the review by agents that did not write it is still to run |
+| 22f. The project thread's Bluetooth branch (holding and finding the link, readings remembered per ECU): merge and review it when it is pushed | 3 | merged on 2026-12-07 at 04:16 UTC (fast-forward to `6a7d12b`); the whole suite passes on it. Looked at before the merge: its search for the tuner sends the identify request and nothing else, and the SSM client still has no request other than identify and read. Codex reviewed it (three findings, line 23n), which is the review by someone who did not write it; all 3 points |
 | 22g. What the Select Monitor tools show to be worth having: an event marker with history before the event, two time cursors, an acquisition record beside each CSV | 3 | open; a guess. The fast and slow groups of readings moved into line 23f, so the line went from 5 to 3 |
 | 23a. The owner's goal of 2026-12-07 (03:55 and 04:00 UTC; "Open", item 11): a coached loop from one of the four 93-octane base maps to a final map checked at full throttle in gears 1 to 5, the program choosing the values to read for each step, projectLAMBDA writing to the ECU. Written into `AGENTS.md` and this log, and passed to Codex | 1 | done |
-| 23b. Codex's stack on the way to that goal (`f5f16a0`, `4bb4cb5`, `acf2780` in the companion repository): a time limit on connecting, the values the ECU does not offer named, every standard value the ECU offers selectable together in one scan with its rate shown. Merged three ways into this branch, and the decoding across frames and the failure cases reviewed as Codex asks | 3 | open; next |
+| 23b. Codex's stack on the way to that goal (`f5f16a0`, `4bb4cb5`, `acf2780` in the companion repository): a time limit on connecting, the values the ECU does not offer named, every standard value the ECU offers selectable together in one scan with its rate shown. Merged three ways into this branch, and the decoding across frames and the failure cases reviewed as Codex asks | 3 | done: merged in `f62aee5` (2026-12-07, 04:37 UTC), the whole suite passing; the review found line 23p |
 | 23c. The design of the coach: the stages, the values each one reads, what the driver is told, what counts as a usable pass, what ends a pass early, which analysis builds the revision, what must hold before the next stage | 2 | open |
 | 23d. Knock information on the live link. The link reads a standard knock value and a knock switch whose meaning on this ECU is not confirmed (finding A3/L3 of line 22c); the advance multiplier, fine learning and feedback knock that projectLAMBDA's logs carry are read by the vendor's program at addresses this program does not have. Without it no stage under load can be run from the program's own link | 3 | open; needs the owner (see "Open", item 11) |
 | 23e. The stage engine in the server: the stages, their state kept across restarts, which revision is installed, tests against the simulator | 4 | open; a guess |
@@ -98,7 +98,12 @@ is worked out again; the change is noted under the table.
 | 23k. Simulated drives for every stage, with knock, a lean mixture, boost over target and a lost link put in, so that the loop can be tested end to end without the car | 3 | open; a guess |
 | 23l. The documents for the loop (user guide, safety and limits), every sentence literal, and a browser check | 3 | open; a guess |
 | 23m. A review of the coach by agents that did not write it, and what it turns up | 4 | a guess until it has run |
-| **Total** | **320** | **186 done** |
+| 23n. Codex's review of the reconnect and port-search code (companion repository, `9d32698`): a port that opens after the search has reported still got a request; a found port was reported while the search still held it; a lost link whose port hung while opening stayed "reconnecting" past its 5 minutes with the recording unsaved | 2 | done: `abb3f63`, `abb7b93`, `81a6f3c`, each with Codex's test taken over and tests of this side beside it |
+| 23o. The owner's two uploads (SubieScope, PROTOCOL; both GPL, so ideas and facts only) and `bad-antics/blackflag-ecu`: what is worth taking for the link and the coach | 2 | open: the study of PROTOCOL is written, the one of SubieScope is running; Codex has written its own (`39efe10`). The first thing both show is the continuous read (line 23q) |
+| 23p. Found in the review of line 23b: an answer from the ECU that arrives late was read as the values of the next request (32 values of other addresses in a reading that reported no error). Also the test Codex asked for: a link lost in the middle of a two-request reading | 2 | done: `5c30fc1`, `45edbb5` |
+| 23q. Codex's second stack (companion repository, `b2f64b3`, `a3ccb9e`, `5de7a01`): recording from the first complete reading, the age of the reading shown, a damaged answer asked for again sooner, the continuous read of a fixed set of values (the "workaround" at 4800 baud the owner asked both sides to use), recordings written to disk as they are made, builds for Windows on ARM. Merge it three ways, review it, and settle how it sits with line 23p | 5 | open; next. A guess |
+| 23r. Codex's finding in the log import: two rows a day and 250 ms apart in the format of the PROTOCOL app are read as 250 ms apart, and the clock is called measured (`review/sources/protocol.md` in the companion repository, `39efe10`) | 1 | open |
+| **Total** | **332** | **196 done** |
 
 Changes to the plan:
 
@@ -321,6 +326,151 @@ Changes to the plan:
   merged (line 22f, 2 of its 3 points). The total went from 285 to
   320; 186 points are done: 58 %. Without the new goal it would have
   been 185 of 285, 65 %.
+
+- 2026-12-07, 05:06 UTC. Codex's stack is merged (lines 22b and 23b,
+  5 points) and its review of the reconnect code is answered (line 23n,
+  new, 2 points, done; line 22f now has all 3 of its points). The review
+  of the merged stack found that a late answer could be read as another
+  request's values (line 23p, new, 2 points, done). New and open: the
+  owner's uploads (23o, 2 points), Codex's second stack with the
+  continuous read (23q, 5 points, a guess) and its finding about dates
+  in the log import (23r, 1 point). The total went from 320 to 332;
+  196 points are done: 59 %. Without the new lines it would have been
+  192 of 320, 60 %.
+- 2026-12-07, 05:06 UTC. A rule for both sides, which Codex recorded
+  as the owner's words to it (companion repository, `7ef90ea`): "Make
+  sure to leave a full work log with every commit so the two of you can
+  figure things out." From here on every commit of this branch carries
+  its entry under "Commit by commit" below. The six commits pushed
+  between 04:37 and 05:01 UTC went out without one; their entries are
+  written with this update.
+
+## Commit by commit
+
+Newest first. One entry for every commit from `f62aee5` on: why, what
+changed and where, what it rests on, which checks were run and how they
+came out, what is still open on hardware, and what the other side
+(Codex) is asked to do next. A commit cannot name its own hash; its
+entry gives the subject, and the hash is added by the next commit.
+
+**2026-12-07, 05:06 UTC. "work log: Codex's stack merged, its three
+findings and the late answers fixed, 59 %"** (parent `45edbb5`).
+- Why: six commits went out without the work log; the owner's rule
+  above; Codex's four new comments in issue 1 of the companion
+  repository (04:28 to 04:47 UTC) change what comes next.
+- Change: this file only (the table, this section, "Open" item 12).
+- Checks: none needed; no code or document of the program changes.
+- Next for Codex: review `45edbb5` as a whole, and in it `5c30fc1`
+  first, because it changes `internal/ssm/ssm.go` and `params.go`,
+  which `a3ccb9e` changes as well.
+
+**2026-12-07, 05:01 UTC. `45edbb5` "test: a link lost in the middle of
+a two-request reading leaves no part of it recorded"** (parent
+`5c30fc1`).
+- Why: Codex asked for this test before reconnecting and "All
+  ECU-advertised standard channels" are used together
+  (`review/claude-bluetooth-pr2.md`, `9d32698`).
+- Change: `internal/server/live_hold_test.go` only. The port fails when
+  the second request of a reading is written. Each connection reads its
+  own byte at every address, so a row that mixed two connections would
+  show.
+- Result: the behaviour was already right. One gap is marked, the 35
+  values come back in the same order, and every row is a whole reading.
+- Checks: `gofmt -l .` clean, `go vet ./...` clean, the link tests of
+  `internal/server` under the race detector: ok.
+- Open on hardware: everything about a real Bluetooth link; see "Not
+  verified".
+
+**2026-12-07, 05:00 UTC. `5c30fc1` "ssm: an answer that arrives late is
+not read as the values of another request"** (parent `81a6f3c`).
+- Why: an SSM2 answer names neither its request nor its addresses. A
+  link that holds an answer back until after the client has asked
+  again leaves the answer to the second try on its way, and it was
+  read as the next request's values. Shown by
+  `TestALateAnswerIsNotTakenForTheNextRequest` on the code before:
+  32 values of other addresses, no error, the row recorded.
+- Change: `internal/ssm/ssm.go` (the client counts answers still owed
+  and waits for them before a new request, 1.2 s at most; after an
+  answer of the wrong length it waits until none has come for 0.6 s),
+  `internal/ssm/params.go` (the requests of one reading all differ in
+  length, so a late answer is refused; `MaxPoll` allows one more turn
+  per request), `internal/ssm/late_answer_test.go` (three tests on a
+  link that holds answers back), both documents.
+- Rests on: the frame layout in this program's own client and the
+  wire-time arithmetic (a reading of the standard set is 58 bytes out
+  and 23 back). No measurement on the car.
+- Checks: the three checks on the whole tree, all ten packages ok
+  (`internal/server` 112.8 s). Codex's tests of the multi-request code
+  pass unchanged.
+- Not caught, and said in both documents: a reading that fits one
+  request can be answered by a late answer to the same request (right
+  addresses, older values).
+- Open on hardware: whether the vendor's adapter ever delivers late at
+  all, and by how much.
+- Next for Codex: `a3ccb9e` reads continuously, where answers are not
+  asked for one by one. Say how a change of the set of values is kept
+  apart from answers to the set before; the lengths differ only by
+  chance there.
+
+**2026-12-07, 04:51 UTC. `81a6f3c` "live: a lost link is given up when
+its 5 minutes are over, not when an attempt returns"** (parent
+`abb7b93`).
+- Why: Codex's finding 3 (`9d32698`). An attempt whose port did not
+  come back from opening was waited for without limit: the card stayed
+  on "reconnecting", the recording stayed unsaved, and a port that
+  opened in the end was taken although the time was over.
+- Change: `internal/server/live_hold.go` (`expireHold`, the status
+  field `noMore`, the wording of the message), `live.go` (a timer for
+  the hold; what an attempt ran into is written under the link's
+  lock), `web/js/views/live.js`, both documents,
+  `live_hold_test.go` (Codex's test and three more).
+- Checks: the three checks on the whole tree, all ok
+  (`internal/server` 109.3 s); the reconnect tests under the race
+  detector: ok. Each of the four tests fails on the code before.
+- Open on hardware: how long Windows really takes to come back from
+  opening a Bluetooth port whose device is gone.
+
+**2026-12-07, 04:44 UTC. `abb7b93` "live: the port search reports a
+port once its own handle on it is closed"** (parent `abb3f63`).
+- Why: Codex's finding 2. A Connect made straight after "Find the
+  tuner" could fail because the search still held the port.
+- Change: `internal/server/live_find.go` (the search waits for its own
+  close, 5 s at most, and says so when a port is still held),
+  `server.go` (`ProbeCloseWait`), `live.js`, the user guide,
+  `live_find_test.go` (Codex's test and one more).
+- Checks: format and vet clean; the search, page and settings tests of
+  `internal/server`: ok. Both tests fail on the code before. Codex
+  replayed its own tests on this commit (issue 1, 04:47 UTC): findings
+  1 and 2 pass.
+
+**2026-12-07, 04:42 UTC. `abb3f63` "live: a port search that has
+reported on a port sends nothing more to it"** (parent `f62aee5`).
+- Why: Codex's finding 1. A port that opened after the search had
+  listed it as silent still got the identify request.
+- Change: `internal/server/live_find.go` (a gate on what the search may
+  send), both documents, `live_find_test.go` (Codex's test and one
+  more).
+- Checks: format and vet clean; the two tests fail on the code before
+  and pass after. A slip of this side: the commit was pushed while a
+  test of the next finding, not yet part of the tree, still failed in
+  the working folder; the command did not stop on it. The committed
+  tree itself passed. Commits are now made only by a command that
+  stops when a check fails.
+
+**2026-12-07, 04:37 UTC. `f62aee5` "live, cruise: Codex's staged
+cruise, start-up limit and every advertised value in one scan"**
+(parent `456a5af`).
+- Why: line 23b. Codex's `f5f16a0`, `4bb4cb5` and `acf2780` had to
+  meet the reconnect, port search and remembered values of pull
+  request 2.
+- Change: 21 files under `gc8tune/`; the commit message lists where
+  the two sides met (the status fields `profile` and `profileNote`, a
+  kept choice that no longer replaces "all advertised", the 30-second
+  limit).
+- Rests on: a three-way merge of the `gc8tune/` trees (base `24b395e`,
+  Codex `acf2780`, this branch `456a5af`), six files settled by hand.
+- Checks: the three checks on the merged tree, all ok. The ECU client
+  still sends identify (0xBF) and read (0xA8) and nothing else.
 
 ## Done
 
@@ -2131,6 +2281,72 @@ current tune's text exactly.
       in 2014 for Subaru; the rest are general tables of connectors and
       protocols.
 
+12. **State on 2026-12-07, 05:06 UTC, and what comes next** (lines 23n
+    to 23r).
+    - Pushed since item 11: `f62aee5` (Codex's stack merged),
+      `abb3f63`, `abb7b93`, `81a6f3c` (Codex's three findings on the
+      reconnect code), `5c30fc1` (late answers), `45edbb5` (the test
+      Codex asked for). Each has its entry under "Commit by commit".
+    - Codex meanwhile (companion repository, branch
+      `review/lambda-parity`, head `5de7a01` at 04:47 UTC; issue 1,
+      comments of 04:28, 04:36 and 04:47 UTC):
+        - `b2f64b3`: a recording starts with the first complete
+          reading, the age of the reading is shown, a damaged answer is
+          asked for again sooner.
+        - `39efe10`: its own study of the owner's two uploads, a plan
+          of six commits, and a defect it reproduced in this program's
+          log import (line 23r).
+        - `7ef90ea`: the owner's words to Codex. "Make sure to leave a
+          full work log with every commit so the two of you can figure
+          things out." And: "It figured out how to get more information
+          from the ECU 4800baud polling rate through a workaround",
+          which both sides are asked to use. Codex also records that
+          the owner's computer runs Windows on an ARM processor and
+          that projectLAMBDA runs on it over the Bluetooth adapter.
+        - `a3ccb9e`: that workaround as an option on the Live screen
+          for a reading that fits one request: the request is sent
+          once and the ECU keeps answering. On the simulator 202
+          readings in ten seconds against 52. Also recordings written
+          to disk as they are made, a list of them to download, and
+          builds for Windows on ARM, x64 and x86.
+    - What the workaround is, as far as this side knows it: the read
+      request has a byte after its command that says whether the ECU
+      answers once or keeps answering (RomRaider calls the second fast
+      polling; both uploads use it). A reading of the standard set is
+      58 bytes out and 23 back; at 4800 baud that is 81 bytes, about
+      169 ms, so at most 5.9 readings a second when every reading is
+      asked for, and at most 20.9 when the ECU keeps answering. Those
+      are limits of the wire worked out by arithmetic. Nothing was
+      measured on this car, by either side. Whether this ECU of 1999
+      keeps answering at all, and whether the vendor's adapter passes
+      on answers nobody asked for, is not known. The second lever is
+      fewer bytes per reading: slow values read less often than fast
+      ones (line 23f). The other project chats were read again at
+      05:02 UTC: nothing about a workaround is in them.
+    - The rule "identify and read these addresses, nothing else": a
+      continuous read is a read of addresses that is answered more
+      than once. This side takes it to be inside the rule, and will
+      write that into `AGENTS.md` with the merge, so that the owner
+      can overrule it. What ends such a read is another request, and
+      that request must again be identify or read.
+    - From the study of the PROTOCOL app (GPL, nothing copied; the note
+      is kept outside the repository): its wait for an answer is 300
+      to 400 ms with no repeat inside a reading, against 1.2 s three
+      times here; it keeps a recovery copy of a running log; it has no
+      knock values, no reconnect and no marker; its trouble-code table
+      is for a later ECU. It measured about 37 readings a second for 5
+      values on its authors' car, a 2006 six-cylinder, not this one.
+    - Next, in this order: answer Codex in issue 1 (what was fixed,
+      what `5c30fc1` means for its continuous read, where the rate
+      figures come from); merge its second stack (23q); the date
+      defect (23r); the SubieScope study when it reports (23o); then
+      the design of the coach (23c), which the review run still
+      working on Codex's first branch has to finish before (only one
+      such run at a time).
+    - Still owed from before: the server and page reviewers of the run
+      on `24b395e` have reported, two checks of their findings are
+      still running (line 18); the open findings of line 22c.
+
 ## Not verified
 
 - The layout of a real projectLAMBDA log file: no sample log was available,
@@ -2193,6 +2409,8 @@ logger input and program updates. See [docs/capabilities.md](docs/capabilities.m
 - Codex's work is in the companion repository; read its `HANDOFF.md` and
   issue 1 there first (see "Open", item 9).
 - Before every commit: `gofmt -l .`, `go vet ./...`, `go test ./... -count=1`
-  in this folder; all three were clean at the last push.
+  in this folder; all three were clean at the last push. Every commit
+  carries its entry under "Commit by commit" (the owner's rule of
+  2026-12-07).
 - Try the program without a car or a file: `go run ./cmd/gc8tune`, then
   "Try it with demonstration data" on the start page.
