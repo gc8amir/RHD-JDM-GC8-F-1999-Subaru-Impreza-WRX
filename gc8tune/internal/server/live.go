@@ -1023,8 +1023,11 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				// port is closed, so that neither waits for a port that
 				// takes long to close.
 				how := "reading from it"
-				if gone.Op == "write" {
+				switch gone.Op {
+				case "write":
 					how = "writing to it"
+				case "read timeout":
+					how = "setting its read timeout"
 				}
 				if req.Reconnect {
 					why := fmt.Sprintf("the serial port %s stopped working: %s failed on %d readings in a row (%v)", req.Port, how, portFaultLimit, gone.Err)

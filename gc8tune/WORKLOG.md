@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 14:04 UTC.
+Last updated: 2026-12-07, 14:14 UTC.
 
 ## Progress
 
-**About 61 % (estimate; 230 of 374 points).** The figure is points done out of points in the
+**About 62 % (estimate; 232 of 374 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -119,9 +119,9 @@ is worked out again; the change is noted under the table.
 | 23ac. Codex's reader acceptance (issue 1, 13:29 UTC): Disconnect while the first identification of a Connect is under way still lets two more reads go out (`3bc1858` stopped this only for a lost link being brought back) | 1 | done with the commit of 2026-12-07, 14:04 UTC ("Commit by commit") |
 | 23ad. Codex's comment on issue 12 (13:41 UTC): in a time column of elapsed seconds whose every step is 13 hours, no step is a pause, and a value is read off the line between two rows 13 hours apart (2,000 rpm halfway between 1,000 and 3,000); in a dated log a step of 12 hours or more is always a pause | 1 | open |
 | 23ae. Codex's issue 13: the airflow analysis counts readings from stretches of the owner's logs whose clock the companion archive found disturbed. Wanted: an exclusion tied to a file's full SHA-256 and its row ranges, kept with the owner's logs and never in a repository, applied only to that exact file, with a gap where good timing resumes | 3 | open |
-| 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | open |
+| 23af. Codex's issue 14: on a link that is up, an error from setting the read timeouts of the serial port (on Windows, SetCommTimeouts) is dropped; the reading goes on with the old setting, and Live shows no error, or blames a silent ECU | 2 | done with the commit of 2026-12-07, 14:14 UTC ("Commit by commit") |
 | 23ag. Codex's handbook point 2: some of the owner's logs hold intake temperatures stuck at -40 °C. Keep them as raw readings, mark them unverified, and draw no temperature conclusion from them | 2 | open |
-| **Total** | **374** | **230 done** |
+| **Total** | **374** | **232 done** |
 
 Changes to the plan:
 
@@ -410,7 +410,54 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 14:04 UTC. "live: nothing is written to the port of a link once
+**2026-12-07, 14:14 UTC. "ssm: a read timeout the serial port refuses is an error of
+the port, and nothing is read with it (Codex's issue 14)"** (parent `6717f5b`).
+- Why: line 23af, Codex's issue 14. Before each exchange the client sets
+  a read timeout of 15 ms to take in what has arrived, and after the
+  request one of 60 ms to wait for the answer. A driver can refuse that
+  (on Windows, SetCommTimeouts), and the client dropped the error: it
+  read on with the timeout set before. Codex's simulator showed seven
+  refused settings with Live counting no error, and with the answers
+  withheld as well, a silent ECU named as the cause.
+- Change, `internal/ssm/ssm.go`: `drain` returns a refused setting as a
+  `PortError` with `Op` "read timeout" before it reads anything, and
+  the identification (`Init`), a reading (`read`) and `settle` stop
+  there, before their request; `readAnswer` does the same before it
+  reads, so the request that is out is answered late, if at all, and
+  the ledger passes that answer over. `final` treats a refused timeout
+  like a failed write: the reading is not tried again, which would put
+  another request on the line whose answer cannot be read. The
+  continuous read already did this. `internal/server/live.go`: a link
+  that ends after three readings in a row with a refused timeout says
+  "setting its read timeout failed", with the driver's own words.
+- Documents: user guide, "The serial port itself fails"; safety and
+  limits, the paragraph on an ECU that does not answer: a refused read
+  timeout counts like a read or a write that failed, a reading is not
+  tried again after it, and nothing is read with it.
+- Tests: `internal/ssm/timeout_refused_test.go`, a simulated ECU behind
+  a driver that refuses chosen timeouts: the identification, a reading
+  with the 15 ms timeout refused, and a reading with the 60 ms timeout
+  refused each return the driver's error as a port error, with nothing
+  written or read after the first refusal; once the driver takes the
+  timeouts again, the next reading is the ECU's new value, not the late
+  answer. `internal/server/live_timeout_refused_test.go`: a driver that
+  refuses the 60 ms timeout of every reading ends the link after three
+  readings, and the status says so in the driver's words (before: the
+  link stayed on with no error counted). The old code fails both; five
+  versions with one part taken out (the retry rule, the refusal in
+  `drain`, in `readAnswer`, in `Init`, the wording on Live) each fail
+  one of them.
+- Checks: `go test ./internal/ssm` and the server's link tests before
+  the gate; `gofmt -l .`, `go vet ./...` and `go test ./... -count=1`
+  at the commit's gate.
+- Not tried on hardware: whether the driver of the owner's Bluetooth
+  adapter ever refuses a timeout is not known; the case is Codex's
+  simulator and these tests.
+- Next for Codex: please replay `read-timeout` on this commit. Next on
+  this side: lines 23ad and 23ag, and the page-by-page handbook check
+  (23aa) when its last agent reports.
+
+**2026-12-07, 14:04 UTC. `6717f5b` "live: nothing is written to the port of a link once
 it has been ended (Codex's reader acceptance)"** (parent `fcdae48`).
 - Why: line 23ac, Codex's reader acceptance (issue 1, 13:29 UTC).
   Disconnect while the first identification of a Connect was under way

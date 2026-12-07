@@ -388,7 +388,9 @@ func (c *Client) learn(addrs []uint32) {
 // answers of a continuous read the client does not know of (one started
 // by an earlier connection, whose stop failed) keep coming after it.
 func (c *Client) settle() error {
-	c.drain()
+	if err := c.drain(); err != nil {
+		return err
+	}
 	if c.gone != nil {
 		return c.gone
 	}
@@ -607,7 +609,7 @@ var ErrDamaged = errors.New("ssm: the ECU's answer arrived damaged (wrong checks
 // again is gone, an adapter unplugged or a Bluetooth connection lost, and
 // nothing sent to it will come back.
 type PortError struct {
-	Op  string // "write" or "read"
+	Op  string // "write", "read", or "read timeout" (the port refused the timeout a read needs)
 	Err error
 }
 
@@ -629,10 +631,12 @@ func (e *outOfStep) Is(target error) bool { return target == errOutOfStep }
 var errTwice = errors.New("ssm: a read names an address twice; how the ECU answers that is not known, and nothing was sent")
 
 // final reports whether an error ends what the client can do on this
-// connection, so that a read is not tried again after it.
+// connection, so that a read is not tried again after it. A port that
+// refused a read timeout is not asked again within the same reading: each
+// try would put another request on the line whose answer cannot be read.
 func final(err error) bool {
 	var pe *PortError
-	return errors.As(err, &pe) && pe.Op == "write" ||
+	return errors.As(err, &pe) && (pe.Op == "write" || pe.Op == "read timeout") ||
 		errors.Is(err, ErrOtherECU) || errors.Is(err, ErrLineBusy) || errors.Is(err, ErrUnanswered)
 }
 
@@ -664,7 +668,9 @@ func (c *Client) read(addrs []uint32) ([]byte, error) {
 	}
 	var last error
 	for attempt := 0; attempt <= c.Retries; attempt++ {
-		c.drain()
+		if err := c.drain(); err != nil {
+			return nil, err
+		}
 		ask, err := c.prepare(addrs, 0)
 		if err != nil {
 			if final(err) {
@@ -697,8 +703,16 @@ func (c *Client) read(addrs []uint32) ([]byte, error) {
 // among it is noted in the ledger, so that a late one no longer counts as
 // on its way and one that nothing accounts for is not missed; the
 // beginning of an answer whose rest has not arrived stays in rx.
-func (c *Client) drain() {
-	c.port.SetReadTimeout(15 * time.Millisecond)
+//
+// Where the port refuses the short read timeout drain needs (a driver can:
+// on Windows, SetCommTimeouts), nothing is read, and the refusal is
+// returned as an error of the port. The exchange that drain comes before
+// does not begin then: a read would wait as long as the timeout set before
+// allows.
+func (c *Client) drain() error {
+	if err := c.port.SetReadTimeout(15 * time.Millisecond); err != nil {
+		return &PortError{Op: "read timeout", Err: err}
+	}
 	for i := 0; i < 8; i++ {
 		n, err := c.fill()
 		if n == 0 || err != nil {
@@ -706,6 +720,7 @@ func (c *Client) drain() {
 		}
 	}
 	c.leftovers()
+	return nil
 }
 
 // leftovers takes every whole frame at the front of rx and notes the
@@ -747,7 +762,11 @@ func (c *Client) leftovers() {
 // to a read is open.
 func (c *Client) readAnswer(req []byte, want byte, size int, settling bool) ([]byte, error) {
 	deadline := time.Now().Add(c.Timeout)
-	c.port.SetReadTimeout(60 * time.Millisecond)
+	// Nothing is read with a timeout the port refused (see drain): the
+	// request is out, and its answer, if it comes, is a late one.
+	if err := c.port.SetReadTimeout(60 * time.Millisecond); err != nil {
+		return nil, &PortError{Op: "read timeout", Err: err}
+	}
 	damaged := false
 	since := c.rxBase + int64(len(c.rx)) // where the request was written (write)
 	for time.Now().Before(deadline) {
@@ -994,7 +1013,9 @@ func (c *Client) Init() (*ECUInfo, error) {
 	req := frame(cmdInit)
 	var p []byte
 	for attempt := 0; ; attempt++ {
-		c.drain()
+		if err := c.drain(); err != nil {
+			return nil, err
+		}
 		if c.gone != nil {
 			return nil, c.gone
 		}
