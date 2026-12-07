@@ -326,6 +326,24 @@ func TestClockExclusionListOverAWholeFile(t *testing.T) {
 	}
 }
 
+// The same names within different braces, and spaces and line ends after
+// the list, are as they should be.
+func TestReadClockExclusionsTakesAListWithSpacesAfterIt(t *testing.T) {
+	a, b := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	list := `{"formatVersion":1,"files":{"` + a + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2},{"firstDataRow":4,"lastDataRow":5}]},"` + b + `":{"dataRowCount":9,"exclude":[{"firstDataRow":3,"lastDataRow":4}]}}}` + " \r\n\t\n"
+	c, err := ReadClockExclusions([]byte(list))
+	if err != nil || c.Files() != 2 || c.Rows() != 6 {
+		t.Fatalf("files %d, rows %d, error %v", c.Files(), c.Rows(), err)
+	}
+	// A name this program does not read is passed over, whatever it
+	// holds, as it was before the list was read twice; a text that is a
+	// value, also in a list of values, is not a name.
+	c, err = ReadClockExclusions([]byte(`{"formatVersion":1,"made":1e400,"by":"by","to":["x","x","x"],"files":{"` + a + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}}}`))
+	if err != nil || c.Files() != 1 || c.Rows() != 2 {
+		t.Fatalf("with a large number under another name: files %d, rows %d, error %v", c.Files(), c.Rows(), err)
+	}
+}
+
 // A list with anything wrong in it is refused as a whole.
 func TestReadClockExclusionsRefusesABrokenList(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
@@ -346,6 +364,20 @@ func TestReadClockExclusionsRefusesABrokenList(t *testing.T) {
 		{"past the end", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":4,"lastDataRow":6}]}`), "does not lie within"},
 		{"a row that is not a whole number", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1.5,"lastDataRow":2}]}`), "not a list this program can read"},
 		{"overlapping", entry(`{"dataRowCount":9,"exclude":[{"firstDataRow":5,"lastDataRow":7},{"firstDataRow":1,"lastDataRow":5}]}`), "overlap"},
+		// encoding/json keeps the last of two equal names without a word,
+		// and does not look past the one list (Codex's review of line 23ae).
+		{"the same digest twice, written alike", `{"formatVersion":1,"files":{"` + sha + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]},"` + sha + `":{"dataRowCount":9,"exclude":[{"firstDataRow":3,"lastDataRow":4}]}}}`, "names the file " + sha + " twice"},
+		{"a stray bracket after the list", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}`) + "]", "something follows the list"},
+		{"a stray brace after the list", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}`) + "\n}", "something follows the list"},
+		{"a word after the list", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}`) + " x", "something follows the list"},
+		{"the version twice", `{"formatVersion":1,"formatVersion":1,"files":{}}`, `gives "formatVersion" twice`},
+		{"the version twice, in other capitals", `{"FormatVersion":2,"formatVersion":1,"files":{"` + sha + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}}}`, `gives "formatVersion" twice`},
+		{"the files twice", `{"formatVersion":1,"files":{},"files":{"` + sha + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}}}`, `gives "files" twice`},
+		{"the files twice, once with a long s", `{"formatVersion":1,"files":{"` + sha + `":{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}},"file` + "\u017f" + `":{}}`, `gives "file` + "\u017f" + `" twice`},
+		{"a row count twice", entry(`{"dataRowCount":50,"exclude":[{"firstDataRow":1,"lastDataRow":2}],"dataRowCount":5}`), `gives "dataRowCount" twice`},
+		{"a last row twice", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":4,"lastDataRow":2}]}`), `gives "lastDataRow" twice`},
+		{"another list after it", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}]}`) + "\n{\"formatVersion\":1}", "more than one list"},
+		{"the stretches twice", entry(`{"dataRowCount":5,"exclude":[{"firstDataRow":1,"lastDataRow":2}],"exclude":[{"firstDataRow":3,"lastDataRow":4}]}`), `gives "exclude" twice`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ReadClockExclusions([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {

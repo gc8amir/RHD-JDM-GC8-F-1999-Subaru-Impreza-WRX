@@ -162,6 +162,32 @@ func TestAClockExclusionListWithAFaultIsNotUsed(t *testing.T) {
 	}
 }
 
+// A list with a stray bracket after it, or that names a file twice
+// written alike (encoding/json kept the last one), is not used either, and
+// the page says why (Codex's review of line 23ae).
+func TestAClockExclusionListWithSomethingAfterItOrAFileTwiceIsNotUsed(t *testing.T) {
+	file := clockDrive()
+	sha := fmt.Sprintf("%x", sha256.Sum256([]byte(file)))
+	twice := strings.Replace(clockListFor(file, 40), `"files":{`, `"files":{"`+sha+`":{"dataRowCount":40,"exclude":[{"firstDataRow":1,"lastDataRow":2}]},`, 1)
+	for _, c := range []struct{ name, list, why string }{
+		{"a stray bracket", clockListFor(file, 40) + "]", "something follows the list"},
+		{"a file twice", twice, "names the file " + sha + " twice"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := dataFolderWith(t, c.list)
+			a := newAppWith(t, func(cfg *Config) { cfg.DataDir = dir })
+			st := a.clockState()
+			if st.ClockList == nil || !strings.Contains(st.ClockList.Note, "is not used") || !strings.Contains(st.ClockList.Note, c.why) || st.ClockList.Files != 0 {
+				t.Fatalf("the page is told %+v", st.ClockList)
+			}
+			a.mustUploadAs("/api/logs", "a.csv", []byte(file))
+			if a.held("a.csv") {
+				t.Errorf("a list that is not used held a stretch")
+			}
+		})
+	}
+}
+
 // Without a list the page is told nothing about one.
 func TestNoClockExclusionListIsNoNote(t *testing.T) {
 	if st := newApp(t).clockState(); st.ClockList != nil {

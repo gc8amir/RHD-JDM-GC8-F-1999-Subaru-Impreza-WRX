@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 )
@@ -73,8 +74,8 @@ func ReadClockExclusions(data []byte) (*ClockExclusions, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("it is not a list this program can read (%v)", err)
 	}
-	if dec.More() {
-		return nil, errors.New("it holds more than one list")
+	if err := checkNamesAndEnd(data); err != nil {
+		return nil, err
 	}
 	if doc.FormatVersion == nil || *doc.FormatVersion != 1 {
 		return nil, errors.New("it is not of format version 1, the only one this program knows")
@@ -156,4 +157,68 @@ func clockStretches(spans [][2]int) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// checkNamesAndEnd reads data once more, token by token, for what
+// encoding/json lets pass without a word: a name given twice within one
+// pair of braces (the last one would count; two names that differ only in
+// capitals fill the same field) and anything but spaces, tabs and line ends
+// after the one list (a stray closing bracket there is not read at all).
+// Numbers are kept as written, so that none is refused here for its size.
+func checkNamesAndEnd(data []byte) error {
+	type level struct {
+		names   map[string]bool // nil in an array
+		wantKey bool
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var stack []*level
+	done := false // the list has been read
+	ended := func() {
+		if len(stack) == 0 {
+			done = true
+		} else if top := stack[len(stack)-1]; top.names != nil {
+			top.wantKey = true
+		}
+	}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if done {
+			if tok == json.Delim('{') {
+				return errors.New("it holds more than one list")
+			}
+			return errors.New("something follows the list")
+		}
+		if err != nil {
+			return fmt.Errorf("it is not a list this program can read (%v)", err)
+		}
+		if n := len(stack); n > 0 && stack[n-1].wantKey {
+			if name, ok := tok.(string); ok {
+				fold := strings.ToLower(strings.ToUpper(name))
+				if stack[n-1].names[fold] {
+					if sha := strings.ToLower(name); isSHA256(sha) {
+						return fmt.Errorf("it names the file %s twice", sha)
+					}
+					return fmt.Errorf("it gives %q twice within one pair of braces", name)
+				}
+				stack[n-1].names[fold] = true
+				stack[n-1].wantKey = false
+				continue
+			}
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &level{names: map[string]bool{}, wantKey: true})
+		case json.Delim('['):
+			stack = append(stack, &level{})
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+			ended()
+		default:
+			ended()
+		}
+	}
 }

@@ -9,7 +9,7 @@ Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 270 of 431 points).** The figure is points done out of points in the
+**About 63 % (estimate; 271 of 433 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -141,13 +141,14 @@ is worked out again; the change is noted under the table.
 | 23aq. Codex's issue 22 (15:09 UTC), on line 23ag: (1) a column set by hand to intake temperature, from an instrument of the owner's own, is called the number the ECU reported by the drive projection and the boost analysis; (2) on **Live**, a reading of -40 °C (the ECU's byte 0) is shown without a word on whether the sensor can be trusted until the drive is opened as a log; (3) the projection says a tune gave a boost target from the intake temperature when that tune's target was blank; (4) readings of -40.04, -40.00 and -39.96 °C are said to be all -40 °C. Wanted: ECU wording only where the ECU is the source; the caveat on **Live** at the reading, the value still logged; results counted for each tune; a reading that does not change judged on its unrounded values | 3 | open |
 | 23ar. Codex's issue 23 (15:11 UTC): where a log has no boost target, a held cell's evidence says boost was up to 12 kPa above its target (a target worked out from the tune and the intake temperature), while the same cell says that whether it was above its target is not known; the claim spreads to a throttle cell the log never visited, and the held cells of the ignition analysis do the same. Wanted: the hold kept; an estimated target named as one, with what it rests on and what the log covers; an overshoot stated as measured only against a logged target | 2 | open |
 | 23as. Found while doing line 23ao: a line that begins with `#` is taken for a comment wherever it stands, also among the data rows. Where the time is the first column and a cell there holds `#N/A` (as a spreadsheet writes for a missing value), the row is dropped with all its readings, and the notes do not say so. Wanted: such a row read, or at least counted in the notes | 1 | open |
-| 23at. Codex's review of line 23ae (comment on issue 1, 17:23 UTC; the reproducer is on issue 13): the owner's list of disturbed clocks still loads when a hash is listed twice, or when a stray bracket follows the list. Wanted: a decision on what such a list holds, kept by a test | 1 | open |
+| 23at. Codex's review of line 23ae (comment on issue 1, 17:23 UTC; the reproducer is on issue 13): the owner's list of disturbed clocks still loads when a hash is listed twice, or when a stray bracket follows the list. Wanted: a decision on what such a list holds, kept by a test | 1 | done with the commit of 2026-12-07, 19:28 UTC ("Commit by commit") |
 | 23au. Codex's issue 24 (17:11 UTC), on line 23ao: a wideband reading of an outside controller, on a row whose own time was assumed, is moved by the controller's delay onto ECU rows whose time was read, and then sizes fuel and airflow changes (12 made-up files: 36 such readings, two fuel cells and seven airflow cells changed; none of it from the owner's logs, which are narrowband). Wanted: a reading moved from a row whose time was assumed sizes nothing; a lean one is still a reason to hold; no duration said on an assumed clock | 3 | done with the commit of 2026-12-07, 18:08 UTC ("Commit by commit") |
 | 23av. Codex's PR 25 (17:23 UTC): injector duty worked out on **Live** from the engine speed and the injector pulse width of the same complete reading (one injection per engine cycle), shown as worked out, the recorded columns unchanged. To be reviewed | 2 | open |
 | 23aw. Found while doing line 23au: the fuelling and airflow checks compare a length of time added up over rows with 0.3 s or 0.5 s as it is, and such a sum can fall just short of it in floating point. Three lean readings under load 0.1 s apart at 29.7, 29.8 and 29.9 s add up to 0.29999… s, and the serious finding for 0.3 s of lean running is not given. The runs of lean readings already allow for this (`timeSlack`); the findings for lean running, the load limit, the wideband without the commanded mixture, power mode without a wideband reading and the two oxygen sensors, and the time of steady running, do not. Wanted: each of them met by a sum within `timeSlack` of it, with a test at each threshold | 2 | open |
 | 23ax. Found while doing line 23au: findings that add up time over rows still count a row whose time is an assumption at a usual step of the log, and say for how long: high injector duty, airflow at the MAF limit, load at the load limit, power mode without a wideband reading or without the commanded mixture. The user guide says that how long the engine ran somewhere is not known from such rows. Wanted: such rows counted, not timed, in those findings too, as the lean findings now do | 2 | open |
 | 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | done with the commits of 2026-12-07, 19:00 UTC (the program's part) and 19:08 UTC (the page's part) ("Commit by commit") |
-| **Total** | **431** | **270 done** |
+| 23az. Found while checking line 23at: with **Open new logs as they appear** ticked, a log written just after the box was ticked can carry a time stamp from just before that moment, and is then taken for one that already lay in the folder and is never opened by itself. On this Linux machine the kernel stamps files from a clock that moves in 4 ms steps, while the program's clock does not; in four failed runs the file's stamp lay 0.1 to 1.3 ms before the moment the box was ticked. It makes `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and then (2 of 6 runs of three clock-list tests together, none of 3 runs of it alone). On Windows, Go takes the time of day from the system time, which moves in steps, and NTFS is thought to stamp files from the same time, so it may not happen there (not checked). Wanted: a log that appears after the box was ticked is opened, also with a coarse stamp, and what lay in the folder then is still left alone | 2 | open |
+| **Total** | **433** | **271 done** |
 
 Changes to the plan:
 
@@ -478,6 +479,10 @@ Changes to the plan:
   Without the new line it would have been 264 of 425, 62 %.
 - 2026-12-07, 19:08 UTC. With the page's part of line 23ay done, 270 of
   431 points are done: 63 %.
+- 2026-12-07, 19:28 UTC. Line 23az (2 points) is new, found while doing
+  line 23at. The total went from 431 to 433. With line 23at done, 271 of
+  433 points are done: 63 %. Without the new line it would have been 271
+  of 431, 63 %.
 
 ## Commit by commit
 
@@ -487,7 +492,71 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 19:08 UTC. "page: the port chosen on Live, the note shown with it and the port
+**2026-12-07, 19:28 UTC. "logdata: a list of disturbed clocks that gives a name twice or has
+anything after it is not used (Codex's review of line 23ae, line 23at)"** (parent `83d4e07`).
+- Why: Codex's review of line 23ae (comment on issue 1, 17:23 UTC; the
+  reproducer is on issue 13). The list still loaded when a file's SHA-256
+  was given twice, written alike: encoding/json keeps the last of two
+  equal names without a word, so only the last range counted. It also
+  loaded with a stray closing bracket after it: `Decoder.More` is false
+  before `]` and `}`, so nothing after the list was looked at. Codex:
+  check every name while reading and require the end of the input after
+  the one list; neither list is to hold anything, and the Start card is
+  to say why.
+- `internal/logdata/clock_exclusions.go`: once the list is read, it is
+  read a second time token by token (`checkNamesAndEnd`). A name given
+  twice within one pair of braces is refused, also where the two differ
+  only in capitals or in letters that encoding/json takes for the same
+  (it fills the field `files` from `fileſ`, spelt with a long s); a SHA-256 given
+  twice is named in the reason. Anything but spaces, tabs and line ends
+  after the list is refused ("something follows the list"); a second list
+  keeps its old reason ("it holds more than one list"). The second
+  reading keeps numbers as written, so that none is refused there for
+  its size, and a name the program does not read is still passed over,
+  whatever it holds. The `Decoder.More` check is gone: the second reading
+  covers it.
+- Checked here with Go 1.25 before relying on it: `json.Unmarshal` keeps
+  the last of two equal names; two names that fill the same map field
+  add up (`"files":{"a":1},"files":{"b":2}` gives both); `FormatVersion`
+  and `formatVersion` fill the same field, and so does `fileſ`,
+  spelt with a long s, for `files`.
+- Documents: user guide, "A list of disturbed clocks": a list with
+  anything but spaces, tabs and line ends after it, or that gives a name
+  twice within one pair of braces, cannot be read.
+- Tests: `TestReadClockExclusionsRefusesABrokenList` gains 12 cases: the
+  same digest twice written alike; a stray bracket, a stray brace, a word
+  and another list after the list; the version twice, also in other
+  capitals; the files twice, also once with a long s; a row count, a
+  last row and the stretches twice. `TestReadClockExclusionsTakesAListWithSpacesAfterIt`
+  (new): spaces, a tab and line ends after the list are fine, and so are
+  names the program does not read (one holding 1e400, one holding its own
+  name as a text, one holding three equal texts).
+  `TestAClockExclusionListWithSomethingAfterItOrAFileTwiceIsNotUsed`
+  (new, server): with a stray bracket after the list, or with the file
+  named twice and the real stretch under the second name, the Start card
+  says that the list is not used and why, and no stretch of the log is
+  held. Without the fix both server cases and the new refusal cases fail.
+- Mutations: 14 of 15 caught (the second reading left out; the end
+  check; the second list's reason; the fold, and a fold to lower case
+  only; the digest named in the reason; names not kept; a name still
+  wanted after it was read; the reset after a value and after a closing
+  bracket; numbers read as floats; the end of the input refused; lists
+  of values read like braces; the server test without the second
+  reading). The one left changes the reason given for broken text inside
+  the list, which the first reading has refused already, so it cannot be
+  reached. The no-change baseline of the server group failed once, in
+  `TestTheClockExclusionListInTheDataFolderHoldsItsStretches`: that is
+  line 23az, which does not come from this change.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: the owner's own list, which stays out of every
+  repository. If it gives a name twice or has anything after the list,
+  it is no longer used, and the Start card says why.
+- Next for Codex: please rerun the reproducer of issue 13 on this commit
+  (neither list should hold anything, and the Start card should say
+  why), and check that the owner's list still loads. Next here: line
+  23az, then 23aw, 23ax and 19e.
+
+**2026-12-07, 19:08 UTC. `83d4e07` "page: the port chosen on Live, the note shown with it and the port
 Connect sends agree, and Connect sends the device the list showed (Codex's issue 26, line
 23ay, the page's part)"** (parent `7b18c84`).
 - Why: the second half of Codex's issue 26. During **Look again**, when
@@ -4797,6 +4866,9 @@ current tune's text exactly.
   Wideband samples are worked out both ways.
 - What a wideband controller puts out while its sensor heats up. The
   program reads it as a reading.
+- Whether the owner's own list of disturbed clocks passes the stricter
+  reading of line 23at (a name twice or anything after the list): the
+  list stays out of every repository and was not seen here.
 - The scan found no sign of malware in the vendor programs. That is not proof
   that they are safe: the publisher's certificate is self-signed, the programs
   are packed, they were not run, and one antivirus engine was used.
