@@ -331,6 +331,13 @@ func Boost(cal *model.Cal, logs []*logdata.Log, opt BoostOptions) (*Proposal, er
 				creepSecs += dt
 				creepRPM += rpm[i] * dt
 			}
+			if pr.assumed(i) {
+				// Whether boost was still changing here is worked out from
+				// a time that is an assumption (timeAssumed). What the row
+				// shows against more duty has been noted above.
+				p.Samples.reject(timeAssumed)
+				continue
+			}
 			if rate != nil && !nan(rate[i]) && math.Abs(rate[i]) > opt.MaxRate {
 				p.Samples.reject("boost still changing")
 				continue

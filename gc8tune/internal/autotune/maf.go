@@ -368,8 +368,12 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				// started nor is about to end. Any other sample sizes
 				// nothing, and a lean reading on it counts only as part of
 				// a run of spellMin seconds or more: see peEdge and
-				// spellMin.
-				steady := pr.quiet[i] >= 0.3 && !cold
+				// spellMin. A row whose time is an assumption sizes nothing
+				// (below), but a lean reading on it is taken at its word as
+				// on a row of steady running: whether the engine ran
+				// steadily before it is not known, and a lean reading is
+				// not set aside on a guess.
+				steady := (pr.quiet[i] >= 0.3 || pr.assumed(i)) && !cold
 				onEdge := edge[i]
 				// What the reading is compared with: the mixture the ECU
 				// commanded at that moment. Where the log does not hold it,
@@ -461,7 +465,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					lam = lamHi[i]
 				}
 				measured := (lam/tgt - 1) * 100
-				if !steady || onEdge || nan(lamW[i]) {
+				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) {
 					// The reading and the airflow it belongs to cannot be
 					// lined up well enough to size a correction. Where the
 					// wideband read lean for a while all the same, the
@@ -485,6 +489,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					switch {
 					case cold:
 						p.Samples.reject("engine not warm")
+					case pr.assumed(i):
+						p.Samples.reject(timeAssumed)
 					case !steady:
 						p.Samples.reject("transient")
 					case onEdge:
@@ -538,6 +544,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			}
 			if !act[i] {
 				p.Samples.reject("fuel trim not active (open loop or fuel cut)")
+				continue
+			}
+			if pr.assumed(i) {
+				p.Samples.reject(timeAssumed)
 				continue
 			}
 			if pr.quiet[i] < opt.SettleTime {

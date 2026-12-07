@@ -62,6 +62,18 @@ type Log struct {
 	// the logging rate. How long something lasted is then an estimate, and
 	// nothing that needs that as evidence is drawn from the log.
 	TimeEstimated bool
+	// TimeAssumed marks the rows whose time is an assumption: it is not read
+	// from the file, nor worked out between two rows whose time is. That is
+	// every row where the time column is missing or cannot be read; the rows
+	// without a readable time that were given times a usual step apart from
+	// one side only (at the start or the end of a log, next to a row whose
+	// time is written the other way, next to a stretch the owner's list of
+	// disturbed clocks names); and the rows that keep no time of their own
+	// and lie in a pause (a row whose time is written the other way, a row
+	// of such a stretch, a row without a time that nothing frames). How long
+	// such a row took is not known, and neither is the time between it and
+	// the rows next to it. Nil where there is none.
+	TimeAssumed []bool
 
 	// sourceRepeats records rows that shared their time with the preceding
 	// row before coarse clocks were spread for display.
@@ -281,7 +293,10 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	}
 	copyLog := *l
 	out := &copyLog
-	out.byKey, out.Channels, out.Restart = nil, nil, nil
+	out.byKey, out.Channels, out.Restart, out.TimeAssumed = nil, nil, nil, nil
+	if l.TimeAssumed != nil {
+		out.TimeAssumed = make([]bool, len(rows))
+	}
 	if l.sourceRepeats != nil {
 		out.sourceRepeats = make([]bool, len(rows))
 	}
@@ -298,6 +313,9 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	}
 	for k, i := range rows {
 		out.Time[k] = l.Time[i]
+		if out.TimeAssumed != nil {
+			out.TimeAssumed[k] = l.TimeAssumed[i]
+		}
 		if k == 0 {
 			// The first row that is left is where the log starts.
 			continue

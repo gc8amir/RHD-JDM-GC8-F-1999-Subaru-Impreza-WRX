@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 15:45 UTC.
+Last updated: 2026-12-07, 16:30 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 250 of 403 points).** The figure is points done out of points in the
+**About 62 % (estimate; 253 of 405 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -129,11 +129,12 @@ is worked out again; the change is noted under the table.
 | 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 20 (`1dc156d`), taken as it was |
 | 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | open |
 | 23an. Handbook p. 212, in its pages on a later ECU generation: the factory ECU ignores knock feedback above 6000 rpm. Whether AE481 does is not known. Proposed: a row at or above 6000 rpm does not show quiet running, so it holds timing given back and wastegate duty raised on the cells it has a share in, as a row without a knock reading does. Asked of Codex first: in the 58 originals, a knock step between two readings that are both at or above 6000 rpm would show that AE481 acts on knock there | 3 | open |
-| 23ao. Codex's comment on issue 12 (14:48 UTC): 81 cells of `N/A` before 80 dated trim readings 13 hours apart make the whole time column an estimate, and the MAF proposal then counts all 80 at 0.1 s apart and proposes seven cells; a clock written with AM/PM and a time zone offset (`2026-12-01 07:00:00.000 AM +09:00`) is not read either. Wanted: the valid times and their long gaps kept, the rows still shown, and no evidence that rests on duration taken from an estimated timeline | 2 | open |
+| 23ao. Codex's comment on issue 12 (14:48 UTC): 81 cells of `N/A` before 80 dated trim readings 13 hours apart make the whole time column an estimate, and the MAF proposal then counts all 80 at 0.1 s apart and proposes seven cells; a clock written with AM/PM and a time zone offset (`2026-12-01 07:00:00.000 AM +09:00`) is not read either. Wanted: the valid times and their long gaps kept, the rows still shown, and no evidence that rests on duration taken from an estimated timeline | 3 | done with the commit of 2026-12-07, 16:30 UTC ("Commit by commit") |
 | 23ap. Codex's PR 19 (comment on issue 7, 14:53 UTC): six more switch and relay states that the ECU lists one by one (ignition switch, blower fan switch, camshaft and crankshaft signals, intercooler washer relay, fuel pump relay), each offered only where the ECU's identification says it has it. To be reviewed like PR 18 | 2 | open |
 | 23aq. Codex's issue 22 (15:09 UTC), on line 23ag: (1) a column set by hand to intake temperature, from an instrument of the owner's own, is called the number the ECU reported by the drive projection and the boost analysis; (2) on **Live**, a reading of -40 °C (the ECU's byte 0) is shown without a word on whether the sensor can be trusted until the drive is opened as a log; (3) the projection says a tune gave a boost target from the intake temperature when that tune's target was blank; (4) readings of -40.04, -40.00 and -39.96 °C are said to be all -40 °C. Wanted: ECU wording only where the ECU is the source; the caveat on **Live** at the reading, the value still logged; results counted for each tune; a reading that does not change judged on its unrounded values | 3 | open |
 | 23ar. Codex's issue 23 (15:11 UTC): where a log has no boost target, a held cell's evidence says boost was up to 12 kPa above its target (a target worked out from the tune and the intake temperature), while the same cell says that whether it was above its target is not known; the claim spreads to a throttle cell the log never visited, and the held cells of the ignition analysis do the same. Wanted: the hold kept; an estimated target named as one, with what it rests on and what the log covers; an overshoot stated as measured only against a logged target | 2 | open |
-| **Total** | **403** | **250 done** |
+| 23as. Found while doing line 23ao: a line that begins with `#` is taken for a comment wherever it stands, also among the data rows. Where the time is the first column and a cell there holds `#N/A` (as a spreadsheet writes for a missing value), the row is dropped with all its readings, and the notes do not say so. Wanted: such a row read, or at least counted in the notes | 1 | open |
+| **Total** | **405** | **253 done** |
 
 Changes to the plan:
 
@@ -434,6 +435,12 @@ Changes to the plan:
   points) and 23ar (2). The total went from 398 to 403. With line 23ae
   done, 250 of 403 points are done: 62 %. Without the new lines it would
   have been 250 of 398, 63 %.
+- 2026-12-07, 16:30 UTC. Line 23ao grew from 2 to 3 points: leaving rows
+  whose time is an assumption out of the sizing showed that a lean reading
+  on such a row has to go on counting by itself, and that the boost
+  analysis has to leave such rows out too. Line 23as (1 point) is new. The
+  total went from 403 to 405. With line 23ao done, 253 of 405 points are
+  done: 62 %. Without the two changes it would have been 252 of 403, 63 %.
 
 ## Commit by commit
 
@@ -443,7 +450,96 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 15:45 UTC. "logdata, server: the owner's list of disturbed clocks holds the
+**2026-12-07, 16:30 UTC. "logdata, autotune: a time that is not read is an assumption and
+sizes nothing; N/A marks and a zone behind AM/PM are read (Codex's comment on issue 12,
+line 23ao)"** (parent `1b1841c`).
+- Why: line 23ao, Codex's comment of 14:48 UTC on issue 12: 81 cells of
+  `N/A` in front of 80 dated trim readings 13 hours apart made the time
+  column unreadable, the rows were taken to be 0.1 s apart, and the
+  airflow analysis proposed seven cells from them; a clock written with
+  AM/PM and a zone (`2026-12-01 07:00:00.000 AM +09:00`) was not read.
+  Wanted: the valid times and their long gaps kept, every row still shown,
+  and no evidence that rests on duration taken from a time that was not
+  read.
+- `internal/logdata/csv.go`: `noTimeMark`: a time cell that holds only
+  `N/A`, `NA`, `#N/A`, `-`, `--`, `null`, `none` or `NaN` (in capitals or
+  not) counts as an empty one; where a note needs an example and no
+  other text is there, it quotes the mark. `zoneBehindTwelve`:
+  `readStamp` takes a zone off the end of a time written with AM/PM.
+  `buildTime` sets `Log.TimeAssumed` on every row where the column is
+  missing or cannot be read, or where every row lies in a stretch of the
+  owner's list; on the rows `fillTimes` gives a time from one side only;
+  and on every row the normalisation holds (written the other way, in a
+  stretch of the list, or without a time and given none).
+- `internal/logdata/log.go`: `Log.TimeAssumed`; `EngineRows` keeps the
+  mark of each row it keeps.
+- `internal/autotune/types.go`: `prepared.assumed`. In `prepare` the
+  time since the last change is zero on an assumed row and on the first
+  row after it, and no step into or out of such a row counts.
+  `timeAssumed` is the reason a sample is left out.
+- `maf.go`, `fuel.go`, `boost.go`: an assumed row sizes nothing
+  (closed-loop trims, power-mode wideband samples, wastegate
+  corrections). `knock.go`: it counts no knock-free running. `fuel.go`
+  and `maf.go`: what it shows is taken at its word as on a row of steady
+  running (`steady` is true on it), so a lean wideband reading on it
+  counts by itself in the fuelling check, and so in the first set of
+  rules that hold a change. With the zero alone it would have counted
+  only as part of a run of half a second or more, which is less than
+  before this change. (The second set, "The readings on a row", looks at
+  every row by itself anyway.)
+- Documents: user guide, "Which logs work" (the importer paragraph: an
+  empty line and a line that begins with `#`; the time point: a zone
+  behind AM/PM and the marks; a new point on rows whose time is an
+  assumption), "MAF sensor calibration", "Ignition timing", "Boost
+  control" and "Fuelling check"; safety document, the paragraph on time.
+- Tests: `internal/logdata/time_assumed_test.go`: the ten marks in front
+  of dates and of seconds, and 81 marks in front of 80 rows 13 h apart
+  (the dates and their gaps kept; "x" is still unreadable); five times
+  with a zone behind AM/PM, and a column of them; which rows are assumed
+  at the start, inside and at the end, next to a row written the other
+  way and next to a stretch of the list, with a list naming every row,
+  and with a column that is missing, unreadable, empty or all `N/A`;
+  `EngineRows` keeps the marks; a line that begins with `#` is a
+  comment. `internal/autotune/time_assumed_test.go`: no airflow
+  correction from an assumed time (a column that cannot be read, none,
+  150 blank times at one point of the curve); the trims after the cells
+  of `N/A` propose no airflow change; no fuel correction; no timing
+  restored from assumed rows (40 blank times; a stretch of the list); the
+  time since the last change after assumed rows equals that after a
+  pause, and its value row by row around them; nothing sized from a
+  power-mode wideband reading on assumed rows, also at the end of a
+  steady log; a lean reading on assumed rows reported as in steady
+  running (fuelling check), and one too lean to size from warned of as
+  in steady running (MAF); no boost correction.
+- Mutation checks: 24 changes to the new code (each mark, the zone, each
+  kind of assumed row, the time since the last change four ways, each
+  reason, the knock count, the lean rule in both analyses, the airflow
+  branch, the boost rule), each run against the new tests: all 24
+  caught. On the way, a version that held the time since the last change
+  across an assumed row instead of setting it to zero let the airflow
+  analysis size 50 assumed rows at the end of a steady log (297 samples
+  used, none left out for their time); the test of that case was added
+  and the zero kept.
+- Not changed, there before: (1) a line that begins with `#` is a
+  comment wherever it stands; where the time is the first column, a cell
+  `#N/A` takes the row and its readings out without a note (line 23as;
+  the user guide now says so). (2) A rate of change is a central
+  difference, worked out across the time of an assumed row too; it is
+  approximate there, as the user guide now says. (3) Which last rows of a
+  recording can have had their delayed wideband reading is worked out
+  from the times, assumed ones too (`mixtureOpportunity`). (4) Rows that
+  share the first or last time of a recording with a coarse clock are
+  laid out at the pace of the rows near them and are not marked as
+  assumed: their time is read; only how it is split between them is not.
+- Checks: `gofmt -l .`, `go vet ./...` and `go test ./... -count=1` at
+  the commit's gate.
+- Next for Codex: rerun the probe of 14:48 UTC (81 `N/A` in front of 80
+  dated rows 13 h apart, and the AM/PM rows with a zone) on this commit,
+  and check the rule that a reading on an assumed row is taken at its
+  word as on a row of steady running. Next on this side: PR 18 (23aj)
+  and PR 19 (23ap), then 23am, 23an, 23aq, 23ar and 23as.
+
+**2026-12-07, 15:45 UTC. `1b1841c` "logdata, server: the owner's list of disturbed clocks holds the
 stretches it names (Codex's issue 13, line 23ae)"** (parent `5f6c3e3`).
 - Why: line 23ae, Codex's issue 13: the airflow analysis counted readings
   from stretches of the owner's logs whose clock the companion archive

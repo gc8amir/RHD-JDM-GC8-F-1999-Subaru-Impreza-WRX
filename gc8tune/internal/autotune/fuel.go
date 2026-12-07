@@ -321,8 +321,12 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			// steadily and power mode neither just started nor is about to
 			// end. Any other sample sizes nothing, and a lean reading on it
 			// counts only as part of a run of spellMin seconds or more: see
-			// peEdge and spellMin.
-			steady := pr.quiet[i] >= 0.3
+			// peEdge and spellMin. A row whose time is an assumption sizes
+			// nothing (below), but what it shows is taken at its word as on
+			// a row of steady running: whether the engine ran steadily
+			// before it is not known, and a lean reading is not set aside
+			// on a guess.
+			steady := pr.quiet[i] >= 0.3 || pr.assumed(i)
 			onEdge := edge[i]
 			if known && inPE && highLoad {
 				if wasPE && i > 0 {
@@ -488,6 +492,10 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 					p.Samples.reject("power mode with a wideband reading but no commanded mixture in the log")
 					continue
 				}
+				if pr.assumed(i) {
+					p.Samples.reject(timeAssumed)
+					continue
+				}
 				if !steady {
 					p.Samples.reject("transient")
 					continue
@@ -515,6 +523,9 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 					noReading += dt
 				}
 				p.Samples.reject("power mode (open loop), no wideband")
+				continue
+			case stft != nil && !nan(stft[i]) && act != nil && act[i] && pr.assumed(i):
+				p.Samples.reject(timeAssumed)
 				continue
 			case stft != nil && !nan(stft[i]) && act != nil && act[i] && pr.quiet[i] >= 0.5:
 				e = ((1+stft[i]/100)*(1+lt/100) - 1) * 100

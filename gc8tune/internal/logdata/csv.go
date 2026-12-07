@@ -750,12 +750,20 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 			}
 		}
 	}
+	// assumeAll marks the time of every row as an assumption.
+	assumeAll := func() {
+		l.TimeAssumed = make([]bool, rows)
+		for i := range l.TimeAssumed {
+			l.TimeAssumed[i] = true
+		}
+	}
 	evenly := func() ([]float64, []bool) {
 		for i := range t {
 			t[i] = float64(i) * 0.1
 		}
 		holdExcluded()
 		l.TimeEstimated = true
+		assumeAll()
 		return t, gap
 	}
 	if tcol < 0 {
@@ -765,6 +773,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	if kept == 0 {
 		// Every row lies in an excluded stretch: no row has a time.
 		holdExcluded()
+		assumeAll()
 		return t, gap
 	}
 	raw := cols[tcol]
@@ -892,15 +901,25 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	// and rows whose time is written the other way are held (other), not
 	// counted here; nor are the rows of an excluded stretch, which are not
 	// counted among the rows either.
-	bad, empty, example := 0, 0, ""
+	bad, empty, example, mark := 0, 0, "", ""
 	for i := 0; i < rows; i++ {
 		if !math.IsNaN(raw[i]) || (other != nil && other[i]) {
 			continue
 		}
 		text := strings.TrimSpace(timeText[i])
-		if text == "" {
+		switch {
+		case text == "":
 			empty++
-		} else if example == "" {
+		case noTimeMark(text):
+			// "N/A" and the like say that the row holds no time, as an
+			// empty cell does: 81 of them in front of 80 dated rows 13
+			// hours apart threw every date away, and the rows were taken
+			// to be 0.1 s apart (Codex's comment on issue 12, 14:48 UTC).
+			empty++
+			if mark == "" {
+				mark = text
+			}
+		case example == "":
 			example = text
 		}
 		bad++
@@ -913,10 +932,13 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		}
 		return evenly()
 	}
-	if example == "" {
-		example = "an empty cell"
-	} else {
+	switch {
+	case example != "":
 		example = strconv.Quote(example)
+	case mark != "":
+		example = strconv.Quote(mark)
+	default:
+		example = "an empty cell"
 	}
 	// Normalise: start at zero, never decrease, mark discontinuities.
 	var steps []float64
@@ -945,8 +967,12 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		}
 		l.Warnings = append(l.Warnings, fmt.Sprintf("%d of %d rows hold %s in a time column read as %s (for example %q). How long lies between them and the other rows is not known: they keep no time of their own and lie in a pause each, as does the row with a time after them, so no rate of change is worked out across them and nothing that needs time as evidence is drawn from them", held, kept, kind, column, heldText))
 	}
+	// assumed marks the rows whose time is not read from the file, nor
+	// worked out between two rows whose time is (Log.TimeAssumed).
+	var assumed []bool
 	if bad > 0 {
-		filled := fillTimes(raw, typical/k, other)
+		var filled int
+		filled, assumed = fillTimes(raw, typical/k, other)
 		note := "they were given times in step with the rows around them"
 		if filled < bad {
 			note = fmt.Sprintf("%d of them were given times in step with the rows around them; the others lie where the recording pauses and start a new stretch", filled)
@@ -975,6 +1001,10 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 				t[i] = prev
 			}
 			gap[i] = true
+			if assumed == nil {
+				assumed = make([]bool, rows)
+			}
+			assumed[i] = true
 			continue
 		}
 		if i > 0 && math.IsNaN(raw[i-1]) {
@@ -1020,6 +1050,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		t[i] = cur
 		prev = cur
 	}
+	l.TimeAssumed = assumed
 	if back > 0 {
 		l.Warnings = append(l.Warnings, fmt.Sprintf("time restarts %d time(s) in this file; the recordings were joined end to end", back))
 	}
@@ -1285,6 +1316,18 @@ func spreadStamps(t []float64, gap []bool, step float64) spread {
 	return s
 }
 
+// noTimeMark reports whether a cell of the time column says that the row
+// holds no time, as a logger may write before its clock has started: "N/A",
+// "NA", "#N/A", one or two dashes, "null", "none" or "NaN", in capitals or
+// not. Such a cell counts as an empty one.
+func noTimeMark(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(s), `"`))) {
+	case "n/a", "na", "#n/a", "-", "--", "null", "none", "nan":
+		return true
+	}
+	return false
+}
+
 // fillTimes gives the rows of raw that hold no time (NaN) one, where the
 // rows around them show that the recording ran on: a run of such rows
 // between two rows that are no further apart than three typical steps per
@@ -1294,11 +1337,19 @@ func spreadStamps(t []float64, gap []bool, step float64) spread {
 // apart, whatever the typical step. The rows marked in held (nil for none)
 // are on another clock: they are not filled, and a run next to one goes by
 // the row on its other side only, as at the start or the end of the file.
-// It returns the number of rows filled.
-func fillTimes(raw []float64, typical float64, held []bool) int {
+// It returns the number of rows filled, and marks those that were given a
+// time from one side only (nil for none): their time is an assumption.
+func fillTimes(raw []float64, typical float64, held []bool) (int, []bool) {
 	n, filled := len(raw), 0
+	var assumed []bool
 	if !(typical > 0) {
-		return 0
+		return 0, nil
+	}
+	assume := func(m int) {
+		if assumed == nil {
+			assumed = make([]bool, n)
+		}
+		assumed[m] = true
 	}
 	other := func(i int) bool { return held != nil && held[i] }
 	for i := 0; i < n; {
@@ -1321,11 +1372,13 @@ func fillTimes(raw []float64, typical float64, held []bool) int {
 			for m := j - 1; m >= i; m-- {
 				raw[m] = raw[m+1] - typical
 				filled++
+				assume(m)
 			}
 		case !after:
 			for m := i; m < j; m++ {
 				raw[m] = raw[m-1] + typical
 				filled++
+				assume(m)
 			}
 		default:
 			span, parts := raw[j]-raw[a], float64(j-a)
@@ -1338,7 +1391,29 @@ func fillTimes(raw []float64, typical float64, held []bool) int {
 		}
 		i = j
 	}
-	return filled
+	return filled, assumed
+}
+
+// zoneBehindTwelve takes a zone ("Z", "+09:00") off the end of s where
+// "AM" or "PM" stands in front of it, behind a time written with colons. It
+// returns what stands in front of the zone, and the zone as an offset in
+// seconds east of UTC.
+func zoneBehindTwelve(s string) (head string, zone bool, offset float64, ok bool) {
+	switch m := zoneSuffix.FindStringIndex(s); {
+	case m != nil:
+		head, offset = strings.TrimSpace(s[:m[0]]), zoneOffset(s[m[0]:])
+	case strings.HasSuffix(s, "Z") || strings.HasSuffix(s, "z"):
+		head = strings.TrimSpace(s[:len(s)-1])
+	default:
+		return "", false, 0, false
+	}
+	up := strings.ToUpper(head)
+	for _, suf := range []string{"A.M.", "P.M.", "AM", "PM"} {
+		if strings.HasSuffix(up, suf) && strings.Contains(head, ":") {
+			return head, true, offset, true
+		}
+	}
+	return "", false, 0, false
 }
 
 // A zone at the end of a time: "+02:00", "-0500", "+02".
@@ -1384,13 +1459,19 @@ func parseClock(s string) (float64, bool) {
 // readStamp reads a time of day or an elapsed time written with colons. It
 // accepts minutes:seconds and hours:minutes:seconds, a fraction after a
 // point, a comma or a third colon ("15:30:20:100"), a date in front,
-// "AM"/"PM" behind, and a zone ("Z", "+02:00") at the end. Two parts are
+// "AM"/"PM" behind, and a zone ("Z", "+02:00") at the end, also behind
+// "AM"/"PM" ("07:00:00.000 AM +09:00"). Two parts are
 // minutes and seconds, except with "AM"/"PM" or behind a date written in
 // numbers, where they are hours and minutes. The date is returned as it is
 // written and the zone as an offset; what they do to the time of a row is
 // for clockTimes to say.
 func readStamp(s string) (st clockStamp, ok bool) {
 	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), `"`))
+	// A zone behind "AM"/"PM": the time in front of it is read as a
+	// twelve-hour clock below (Codex's comment on issue 12, 14:48 UTC).
+	if head, zone, offset, ok := zoneBehindTwelve(s); ok {
+		s, st.zone, st.offset = head, zone, offset
+	}
 	// A twelve-hour clock.
 	twelve, pm := false, false
 	up := strings.ToUpper(s)

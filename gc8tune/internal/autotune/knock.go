@@ -478,7 +478,9 @@ func Knock(cal, ref *model.Cal, logs []*logdata.Log, opt KnockOptions) (*Proposa
 			// to, and only on a row that shows all of it: no feedback
 			// retard, no learned retard, the multiplier at its maximum and
 			// a warm engine. A reading that is missing shows nothing.
-			if warm && kOK && k == 0 && fOK && f >= 0 && im >= 0.999 {
+			// How long a row whose time is an assumption took is not known:
+			// it counts no knock-free running.
+			if warm && kOK && k == 0 && fOK && f >= 0 && im >= 0.999 && !pr.assumed(i) {
 				clean[near.Row][near.Col] += pr.dt[i]
 			}
 			// A knock event: the feedback retard stepped further back than

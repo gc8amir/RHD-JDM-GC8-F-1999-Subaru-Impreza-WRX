@@ -192,10 +192,22 @@ type prepared struct {
 	quiet []float64 // seconds since the last transient (throttle or airflow) or pause
 }
 
+// assumed reports whether the time of row i is an assumption: the file
+// holds none for it (logdata.Log.TimeAssumed).
+func (p *prepared) assumed(i int) bool {
+	a := p.log.TimeAssumed
+	return a != nil && i >= 0 && i < len(a) && a[i]
+}
+
 // prepare computes sample durations and time-since-transient. A transient is
 // a throttle movement faster than tpsRate (%/s) or an airflow change faster
 // than airRate (fraction of the reading per second). A pause in the log
 // counts like one: the time since starts again at the first row after it.
+// So does a row whose time is an assumption (logdata.Log.TimeAssumed): how
+// long lies between it and the rows next to it is not known, as across a
+// pause. The time since is zero on such a row and on the first row after
+// it, and runs on from there: such a row never shows steady running, at the
+// end of a log either, where no pause follows it.
 func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 	n := l.Len()
 	p := &prepared{log: l, n: n, dt: make([]float64, n), quiet: make([]float64, n)}
@@ -239,7 +251,7 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 	}
 	q := 0.0
 	for i := 0; i < n; i++ {
-		if l.Gap[i] {
+		if l.Gap[i] || p.assumed(i) {
 			q = 0
 		}
 		transient := false
@@ -251,16 +263,24 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 		}
 		if transient {
 			q = 0
-		} else if i > 0 && !l.Gap[i] {
+		} else if i > 0 && !l.Gap[i] && !p.assumed(i) && !p.assumed(i-1) {
 			// The time across a pause is not time in which throttle and
 			// airflow were steady: what they did meanwhile is not in the
-			// log.
+			// log. Nor is time that is an assumption.
 			q += l.Time[i] - l.Time[i-1]
 		}
 		p.quiet[i] = q
 	}
 	return p
 }
+
+// timeAssumed is why a sample that would size a correction is not taken
+// where the time of its row is an assumption (logdata.Log.TimeAssumed): how
+// long it took, and how long the engine had run steadily before it, is not
+// known. Codex's comment on issue 12 (14:48 UTC): rows given times 0.1 s
+// apart where the time column could not be read made seven airflow
+// proposals.
+const timeAssumed = "time of the row assumed, not read from the log"
 
 // spellMin is how long, in seconds, a run of lean wideband readings has to
 // last for its samples to count as a lean condition when they were taken
