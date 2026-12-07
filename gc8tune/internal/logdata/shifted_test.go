@@ -3,6 +3,7 @@ package logdata
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -490,6 +491,72 @@ func TestAReadingAtTheMomentIsNotFlaggedByTheNextOnAnAssumedTime(t *testing.T) {
 	}
 	if !flags[3] {
 		t.Errorf("row 3, whose time is an assumption, is not flagged")
+	}
+}
+
+// A reading on a row whose time is an assumption is part of a row's range,
+// and flags the row, up to Bridge seconds from the row's moment, and 2^-20 s
+// further away it is neither, before the moment as after it (Codex's review
+// of 20:37 UTC on line 23bd: at 0.500001 s such a reading had left the range
+// but still flagged the row). The log has 32 rows 1/16 s apart, so every
+// time and every difference here is exact in binary; the wideband's delay
+// is 0.25 s, so row 12's moment is 1.0 s, the time of row 16, which has no
+// reading. A measured 0.82 lies one row from that moment on the other side.
+// The reading of 0.95 is the only one that high: a range reaching 0.95
+// holds it, and every row but its own is flagged exactly where that is so.
+func TestAnAssumedReadingCountsUpToHalfASecondFromTheMomentAndNoFurther(t *testing.T) {
+	const eps = 1.0 / (1 << 20)
+	const row, delay = 12, 0.25
+	nan := math.NaN()
+	for _, after := range []bool{true, false} {
+		for _, c := range []struct {
+			name   string
+			offset float64
+			counts bool
+		}{
+			{"2^-20 s nearer than Bridge", Bridge - eps, true},
+			{"Bridge away", Bridge, true},
+			{"2^-20 s beyond Bridge", Bridge + eps, false},
+		} {
+			name := "before the moment, " + c.name
+			measured, far, farTime := 17, 8, 1.0-c.offset
+			if after {
+				name = "after the moment, " + c.name
+				measured, far, farTime = 15, 24, 1.0+c.offset
+			}
+			l := sparse(32, 1.0/16, func(i int) float64 {
+				switch i {
+				case measured:
+					return 0.82
+				case far:
+					return 0.95
+				}
+				return nan
+			})
+			l.Time[far] = farTime
+			l.TimeAssumed = make([]bool, 32)
+			l.TimeAssumed[far] = true
+			if l.Time[row]+delay != 1.0 || math.Abs(l.Time[far]-1.0) != c.offset || !slices.IsSorted(l.Time) {
+				t.Fatalf("%s: the log is not the one described", name)
+			}
+			val, lo, hi, q := l.WidebandEvidence(delay)
+			flags := l.WidebandTimeAssumed(delay)
+			wantHi := 0.82
+			if c.counts {
+				wantHi = 0.95
+			}
+			if lo[row] != 0.82 || hi[row] != wantHi || flags[row] != c.counts || !math.IsNaN(val[row]) || !math.IsNaN(q[row]) {
+				t.Errorf("%s: row %d: range %v..%v, flagged %v, value %v, qualified %v; want 0.82..%v, flagged %v, no value, nothing qualified", name, row, lo[row], hi[row], flags[row], val[row], q[row], wantHi, c.counts)
+			}
+			for i := 0; i < 32; i++ {
+				if part := hi[i] == 0.95; i != far && flags[i] != part {
+					t.Errorf("%s: row %d: flagged %v, range %v..%v: flagged exactly where the reading on the row whose time is an assumption is part of the range", name, i, flags[i], lo[i], hi[i])
+				}
+			}
+			if !flags[far] {
+				t.Errorf("%s: row %d, whose time is an assumption, is not flagged", name, far)
+			}
+		}
 	}
 }
 
