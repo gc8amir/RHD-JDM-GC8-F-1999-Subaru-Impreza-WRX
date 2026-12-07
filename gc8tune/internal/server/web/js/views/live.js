@@ -72,9 +72,14 @@ export default {
     let busy = false;
     let finding = false;
     let settingsNote = '';
-    // lastNote is the program's word on the port the ECU last answered on,
-    // when that port is not where it was (see rememberedPort).
+    // lastNote is the program's word on the port that is chosen, when that
+    // port is not where it was (see rememberedPort). It is shown only with
+    // the choice it was given for.
     let lastNote = '';
+    // portsSeq numbers the lists of ports asked for: only the newest one
+    // chooses a port. Choosing a port by hand, "Find the tuner" and Connect
+    // count as well, so that a list asked for before them changes nothing.
+    let portsSeq = 0;
     let ageTimer = null;
 
     const st = () => app.state.live || { state: 'off', params: [] };
@@ -95,15 +100,40 @@ export default {
       if (scanAge.textContent !== text) scanAge.textContent = text;
     }
 
-    async function loadPorts() {
+    // deviceOf is the Bluetooth device the list shows port as the outgoing
+    // port of, or ''.
+    function deviceOf(port) {
+      const p = ports.find((q) => q.name === port);
+      return p && p.bluetooth === 'outgoing' && p.device ? p.device : '';
+    }
+
+    // loadPorts lists the serial ports and chooses one. A port chosen on
+    // this page, other than the simulated car, is asked about by its name
+    // and by the Bluetooth device the list showed it as the outgoing port
+    // of: Windows may since have given that device another number, or that
+    // number to another device (see rememberedPort). The program's answer
+    // chooses that port, the device's port under its new number, or none
+    // with a note. A chosen port that is no longer listed, and of which
+    // nothing is said, is chosen afresh, as on a page just opened (own
+    // false).
+    async function loadPorts(own = true) {
+      const seq = ++portsSeq;
+      const kept = own && mem.port && mem.port !== 'sim' ? mem.port : '';
+      const device = kept ? mem.portDevice || '' : '';
+      const query = kept ? '?port=' + encodeURIComponent(kept) + (device ? '&device=' + encodeURIComponent(device) : '') : '';
       try {
-        const r = await api.get('/api/live/ports');
-        if (dead) return;
+        const r = await api.get('/api/live/ports' + query);
+        if (dead || seq !== portsSeq) return;
         ports = r.ports || [];
         channelDefinitions = r.params || [];
         settingsNote = r.note || '';
-        lastNote = r.lastNote || '';
-        if (!mem.port || !ports.some((p) => p.name === mem.port)) {
+        lastNote = '';
+        if (kept) {
+          const real = ports.filter((p) => !p.sim);
+          if (r.last && real.some((p) => p.name === r.last)) { mem.port = r.last; lastNote = r.lastNote || ''; }
+          else if (r.lastNote) { mem.port = ''; lastNote = r.lastNote; }
+          else { mem.port = ''; mem.portDevice = ''; return loadPorts(false); }
+        } else if (!mem.port || !ports.some((p) => p.name === mem.port)) {
           // The port the tuner last answered on comes first; it is
           // remembered by the program between runs, and looked for by its
           // Bluetooth device where Windows says which device a port
@@ -112,12 +142,16 @@ export default {
           // Bluetooth port comes next, then the one port there is.
           const real = ports.filter((p) => !p.sim);
           const outgoing = real.filter((p) => p.bluetooth === 'outgoing');
-          if (r.last && real.some((p) => p.name === r.last)) mem.port = r.last;
-          else if (r.lastNote) mem.port = '';
+          if (r.last && real.some((p) => p.name === r.last)) { mem.port = r.last; lastNote = r.lastNote || ''; }
+          else if (r.lastNote) { mem.port = ''; lastNote = r.lastNote; }
           else if (outgoing.length === 1) mem.port = outgoing[0].name;
           else mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
         }
-      } catch (e) { app.toast('danger', e.message); }
+        mem.portDevice = deviceOf(mem.port);
+      } catch (e) {
+        if (dead || seq !== portsSeq) return;
+        app.toast('danger', e.message);
+      }
       drawConnect();
     }
 
@@ -155,6 +189,11 @@ export default {
       const port = current.state === 'on' || current.state === 'silent' ? current.port : mem.port;
       if (!port) { app.toast('info', 'Choose a port first.'); return; }
       lastNote = '';
+      portsSeq++;
+      // The Bluetooth device the list showed the port as the outgoing port
+      // of goes with it: where Windows says otherwise of the port when it
+      // is to be opened, nothing is opened.
+      const device = port === mem.port ? mem.portDevice || '' : '';
       const named = selectedName(profile);
       if (profile.startsWith('named:') && !named) { app.toast('danger', 'This named logging profile is unavailable. Choose a profile again.'); return; }
       const params = profile === 'selected' ? mem.params || [] : [];
@@ -166,6 +205,7 @@ export default {
         : profile === 'all-supported'
         ? { port, profile, reconnect: mem.reconnect }
         : { port, params, unverified: mem.unverified || retainUnconfirmed, reconnect: mem.reconnect, standard: !!forget };
+      if (device) request.device = device;
       if (recordOnConnect) request.recordOnConnect = true;
       if (mem.continuous) request.continuous = true;
       busy = true;
@@ -235,6 +275,7 @@ export default {
     // one that answers.
     async function findTuner() {
       finding = true;
+      portsSeq++;
       mem.find = null;
       drawConnect();
       const r = await app.run(() => api.post('/api/live/find'));
@@ -242,7 +283,7 @@ export default {
       if (dead) return;
       if (r) {
         mem.find = r;
-        if (r.found) mem.port = r.found;
+        if (r.found) { mem.port = r.found; mem.portDevice = r.foundDevice || ''; }
       }
       await loadPorts();
     }
@@ -262,7 +303,9 @@ export default {
         return h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'),
           h('div', { text: 'Asking every serial port to identify the ECU, all at the same time. A Bluetooth port whose device is out of reach can take up to 20 s to answer.' }));
       }
-      if (!r) return null;
+      // The result says which port it chose: it is shown while that port
+      // is the one chosen.
+      if (!r || (r.found && r.found !== mem.port)) return null;
       const kind = r.found ? 'ok' : 'warn';
       return h('div', { class: 'notice ' + kind, style: { marginTop: '10px' } }, icon(kind), h('div', null,
         h('div', { text: r.note }),
@@ -306,7 +349,7 @@ export default {
       const namedBlocked = isNamed && (!named || selectedSim);
       const ownTune = app.state.current && !app.state.current.demo;
       const simBlocked = ownTune && ports.some((p) => p.name === displayPort && p.sim);
-      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { mem.port = e.target.value; lastNote = ''; drawConnect(); } } },
+      const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => { portsSeq++; mem.port = e.target.value; mem.portDevice = deviceOf(mem.port); lastNote = ''; drawConnect(); } } },
         h('option', { value: '', text: 'Choose a port…', selected: !displayPort }),
         ports.map((p) => h('option', { value: p.name, text: portLabel(p), title: p.device ? 'Bluetooth device ' + p.device : null, selected: p.name === displayPort })));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
@@ -322,7 +365,7 @@ export default {
               isNamed && !named ? h('option', { value: mem.profile, selected: true, disabled: true, text: 'Saved profile unavailable — choose another profile' }) : null,
               namedProfiles.map((p) => h('option', { value: namedValue(p), selected: mem.profile === namedValue(p),
                 text: `${p.name} (ROM ${p.romId}, SSM ${p.ssmId})` })))) : null,
-          h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: loadPorts } }),
+          h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: () => loadPorts() } }),
           h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding, title: 'Ask every serial port to identify the ECU, and choose the one that answers. Nothing else is sent.', on: { click: findTuner } }),
           up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : [
             h('button', { disabled: busy || finding || !mem.port || namedBlocked, text: 'Connect', title: 'Monitor without starting a recording.', on: { click: () => connect() } }),

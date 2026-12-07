@@ -9,7 +9,7 @@ Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 62 % (estimate; 268 of 431 points).** The figure is points done out of points in the
+**About 63 % (estimate; 270 of 431 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -146,8 +146,8 @@ is worked out again; the change is noted under the table.
 | 23av. Codex's PR 25 (17:23 UTC): injector duty worked out on **Live** from the engine speed and the injector pulse width of the same complete reading (one injection per engine cycle), shown as worked out, the recorded columns unchanged. To be reviewed | 2 | open |
 | 23aw. Found while doing line 23au: the fuelling and airflow checks compare a length of time added up over rows with 0.3 s or 0.5 s as it is, and such a sum can fall just short of it in floating point. Three lean readings under load 0.1 s apart at 29.7, 29.8 and 29.9 s add up to 0.29999… s, and the serious finding for 0.3 s of lean running is not given. The runs of lean readings already allow for this (`timeSlack`); the findings for lean running, the load limit, the wideband without the commanded mixture, power mode without a wideband reading and the two oxygen sensors, and the time of steady running, do not. Wanted: each of them met by a sum within `timeSlack` of it, with a test at each threshold | 2 | open |
 | 23ax. Found while doing line 23au: findings that add up time over rows still count a row whose time is an assumption at a usual step of the log, and say for how long: high injector duty, airflow at the MAF limit, load at the load limit, power mode without a wideband reading or without the commanded mixture. The user guide says that how long the engine ran somewhere is not known from such rows. Wanted: such rows counted, not timed, in those findings too, as the lean findings now do | 2 | open |
-| 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | the program's part (4 points) done with the commit of 2026-12-07, 19:00 UTC ("Commit by commit"); the page's part (2) open |
-| **Total** | **431** | **268 done** |
+| 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | done with the commits of 2026-12-07, 19:00 UTC (the program's part) and 19:08 UTC (the page's part) ("Commit by commit") |
+| **Total** | **431** | **270 done** |
 
 Changes to the plan:
 
@@ -476,6 +476,8 @@ Changes to the plan:
   page's part 2) is new, from Codex's issue 26. The total went from 425
   to 431. With the program's part done, 268 of 431 points are done: 62 %.
   Without the new line it would have been 264 of 425, 62 %.
+- 2026-12-07, 19:08 UTC. With the page's part of line 23ay done, 270 of
+  431 points are done: 63 %.
 
 ## Commit by commit
 
@@ -485,7 +487,57 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 19:00 UTC. "server: a lost link comes back only through the tuner's Bluetooth
+**2026-12-07, 19:08 UTC. "page: the port chosen on Live, the note shown with it and the port
+Connect sends agree, and Connect sends the device the list showed (Codex's issue 26, line
+23ay, the page's part)"** (parent `7b18c84`).
+- Why: the second half of Codex's issue 26. During **Look again**, when
+  COM5 changed from tuner A to B (or to the incoming port), the page said
+  that no port was chosen yet kept COM5 and sent it; when A was on COM9
+  and COM5 was B's, the note said COM9 and **Connect and record** sent
+  COM5. A page opened afresh behaved. Codex: the chosen option, the
+  message and the port sent should always agree, and the destination is
+  to be checked again where a number changes between listing, choosing
+  and opening.
+- `internal/server/web/js/views/live.js`: the page keeps the device the
+  list showed the chosen port as the outgoing port of
+  (`mem.portDevice`). **Look again** asks about a port chosen on the
+  page, other than the simulated car, by its name and that device
+  (`/api/live/ports?port=&device=`, from the program's part) and takes
+  the answer: that port, the device's port under its new number with a
+  note, or none with a note. A chosen port that is no longer listed, and
+  of which nothing is said, is chosen afresh as on a page just opened.
+  Only the newest list chooses (`portsSeq`): choosing a port by hand,
+  **Find the tuner** and Connect make an older one change nothing. A note
+  is shown only with the choice it was given for (a note on the
+  remembered port was shown with any port kept on the page). Connect and
+  Connect and record send `device`, so that the program opens nothing
+  where Windows now says otherwise of the port. After **Find the tuner**
+  the found port's device is kept, and the result is shown while its
+  port is the one chosen. "Look again" no longer passes its click to
+  `loadPorts`.
+- Documents: user guide, the port list ("Look again", what Connect
+  sends) and "Find the tuner".
+- Tests: `internal/server/page_ports_test.go` (new; needs node) mounts
+  the page with the program's answers made up: COM5 becoming B's or the
+  incoming port (none chosen, the note shown, both Connect buttons do
+  nothing); A on COM9 (COM9 chosen, Connect and record sends COM9 with
+  A); a list that comes after a port was chosen by hand (no effect); the
+  simulated car (kept, nothing asked about it, the note on the remembered
+  port not shown); **Find the tuner** (the device sent, the result hidden
+  with another port chosen); a port without a device, and one that is
+  gone. On the page before this commit it fails in 15 places, among them
+  both of Codex's cases. A check in headless Chromium of the real page,
+  with the same answers made up through request interception:
+  17 checks pass on this commit; on the page of `7b18c84` 10 of them fail,
+  among them Connect and record sending COM5 while the note names COM9.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: the page with Windows' real records (the answers were
+  made up).
+- Next for Codex: please run the Chromium port probe on this commit, and
+  the `bt-reconnect` group if not yet done. Next here: lines 23at, 23aw,
+  23ax, then 19e.
+
+**2026-12-07, 19:00 UTC. `7b18c84` "server: a lost link comes back only through the tuner's Bluetooth
 device, and ends where that device's port cannot be told for sure; Windows' records of a port
 read again once the ECU has answered (Codex's issue 26, line 23ay, the program's part)"**
 (parent `0205f8d`).
