@@ -122,6 +122,11 @@ type Plan struct {
 
 // NewPlan groups selected addresses into reads. A two-byte value always
 // comes from one ECU reply. Values are returned in the caller's order.
+//
+// The requests of one plan all differ in length. An answer names neither
+// its request nor the addresses read, only how many bytes it carries, so
+// an answer that arrives late is then refused by every other request of
+// the reading instead of being read as that request's values.
 func NewPlan(ps []Param) (*Plan, error) {
 	pl := &Plan{Params: slices.Clone(ps)}
 	offsets := make(map[uint32]int)
@@ -145,17 +150,30 @@ func NewPlan(ps []Param) (*Plan, error) {
 		addresses = append(addresses, addr)
 	}
 	slices.Sort(addresses)
+	used := map[int]bool{} // request lengths taken
 	for first := 0; first < len(addresses); {
-		end := min(first+maxPerFrame, len(addresses))
-		// Prefer a boundary between independent values. A chain of
-		// overlapping two-byte values can be longer than a whole frame.
-		cut := end
-		for cut > first && words[addresses[cut-1]] {
-			cut--
+		// The longest request of a length not yet taken that ends between
+		// independent values. A chain of overlapping two-byte values can
+		// be longer than a whole frame: then the longest of a free length,
+		// and the next request reads its last byte again. Two addresses
+		// at least, so that reading one again still moves on.
+		most := min(maxPerFrame, len(addresses)-first)
+		n := 0
+		for k := most; k >= 1 && n == 0; k-- {
+			if !used[k] && !words[addresses[first+k-1]] {
+				n = k
+			}
 		}
-		if cut > first {
-			end = cut
+		for k := most; k >= 2 && n == 0; k-- {
+			if !used[k] {
+				n = k
+			}
 		}
+		if n == 0 {
+			return nil, fmt.Errorf("ssm: %d addresses are more than one reading can hold", len(addresses))
+		}
+		used[n] = true
+		end := first + n
 		for _, addr := range addresses[first:end] {
 			offsets[addr] = len(pl.addrs)
 			pl.addrs = append(pl.addrs, addr)
@@ -188,8 +206,10 @@ func (c *Client) MaxPoll(pl *Plan) time.Duration {
 	requests := max(1, pl.Requests())
 	// A try drains what an earlier one left over, writes, and reads until
 	// its time is up; the last read can overrun that by one read timeout.
+	// Before its first try a request can wait as long again for answers
+	// to earlier requests that are still on their way (see settle).
 	perTry := c.Timeout + 250*time.Millisecond
-	return time.Duration(requests*(c.Retries+1)) * perTry
+	return time.Duration(requests*(c.Retries+2)) * perTry
 }
 
 // Poll returns one value per selected parameter, in plan order, after all

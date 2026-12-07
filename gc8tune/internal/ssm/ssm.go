@@ -48,6 +48,14 @@ type Client struct {
 	Retries int           // extra attempts after a failed exchange
 	// Trace, when set, receives every frame sent and received.
 	Trace func(dir string, frame []byte)
+
+	// An SSM2 answer names neither the request it answers nor the
+	// addresses it read. One that comes late would be taken for the answer
+	// to whatever was asked last. The client therefore keeps count of the
+	// answers that may still be on their way, and lets them arrive before
+	// it asks for anything else (see settle).
+	owed   int  // requests given up on whose answers may still arrive
+	astray bool // an answer arrived that cannot belong to the request it followed
 }
 
 // NewClient wraps an open port.
@@ -99,6 +107,15 @@ func (e *PortError) Error() string { return "ssm: " + e.Op + ": " + e.Err.Error(
 // Unwrap returns what the port reported.
 func (e *PortError) Unwrap() error { return e.Err }
 
+// errOutOfStep is matched by an error that means: an answer arrived that
+// cannot belong to the request it followed.
+var errOutOfStep = errors.New("ssm: an answer arrived that does not belong to the request")
+
+type outOfStep struct{ msg string }
+
+func (e *outOfStep) Error() string        { return e.msg }
+func (e *outOfStep) Is(target error) bool { return target == errOutOfStep }
+
 // exchange sends a request and returns the payload of the ECU's answer.
 // A K-line is a single wire, so most interfaces echo what was sent; the
 // reader therefore scans the incoming bytes for a frame addressed from the
@@ -106,7 +123,15 @@ func (e *PortError) Unwrap() error { return e.Err }
 func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
 	var last error
 	for attempt := 0; attempt <= c.Retries; attempt++ {
-		c.drain()
+		// A try that repeats the request before it can take the late
+		// answer to that one: both read the same. Before a request that
+		// asks for something else, answers still on their way are let
+		// arrive and discarded.
+		if attempt == 0 {
+			c.settle()
+		} else {
+			c.drain()
+		}
 		if c.Trace != nil {
 			c.Trace("tx", req)
 		}
@@ -121,9 +146,69 @@ func (c *Client) exchange(req []byte, want byte) ([]byte, error) {
 		if err == nil {
 			return p, nil
 		}
+		// A try that got no answer, or the answer to something else, has
+		// its own answer still to come. A damaged answer has arrived.
+		if errors.Is(err, ErrNoAnswer) || errors.Is(err, errOutOfStep) {
+			c.owed++
+		}
 		last = err
 	}
 	return nil, last
+}
+
+// settle is called before a request that asks for something new. With
+// nothing on its way it only discards what is already there. Otherwise it
+// waits until the answers that are owed have arrived, or, after an answer
+// that was out of step, until none has arrived for half of Timeout; in
+// both cases for no longer than Timeout. What arrives is discarded.
+func (c *Client) settle() {
+	if c.owed == 0 && !c.astray {
+		c.drain()
+		return
+	}
+	start := time.Now()
+	deadline, quietSince := start.Add(c.Timeout), start
+	c.port.SetReadTimeout(60 * time.Millisecond)
+	var acc []byte
+	buf := make([]byte, 256)
+	for time.Now().Before(deadline) {
+		if c.astray {
+			if time.Since(quietSince) >= c.Timeout/2 {
+				break
+			}
+		} else if c.owed <= 0 {
+			break
+		}
+		n, err := c.port.Read(buf)
+		if err != nil && err != io.EOF {
+			break // the request that follows reports the port
+		}
+		acc = append(acc, buf[:n]...)
+		for {
+			late := damagedAnswer(acc)
+			var f []byte
+			if late {
+				f, acc = acc[:int(acc[3])+5], acc[int(acc[3])+5:]
+			} else {
+				var state int
+				var rest []byte
+				f, rest, state = nextFrame(acc)
+				if state == frameIncomplete {
+					break
+				}
+				acc = rest
+				late = state == frameOK && f[1] == toolAdr && f[2] == ecuAddr
+			}
+			if late {
+				if c.Trace != nil {
+					c.Trace("late", f)
+				}
+				c.owed--
+				quietSince = time.Now()
+			}
+		}
+	}
+	c.owed, c.astray = 0, false
 }
 
 // drain discards bytes left over from an earlier exchange.
@@ -169,7 +254,7 @@ func (c *Client) readAnswer(want byte) ([]byte, error) {
 			}
 			payload := f[4 : len(f)-1]
 			if len(payload) == 0 || payload[0] != want {
-				return nil, fmt.Errorf("ssm: unexpected answer %s", hexs(f))
+				return nil, &outOfStep{"ssm: unexpected answer " + hexs(f)}
 			}
 			return payload[1:], nil
 		}
@@ -286,7 +371,11 @@ func (c *Client) ReadBytes(addrs []uint32) ([]byte, error) {
 			return nil, err
 		}
 		if len(p) != n {
-			return nil, fmt.Errorf("ssm: asked for %d bytes, got %d", n, len(p))
+			// The answer to another request, or an ECU that reads less
+			// than it was asked for. Whatever else is on its way is let
+			// arrive before the next request.
+			c.astray = true
+			return nil, &outOfStep{fmt.Sprintf("ssm: asked for %d bytes, got %d", n, len(p))}
 		}
 		out = append(out, p...)
 		addrs = addrs[n:]
