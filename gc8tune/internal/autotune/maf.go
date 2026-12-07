@@ -170,9 +170,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		// The wideband reading, moved back by its delay. lamW is the value
 		// read off the line between the two readings around a sample's
 		// moment, which is what a correction is sized from. lamLo and lamHi
-		// are the richer and the leaner of those two readings as they were
-		// logged: whether the wideband read lean is judged by the leaner
-		// one, so that a reading is never halved by the one next to it.
+		// are the richest and the leanest of the readings around the moment
+		// as they were logged: those two, with the readings of rows that
+		// share the time of one of them (logdata.Log.ShiftedRange). Whether
+		// the wideband read lean is judged by the leanest, so that a reading
+		// is never halved by the one next to it.
 		var lamW, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
 		if hasWB {
@@ -394,9 +396,9 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						ref, byMap = v, true
 					}
 				}
-				// How far lean of that the wideband read, by the leaner of
-				// the two readings around the moment, so that one lean
-				// reading is not halved by the one next to it. As measured;
+				// How far lean of that the wideband read, by the leanest of
+				// the readings around the moment, so that one lean reading
+				// is not halved by the one next to it. As measured;
 				// and, where the long-term trim is known, also with the
 				// trim taken out, whichever is leaner (see below).
 				m := (lamHi[i]/ref - 1) * 100
@@ -964,7 +966,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		if math.Max(leanWorst.inside.err, leanWorst.edge.err) >= veryLeanDanger {
 			sev, what = Danger, "If the reading is right, the engine ran dangerously lean under load. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again."
 		}
-		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was %s. A sample is judged by the leaner of the two wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, leanestOf(leanWorst), leanHeld, what)
+		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was %s. A sample is judged by the leanest of the wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, leanestOf(leanWorst), leanHeld, what)
 	}
 	if briefN > 0 {
 		p.find(Warn, "Wideband read very lean for a moment in power mode", "On %d power-mode sample(s) taken while throttle or airflow was changing, the wideband read more than %.0f %% leaner than commanded, each time for less than %.1f s. The leanest was %s. A lean reading for a moment while the airflow changes can come from the wideband reading late as well as from the mixture, so it is not counted as a lean condition here. It is not ignored either: no airflow is taken out at the points of the curve these readings fall on. If it shows on every pull, look at the pull in the log viewer.", briefN, opt.MaxTrim, spellMin, against(briefWorst))

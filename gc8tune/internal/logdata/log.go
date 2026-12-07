@@ -390,9 +390,9 @@ const Bridge = 0.5
 // recording the row belongs to, where there is no reading on one side, and
 // where the readings on the two sides are further apart than that. With a
 // delay, it is NaN too where the time of the row, or of a row a reading is
-// taken from, is an assumption (TimeAssumed): when that reading was taken,
-// against the row's moment, is not known. With none, a row keeps its own
-// reading.
+// taken from or of a row with a reading that shares its time, is an
+// assumption (TimeAssumed): when that reading was taken, against the row's
+// moment, is not known. With none, a row keeps its own reading.
 func (l *Log) Shifted(key string, delay float64) []float64 {
 	val, _, _, _, _ := l.shifted(key, delay)
 	return val
@@ -403,13 +403,20 @@ func (l *Log) Shifted(key string, delay float64) []float64 {
 // before that time and the nearest at or after it, within the recording the
 // row belongs to. A reading counts when it lies in the row at or next before
 // that time, in the row next after it, or no more than Bridge seconds from
-// it. Both are NaN where no reading counts.
+// it. Rows that share their time in the file are one moment: where the
+// reading of one of them counts, so do those of the others, whatever the
+// order of the rows. With no delay, a row's own reading counts, with those
+// of the rows that share its time. Both are NaN where no reading counts.
 //
 // Shifted reads a value off the line between two readings, which halves a
 // reading that stands alone between two others. Whoever has to know whether
-// the channel read beyond a limit near a moment asks here: every reading of
-// a recording is one of the two for at least one row, unless it was taken
-// in the first delay seconds of the recording.
+// the channel read beyond a limit near a moment asks here. A reading counts
+// only for the rows whose range it is part of. One taken in the first delay
+// seconds of the recording can be part of none, and so can one where the
+// rows lie further apart delay seconds before it than around it, as where
+// the logging rate rose (line 23bn of WORKLOG.md: rows 1/8 s apart, then
+// 1/16 s apart, with a delay of 0.25 s, leave every other reading of the
+// first 0.25 s of the faster part out of every range).
 func (l *Log) ShiftedRange(key string, delay float64) (lo, hi []float64) {
 	_, lo, hi, _, _ = l.shifted(key, delay)
 	return lo, hi
@@ -439,13 +446,14 @@ func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float6
 // WidebandEvidence rests on a time that is an assumption (TimeAssumed): the
 // row's own reading on such a row, or a reading moved by the delay, or read
 // across from a row next to it, where the row it is moved onto or a row it
-// is taken from has such a time. Then when the reading was taken, against
-// the row's moment, is not known: it sizes nothing and qualifies nothing,
-// and how long a lean reading lasted is not known either (Codex's issue
-// 24). What it read still counts in the range, which warns. Only the
-// readings the row's range is made of count (see ShiftedRange): a reading
-// of such a row further away changes nothing for the row. Nil when no
-// row's time is an assumption.
+// is taken from has such a time, or a row that shares the time of a row it
+// is taken from (with no delay, of the row itself) has one. Then when the
+// reading was taken, against the row's moment, is not known: it sizes
+// nothing and qualifies nothing, and how long a lean reading lasted is not
+// known either (Codex's issue 24). What it read still counts in the range,
+// which warns. Only the readings the row's range is made of count (see
+// ShiftedRange): a reading of such a row further away changes nothing for
+// the row. Nil when no row's time is an assumption.
 func (l *Log) WidebandTimeAssumed(delay float64) []bool {
 	_, _, _, _, untimed := l.shifted(Lambda, delay)
 	return untimed
@@ -506,6 +514,39 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 		}
 	}
 	agrees := func(i int) bool { return conflict == nil || !conflict[i] }
+	// Rows that share their time in the file, or here, are one moment:
+	// every reading of such a group is as near to a moment as any other of
+	// it, whatever the order of the rows (Codex's issue 27: with a lean
+	// 1.20 and the commanded 0.80 at each of four shared times, the
+	// fuelling check warned of lean running where the lean reading came
+	// first in each pair, and not where it came second). A range that
+	// takes in a reading of a group takes in all of them (gLo, gHi, kept on
+	// the group's first row), and a reading of the group whose time is an
+	// assumption flags the row (gLate). Rows are grouped as
+	// conflictingTimes groups them, never across a gap.
+	grp := make([]int, n) // the first row of the group of row i
+	gLo, gHi := make([]float64, n), make([]float64, n)
+	gLate := make([]bool, n)
+	for i := 0; i < n; i++ {
+		grp[i] = i
+		if i > 0 && (l.Gap == nil || !l.Gap[i]) && (l.Time[i] == l.Time[grp[i-1]] || l.sourceRepeats != nil && l.sourceRepeats[i]) {
+			grp[i] = grp[i-1]
+		}
+		g := grp[i]
+		if g == i {
+			gLo[g], gHi[g] = math.NaN(), math.NaN()
+		}
+		if x := v[i]; !math.IsNaN(x) {
+			if math.IsNaN(gLo[g]) {
+				gLo[g], gHi[g] = x, x
+			} else {
+				gLo[g], gHi[g] = math.Min(gLo[g], x), math.Max(gHi[g], x)
+			}
+			if assumed(i) {
+				gLate[g] = true
+			}
+		}
+	}
 	qualified = make([]float64, n)
 	val, lo, hi = make([]float64, n), make([]float64, n), make([]float64, n)
 	// Segment boundaries: a shifted lookup never crosses a gap.
@@ -552,13 +593,15 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 	for i := 0; i < n; i++ {
 		val[i], lo[i], hi[i], qualified[i] = nan, nan, nan, nan
 		if delay == 0 && !math.IsNaN(v[i]) {
-			// The row's own reading, whatever the clock says.
-			val[i], lo[i], hi[i] = v[i], v[i], v[i]
+			// The row's own reading, whatever the clock says, with those
+			// of the rows that share its time.
+			g := grp[i]
+			val[i], lo[i], hi[i] = v[i], gLo[g], gHi[g]
 			if agrees(i) {
 				qualified[i] = v[i]
 			}
 			if untimed != nil {
-				untimed[i] = assumed(i)
+				untimed[i] = gLate[g]
 			}
 			continue
 		}
@@ -616,13 +659,13 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 		// the row (Codex's report of 19:25 UTC on line 23au: an untimed
 		// reading 24.9 s after a lean one cut the lean one's measured time
 		// from 1.0 s to 0.5 s).
-		late := untimed != nil && (assumed(i) || useA && assumed(a) || useB && assumed(b))
+		late := untimed != nil && (assumed(i) || useA && gLate[grp[a]] || useB && gLate[grp[b]])
 		if late {
 			untimed[i] = true
 		}
 		if exact {
 			// A reading at exactly that time.
-			lo[i], hi[i] = v[a], v[a]
+			lo[i], hi[i] = gLo[grp[a]], gHi[grp[a]]
 			if !late {
 				val[i] = v[a]
 				if agrees(a) {
@@ -632,13 +675,13 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 			continue
 		}
 		if useA {
-			lo[i], hi[i] = v[a], v[a]
+			lo[i], hi[i] = gLo[grp[a]], gHi[grp[a]]
 		}
 		if useB {
 			if math.IsNaN(lo[i]) {
-				lo[i], hi[i] = v[b], v[b]
+				lo[i], hi[i] = gLo[grp[b]], gHi[grp[b]]
 			} else {
-				lo[i], hi[i] = math.Min(lo[i], v[b]), math.Max(hi[i], v[b])
+				lo[i], hi[i] = math.Min(lo[i], gLo[grp[b]]), math.Max(hi[i], gHi[grp[b]])
 			}
 		}
 		if a >= 0 && b >= 0 && agrees(a) && agrees(b) && l.Time[b]-l.Time[a] <= Bridge && lo[i] > 0 && !late {

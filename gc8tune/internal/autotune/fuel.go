@@ -185,9 +185,11 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		// The wideband reading, moved back by its delay. lamM is the value
 		// read off the line between the two readings around a sample's
 		// moment, which is what a suggestion is sized from. lamLo and lamHi
-		// are the richer and the leaner of those two readings as they were
-		// logged: whether the wideband read lean is judged by the leaner
-		// one, so that a reading is never halved by the one next to it.
+		// are the richest and the leanest of the readings around the moment
+		// as they were logged: those two, with the readings of rows that
+		// share the time of one of them (logdata.Log.ShiftedRange). Whether
+		// the wideband read lean is judged by the leanest, so that a reading
+		// is never halved by the one next to it.
 		hasWB := l.Has(logdata.Lambda)
 		var lamM, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
@@ -730,7 +732,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		if heldByLean > 0 {
 			held = fmt.Sprintf(" %d cell(s) that otherwise read rich keep their fuel because of this.", heldByLean)
 		}
-		p.find(Danger, "Wideband read very lean in power mode", "%s the wideband read more than %.0f %% leaner than commanded.%s The leanest was %s. A sample is judged by the leaner of the two wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a suggestion, and no fuel is taken out of the cells they fall on.%s If the reading is right, the engine ran dangerously lean. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again.", leanFor("in power mode", vlSecs, vlN), fuelMaxErr, leanUntimed(vlN), leanestOf(vlWorst), held)
+		p.find(Danger, "Wideband read very lean in power mode", "%s the wideband read more than %.0f %% leaner than commanded.%s The leanest was %s. A sample is judged by the leanest of the wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a suggestion, and no fuel is taken out of the cells they fall on.%s If the reading is right, the engine ran dangerously lean. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again.", leanFor("in power mode", vlSecs, vlN), fuelMaxErr, leanUntimed(vlN), leanestOf(vlWorst), held)
 	}
 	if vlBrief > 0 {
 		p.find(Warn, "Wideband read very lean for a moment in power mode", "For %.1f s in all, each time for less than %.1f s and while throttle or airflow was changing, the wideband read more than %.0f %% leaner than commanded in power mode. The leanest was %s. A lean reading for a moment while the airflow changes can come from the wideband reading late as well as from the mixture, so it is not counted as a lean condition here. No fuel is taken out of the cells these readings fall on. If it shows on every pull, look at the pull in the log viewer.", vlBrief, spellMin, fuelMaxErr, against(vlBriefWorst))

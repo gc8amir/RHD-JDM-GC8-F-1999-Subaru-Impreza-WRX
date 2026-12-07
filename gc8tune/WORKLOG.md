@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 21:21 UTC.
+Last updated: 2026-12-07, 21:50 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 289 of 457 points).** The figure is points done out of points in the
+**About 63 % (estimate; 291 of 459 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -150,7 +150,7 @@ is worked out again; the change is noted under the table.
 | 23az. Found while checking line 23at: with **Open new logs as they appear** ticked, a log written just after the box was ticked can carry a time stamp from just before that moment, and is then taken for one that already lay in the folder and is never opened by itself. On this Linux machine the kernel stamps files from a clock that moves in 4 ms steps, while the program's clock does not; in four failed runs the file's stamp lay 0.1 to 1.3 ms before the moment the box was ticked. It makes `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and then (2 of 6 runs of three clock-list tests together, none of 3 runs of it alone). On Windows, Go takes the time of day from the system time, which moves in steps, and NTFS is thought to stamp files from the same time, so it may not happen there (not checked). Wanted: a log that appears after the box was ticked is opened, also with a coarse stamp, and what lay in the folder then is still left alone | 2 | done with the commit of 2026-12-07, 21:21 UTC ("Commit by commit") |
 | 23ba. Codex's review of 19:25 UTC on issue 1, with its receipts on issue 26: when adapter B answered on the port that had been A's, with the same firmware and SSM ids, and Windows' records could not say what that port was once the ECU had answered, the records read before the port was opened stood, and three of B's rows went into A's drive, at Connect and at a reconnect attempt. "Find the tuner" read the records once more after it had closed the port again. Codex's report adds a port name given to two records, the device's ports counted among the listed ones only, and a request for other values from a second window, sent without a device, that opened B on the port of the link that was up. Wanted: no read request to B and no row of B at Connect and at a reconnect attempt, no B given as A's in "Find the tuner", and the cases with a positive match or where no port was ever identified as before | 4 | done with the commit of 2026-12-07, 19:57 UTC ("Commit by commit") |
 | 23bb. The page's part of the same review (browser receipt on issue 26): a list of the ports that gives their names only can make the page forget A, after which **Connect** sends B without anyone having chosen B. Wanted: the device last confirmed for the chosen port kept across a list without device data, to be confirmed again by the next list and dropped only when another port is chosen by hand; while it is not confirmed, the page says so and chooses nothing by itself. The notice of "Find the tuner" shown only while both the port and the device it found are the ones chosen | 2 | done with the commit of 2026-12-07, 20:15 UTC ("Commit by commit") |
-| 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | open |
+| 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | done with the commit of 2026-12-07, 21:50 UTC ("Commit by commit") |
 | 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | done with the commit of 2026-12-07, 20:34 UTC ("Commit by commit") |
 | 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | open |
 | 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | open |
@@ -161,7 +161,8 @@ is worked out again; the change is noted under the table.
 | 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
-| **Total** | **457** | **289 done** |
+| 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open |
+| **Total** | **459** | **291 done** |
 
 Changes to the plan:
 
@@ -515,6 +516,10 @@ Changes to the plan:
   points are done: 63 %.
 - 2026-12-07, 21:21 UTC. With line 23az done, 289 of 457 points are done:
   63 %.
+- 2026-12-07, 21:50 UTC. Line 23bn is new (2 points), found while doing
+  line 23bc. The total went from 457 to 459. With line 23bc done, 291 of
+  459 points are done: 63 %. Without the new line it would have been 291
+  of 457, 64 %.
 
 ## Commit by commit
 
@@ -524,7 +529,134 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 21:21 UTC. "server: a log that was not in the watched folder when watching began is new
+**2026-12-07, 21:50 UTC. "logdata: wideband readings written with the same time are one moment, whatever
+their order (Codex's issue 27, line 23bc)"** (parent `f609cb6`).
+- Why: Codex's issue 27 (19:01 UTC). In a made-up capture of 300 rows at
+  8 Hz, with the controller's source confirmed and a delay of 0.25 s, four
+  pairs of readings shared a written time: lambda 1.20 and the commanded
+  0.80. With the lean reading first in each pair, the fuelling check warned
+  of lean running for 0.5 s and the MAF analysis of four lean samples; with
+  the two rows of each pair the other way round, neither did. A sample's
+  range took in only the reading of the pair that lay nearest its moment,
+  and the importer spreads rows that share a time over the step after it in
+  the order of the file, so the order decided which of the two a sample
+  saw. Codex asked for both extremes of readings that share a written time
+  to be kept for warnings, the same finding in either order, every
+  conflicted visit kept out of sizing, the qualified control and the breaks
+  between recordings kept as they are, and a trace of coarse and repeated
+  times through the spreading and the engine-row filter.
+- `internal/logdata/log.go` (`shifted`): rows are grouped as
+  `conflictingTimes` groups them (the same time in the log, or marked as
+  sharing the written time of the row before; never across a break). Where
+  a range takes in a reading of a group, it takes in the smallest and the
+  largest reading of the group: the reading at exactly the moment, the one
+  before it, the one after it, and with no delay the row's own reading. A
+  reading of a group on a row whose time is an assumption flags every row
+  whose range takes in the group (`WidebandTimeAssumed`). The value read
+  between two readings and what qualifies for sizing are as before: a
+  group whose readings differ qualified nothing already (`timeConflict`),
+  and `WidebandEvidence` gives no value where nothing qualifies. The
+  comments of `Shifted`, `ShiftedRange` and `WidebandTimeAssumed` say so.
+  The comment of `ShiftedRange` no longer says that every reading counts
+  for at least one row (line 23bn).
+- `internal/autotune/fuel.go`, `maf.go`, `against.go`: comments, and the
+  finding "Wideband read very lean in power mode" of both analyses says
+  that a sample is judged by the leanest of the readings around its moment,
+  not by the leaner of two.
+- Documents: user guide, "Which logs work" (the readings a row is judged
+  by include those of the rows written with the same time), the wideband
+  bullets of the MAF calibration (rows written with the same time are one
+  moment, whatever their order, also where a coarse clock was spread;
+  readings that differ size nothing; with a coarse clock the moment is a
+  whole step) and the fuelling check ("the leanest of the readings");
+  safety and limits, the rows of a log (the same), the MAF calibration and
+  the fuelling check ("the leanest"), and the sentence on a clock that
+  stood still: how long a lean reading lasted is counted from the step, not
+  from how long the clock stood still. It said the reading "counts for that
+  long only", which a group read from the rows around it can now exceed by
+  a row.
+- Trace (Codex's last point). (1) Import: rows that repeat the written
+  time of the row before are marked (`sourceRepeats`) before the importer
+  spreads them over the step; the conflict marks of each wideband column
+  (`timeConflict`) and the groups here go by that mark, so the spreading
+  changes neither. (2) Engine rows: the analyses read the wideband from the
+  whole log by time and take their rows with `Pick` (fuel.go, maf.go,
+  against.go, protection_evidence.go), so a reading on a row of the
+  controller alone counts, and the conflict marks travel with the column
+  (`EngineRows`); tested here with the lean or the commanded reading on
+  such a row. (3) Export: `WriteCSV` writes the written time again on
+  marked rows, so a re-import finds the same groups (the existing
+  `TestConflictingOriginalTimestampSurvivesClockRepairFilteringAndExport`).
+  (4) Coarse clocks: every row of one step of the clock shares the written
+  time, so the whole step is one moment. A lean reading in it counts for
+  every sample that reads that step, which can lengthen a lean run to the
+  step and a row: more warnings, not fewer. Such logs already clear no
+  under-load mixture ("estimated timestamps cannot align an under-load
+  mixture measurement"), and readings that differ within a step size
+  nothing. (5) Display: the map overlay of a logged channel takes each
+  row's own reading at the row's own cell, without the delay or the groups,
+  and a row of the controller alone has no cell there. That is display, not
+  a judgement, and is unchanged.
+- Tests (logdata, new file `shared_time_test.go`):
+  `TestReadingsThatShareATimeCountTogetherWhateverTheirOrder` (an 8 Hz log
+  with a pair at 2.0 s, its second row at the same time or spread to
+  2.0625 s and marked; delays 0, 1/16, 1/8, 3/16 and 1/4 s: both orders
+  give the same ranges; exactly the rows expected read 0.80 to 1.20 and
+  size nothing; every other row is as with 0.80 in both readings, and with
+  0.80 in both, those rows size 0.80),
+  `TestReadingsThatShareATimeCountTogetherWhereNothingElseIsRead` (the pair
+  holds the only readings: every row that reads one reads both, also from
+  the reading after its moment alone),
+  `TestAReadingOnAnAssumedTimeFlagsTheRowsOfTheMomentItShares` (one row of
+  the pair on an assumed time, first or second: the rows that read the
+  pair are flagged; with no delay, both rows of the pair) and
+  `TestRowsThatShareATimeAcrossABreakAreNotOneMoment` (one recording ends
+  at 2.0 s on 1.20 and the next starts at 2.0 s on 0.80: neither reads the
+  other's reading, and each qualifies its own). Tests (autotune, new file
+  `shared_time_test.go`): `TestReadingsThatShareATimeWarnWhateverTheirOrder`,
+  Codex's capture, with the pair as two rows of the ECU or with one of them
+  a row of the controller alone that holds the lean or the commanded
+  reading: in both orders the fuelling check warns of 0.5 s of lean running
+  and the MAF analysis of four lean samples, every finding of both analyses
+  is the same in both orders, and with two rows of the ECU the MAF analysis
+  judges four samples fewer than with 0.80 in both rows, where nothing is
+  lean. On `f609cb6` four of the five fail, the order tests as Codex found
+  (lean first: the warnings; lean second: none); the break test passes
+  there, as there were no groups, and guards the groups (mutation below).
+- Mutations: 17 of 17 caught, besides two no-change baselines that
+  passed: groups that leave out marked rows, or equal times, or cross a
+  break; with no delay, the row's own reading only, or flagged by its own
+  time only; the reading at the moment, the one before, the one after
+  (alone, and with the one before) each from its own row only; flagged by
+  the own times of the two rows only; a group flagged by its first row
+  only; a group that keeps only its last or only its first reading; its
+  ends starting at zero; an empty field taken into a group; and, through
+  the fuelling check and the MAF analysis, groups that leave out marked
+  rows and the reading at the moment from its own row only. In the first
+  run the reading after the moment, alone, survived (16 of 17); the test
+  with the pair as the only readings was added for it.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Found, not fixed (line 23bn, new, 2 points): a reading can count for no
+  sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row
+  and a delay of 0.25 s, the readings at 2.0625 s and 2.1875 s (every other
+  one of the first 0.25 s after the rate doubled) lie in no row's range:
+  the rows whose moment lands there lie 1/8 s apart, and each lands exactly
+  on a reading. And the analyses judge the rows of the ECU only: where a
+  wideband logged faster than the ECU is merged in on rows of its own, the
+  readings between the moments of two samples, other than the nearest
+  ones, count for no sample. A lean reading there is not seen. The
+  documents say which readings a sample is judged by and promise no more;
+  the comment of `ShiftedRange` did, and no longer does.
+- Next for Codex: please replay issue 27 on this commit (both orders; the
+  pair as two rows of the ECU, or with a row of the controller), and say
+  whether a lean run that a coarse clock lengthens to its whole step (and
+  a row) is acceptable to you, or whether you would rather keep the order
+  of the file inside a step and group only rows of the controller and the
+  ECU that share a time. Your view on line 23bn as well: every reading
+  between the moments of two samples counted for both, or something
+  narrower. Next here: line 23bh (your PR 28), then 23be.
+
+**2026-12-07, 21:21 UTC. `f609cb6` "server: a log that was not in the watched folder when watching began is new
 whatever its time stamp (Codex's check of 20:37 UTC on issue 13, line 23az)"** (parent `4fdd27c`).
 - Why: line 23az, found while checking line 23at, and Codex's check of
   20:37 UTC on issue 13. With **Open new logs as they appear** ticked, a

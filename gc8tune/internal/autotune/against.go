@@ -340,7 +340,7 @@ func gather(cal *model.Cal, logs []*logdata.Log, o watchFor) *against {
 		// check reads it: in a log merged from two recordings its readings
 		// lie on rows of their own, between the rows of the ECU. A row has
 		// a reading when one was taken on it or next to it (ShiftedRange);
-		// the richer of the two around it is the one judged, so that a
+		// the richest of those around it is the one judged, so that a
 		// reading no mixture gives next to a row is no reading for it.
 		lam, _ := full.ShiftedRange(logdata.Lambda, mixtureDelay(full, 0))
 		lam = logdata.Pick(lam, rows)
