@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"go.bug.st/serial"
@@ -48,10 +49,12 @@ func (c portChoice) lead() string {
 // rememberedPort is the port the page chooses for c. When c is the
 // outgoing port of a Bluetooth device, the port is looked for by that
 // device: c's port while Windows lists it as that device's outgoing port,
-// or else the one outgoing port Windows lists for the device, where every
-// record could be read; a note says so when that is another number. When
-// the device has more than one outgoing port listed and c's is not one of
-// them, when c's number now belongs to another device, to an incoming
+// or else the one outgoing port Windows' records give for the device,
+// where every record could be read and the port is among those listed; a
+// note says so when that is another number. The device's outgoing ports
+// are counted in all of the records, also those of ports missing from the
+// list. When the device has more than one outgoing port and c's is not one
+// of them, when c's number now belongs to another device, to an incoming
 // Bluetooth port or to a USB port, when no outgoing port of the device is
 // listed, or when the records that would tell could not be read, no port is
 // chosen, and note says why. Where Windows could not be asked which device
@@ -69,18 +72,28 @@ func rememberedPort(c portChoice, ports []portInfo, inv btInventory) (name, note
 		}
 	}
 	var same []string
-	for _, p := range ports {
-		if p.Bluetooth == btOutgoing && p.Device == c.device {
-			same = append(same, p.Name)
+	for name, p := range inv.ports {
+		if p.Outgoing && p.Address == c.device {
+			same = append(same, name)
 		}
 	}
+	sort.Strings(same)
 	switch {
 	case len(same) == 1 && inv.complete:
+		listed := ""
+		for _, p := range ports {
+			if strings.EqualFold(p.Name, same[0]) {
+				listed = p.Name
+			}
+		}
+		if listed == "" {
+			return "", fmt.Sprintf("%s Windows' records give %s as the outgoing port of that device, but it is not among the ports listed, so no port is chosen. Choose \"Look again\" or \"Find the tuner\".", c.lead(), same[0])
+		}
 		lead := fmt.Sprintf("The ECU last answered on %s.", c.port)
 		if c.page {
 			lead = fmt.Sprintf("%s was chosen on this page.", c.port)
 		}
-		return same[0], fmt.Sprintf("%s Windows now lists the outgoing port of the same Bluetooth device as %s, so %s is chosen.", lead, same[0], same[0])
+		return listed, fmt.Sprintf("%s Windows now lists the outgoing port of the same Bluetooth device as %s, so %s is chosen.", lead, listed, listed)
 	case len(same) > 1:
 		return "", fmt.Sprintf("%s Windows now lists more than one outgoing port of that device (%s), so no port is chosen. Choose the one the tuner answers on, or \"Find the tuner\".", c.lead(), strings.Join(same, ", "))
 	case len(same) == 1:

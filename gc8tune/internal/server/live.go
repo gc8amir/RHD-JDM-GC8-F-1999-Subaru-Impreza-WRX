@@ -417,6 +417,21 @@ type connectRequest struct {
 	// port of, when it did. A port Windows lists as anything else when it
 	// is to be opened is not opened (see bindIdentity).
 	Device string `json:"device,omitempty"`
+	// active is, for a request without Device, what Windows' records said
+	// of Port while the ECU first answered on the link this request
+	// replaces, when that link is on the same port (see connect). It
+	// stands in for Device: a window that did not choose the port, asking
+	// for other values on the link that is up, opens no other device.
+	active portIdentity
+}
+
+// expected is what Port is to be, by what the page listed it as or by the
+// link this request replaces.
+func (req connectRequest) expected() portIdentity {
+	if req.Device != "" {
+		return listedAs(req.Device)
+	}
+	return req.active
 }
 
 const allSupportedProfile = "all-supported"
@@ -494,6 +509,15 @@ func (sv *Server) connect(req connectRequest) error {
 		if blocked {
 			return errors.New(simNotKept)
 		}
+	}
+	if req.Device == "" && req.Port != SimPort {
+		// The link this request replaces, on the same port, says what the
+		// port is to be (connectRequest.active).
+		l.mu.Lock()
+		if c := l.cur; c != nil && l.st.State != "off" && strings.EqualFold(l.st.Port, req.Port) {
+			req.active = c.ident
+		}
+		l.mu.Unlock()
 	}
 	sv.disconnectLocked()
 	l.mu.Lock()
@@ -730,7 +754,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				l.mu.Unlock()
 			} else if req.Port != SimPort {
 				before = sv.btInventory().identify(req.Port)
-				if _, was, now, clash := bindIdentity(listedAs(req.Device), before); clash {
+				if _, was, now, clash := bindIdentity(req.expected(), before); clash {
 					fail(fmt.Sprintf("%s was listed as %s, and Windows now lists it as %s. Nothing was opened. Choose \"Look again\", then the tuner's port.", req.Port, was, now))
 					return
 				}
@@ -767,18 +791,22 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			hold.answered.Store(true)
 		}
 		// What Windows' records say of the port now that the ECU has
-		// answered must agree with what they said before (bindIdentity):
-		// otherwise which device answered is not known, and nothing more is
-		// sent to it.
+		// answered, with the port still open, must agree with what they
+		// said before (bindIdentity): otherwise which device answered is
+		// not known, and nothing more is sent to it. Where the port was
+		// known before as a port of Windows' Bluetooth serial service, they
+		// must say so again: records that cannot be read then confirm
+		// nothing.
 		var ident portIdentity
 		if req.Port != SimPort {
-			first := listedAs(req.Device)
+			first := req.expected()
 			if hold != nil {
 				first = hold.link.ident
 			}
+			at := sv.btInventory().identify(req.Port)
 			var was, now portIdentity
 			var clash bool
-			ident, was, now, clash = bindIdentity(first, before, sv.btInventory().identify(req.Port))
+			ident, was, now, clash = bindIdentity(first, before, at)
 			if clash && hold != nil {
 				closeNow()
 				endWith(fmt.Sprintf("The link to the tuner was lost (%s) and the ECU answered on %s, but Windows' records of that port changed: it was %s, and once the ECU had answered it was %s. The link has ended rather than read another device into the same recording. Choose \"Look again\" or \"Find the tuner\", then connect.", hold.why, req.Port, was, now))
@@ -787,6 +815,15 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			if clash {
 				closeNow()
 				fail(fmt.Sprintf("The ECU answered on %s, but Windows' records of that port changed while connecting: it was %s, and once the ECU had answered it was %s. Which device answered is not known, so nothing more is sent to it and nothing is remembered. Choose \"Look again\", then connect again.", req.Port, was, now))
+				return
+			}
+			if was, _, _, _ := bindIdentity(first, before); was.side != "" && !at.known {
+				closeNow()
+				if hold != nil {
+					endWith(fmt.Sprintf("The link to the tuner was lost (%s) and the ECU answered on %s, which was %s, but once it had answered Windows' records could not be read, or not all of them, and did not say what %s is. The link has ended rather than read another device into the same recording. Choose \"Look again\" or \"Find the tuner\", then connect.", hold.why, req.Port, was, req.Port))
+					return
+				}
+				fail(fmt.Sprintf("The ECU answered on %s, which was %s, but once the ECU had answered Windows' records could not be read, or not all of them, and did not say what %s is. Which device answered is not known, so nothing more is sent to it and nothing is remembered. Choose \"Look again\", then connect again.", req.Port, was, req.Port))
 				return
 			}
 		}

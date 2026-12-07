@@ -32,16 +32,21 @@ type probeResult struct {
 	// Held is set when the search opened the port and had not got it
 	// closed again when it reported.
 	Held bool `json:"held,omitempty"`
+	// at is what Windows' records said of the port, for a port that
+	// answered, while it was still open on the ECU's answer.
+	at portIdentity
 }
 
 type findAnswer struct {
 	Results []probeResult `json:"results"`
 	// Found is the one port an ECU answered on; empty when none did, when
-	// more than one did, or when Windows' records of it changed during the
-	// search.
+	// more than one did, when Windows' records of it changed during the
+	// search, and when, for a port they listed as one of Windows'
+	// Bluetooth serial ports before the search, they did not say what it
+	// was while the ECU answered.
 	Found string `json:"found,omitempty"`
 	// FoundDevice is the Bluetooth device Windows listed Found as the
-	// outgoing port of, during the search, when it did.
+	// outgoing port of while the ECU answered on it, when it did.
 	FoundDevice string `json:"foundDevice,omitempty"`
 	Note        string `json:"note"`
 }
@@ -62,8 +67,10 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	}
 	var names []string
 	incoming := map[string]bool{}
-	// What Windows' records say of the ports before any is opened; they are
-	// read again once the search is over (see bindIdentity).
+	// What Windows' records say of the ports before any is opened. Those of
+	// a port the ECU answers on are read again while that port is still
+	// open on the answer (see probe and bindIdentity); records read once a
+	// port has been closed again say nothing of the device that answered.
 	listed, inv := sv.portList()
 	for _, p := range listed {
 		if !p.Sim {
@@ -94,10 +101,11 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	sort.Slice(out.Results, func(i, j int) bool { return out.Results[i].Port < out.Results[j].Port })
 	var answered []string
 	held := map[string]bool{}
+	at := map[string]portIdentity{}
 	for _, r := range out.Results {
 		if r.Answered {
 			answered = append(answered, r.Port)
-			held[r.Port] = r.Held
+			held[r.Port], at[r.Port] = r.Held, r.at
 		}
 	}
 	switch len(answered) {
@@ -105,9 +113,17 @@ func (sv *Server) findTuner() (findAnswer, error) {
 		out.Note = "No port answered. Check that the ignition is on, that the tuner is plugged into the diagnostic connector and paired, and that projectLAMBDA is closed (only one program can hold the port)."
 	case 1:
 		found := answered[0]
-		id, was, now, clash := bindIdentity(inv.identify(found), sv.btInventory().identify(found))
+		before := inv.identify(found)
+		id, was, now, clash := bindIdentity(before, at[found])
 		if clash {
-			out.Note = fmt.Sprintf("The ECU answered on %s, but Windows' records of that port changed during the search: it was %s, and after the search it was %s. Which device answered is not known, so no port is chosen or remembered. Choose \"Look again\", then \"Find the tuner\" again, or the tuner's outgoing port.", found, was, now)
+			out.Note = fmt.Sprintf("The ECU answered on %s, but Windows' records of that port changed during the search: it was %s, and while the ECU answered it was %s. Which device answered is not known, so no port is chosen or remembered. Choose \"Look again\", then \"Find the tuner\" again, or the tuner's outgoing port.", found, was, now)
+			break
+		}
+		if before.side != "" && !at[found].known {
+			// A port of Windows' Bluetooth serial service is taken as the
+			// one that answered only where the records say so again while
+			// it answers.
+			out.Note = fmt.Sprintf("The ECU answered on %s, which was %s before the search, but while it answered Windows' records could not be read, or not all of them, and did not say what %s is. Which device answered is not known, so no port is chosen or remembered. Choose \"Look again\", then \"Find the tuner\" again, or the tuner's outgoing port.", found, before, found)
 			break
 		}
 		out.Found = found
@@ -162,11 +178,15 @@ func (p gatedPort) Write(b []byte) (int, error) {
 // without a request. A port that did open in time is reported once it is
 // closed again, so that Connect finds it free; one that has not closed
 // within closeWait is reported as still held. incoming is set for a port
-// Windows lists as the incoming port of its Bluetooth serial service.
+// Windows lists as the incoming port of its Bluetooth serial service. On a
+// port that answered, Windows' records are read before the port is closed,
+// as close to the answer as they can be read: records read once it is
+// closed may already speak of another device.
 func (sv *Server) probe(name string, wait, closeWait time.Duration, incoming bool) probeResult {
 	type got struct {
 		info *ssm.ECUInfo
 		err  error
+		at   portIdentity
 	}
 	gate := &probeGate{}
 	ch := make(chan got, 1)
@@ -182,14 +202,18 @@ func (sv *Server) probe(name string, wait, closeWait time.Duration, incoming boo
 		c := ssm.NewClient(gatedPort{Port: p, gate: gate})
 		c.Retries = 1
 		info, err := c.Init()
-		ch <- got{info: info, err: err}
+		g := got{info: info, err: err}
+		if err == nil {
+			g.at = sv.btInventory().identify(name)
+		}
+		ch <- g
 	}()
 	select {
 	case g := <-ch:
 		r := probeResult{Port: name}
 		switch {
 		case g.err == nil:
-			r.Answered, r.ROMID, r.SSMID = true, g.info.ROMID, g.info.SSMID
+			r.Answered, r.ROMID, r.SSMID, r.at = true, g.info.ROMID, g.info.SSMID, g.at
 		case errors.Is(g.err, ssm.ErrDamaged):
 			r.Note = "something answered, but each answer arrived damaged (wrong checksum); look again, and if this port keeps doing it, check that the tuner sits firmly in the diagnostic connector"
 		case errors.Is(g.err, ssm.ErrNoAnswer) && incoming:

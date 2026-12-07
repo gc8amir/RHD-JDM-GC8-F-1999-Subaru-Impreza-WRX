@@ -77,8 +77,8 @@ type btInventory struct {
 }
 
 // portRecord is what was read of one present port's device records: its
-// device instance id and, for an id parseBluetoothInstance understands,
-// the COM port name kept for it.
+// device instance id and the COM port name kept for it. A record without
+// a port name (none is kept for it) has an empty name and no nameErr.
 type portRecord struct {
 	id      string
 	idErr   error
@@ -92,36 +92,79 @@ type portRecord struct {
 // short. The inventory is complete only when the walk ended normally and
 // every record needed was read and understood. An id that could not be
 // read, an id of Windows' Bluetooth stack of a form parseBluetoothInstance
-// does not know, or a port name that could not be read leaves it
-// incomplete, and so does a port name given to two records that say
-// different things: that port is left out.
+// does not know, a port name that could not be read, or a port of that
+// service without a port name leaves it incomplete. So does a port name
+// given to two records that say different things, where one of them is a
+// record of Windows' Bluetooth stack: whichever device the port leads to,
+// it is not known, and that port is left out. Two records of the same
+// Bluetooth port, or two of other devices, are no such clash.
 func readBluetoothRecords(records []portRecord, end error) btInventory {
 	inv := btInventory{ports: map[string]btPort{}, known: true, complete: end == nil}
-	clash := map[string]bool{}
+	// claim is what one record says of the port name it gives: a port of
+	// Windows' Bluetooth serial service (bt), or, for any other record,
+	// the record itself (id), with stack set for a record of Windows'
+	// Bluetooth stack of a form not understood.
+	type claim struct {
+		bt    btPort
+		id    string
+		stack bool
+	}
+	claims := map[string]map[claim]bool{}
+	var names []string
 	for _, r := range records {
 		if r.idErr != nil {
 			inv.complete = false
 			continue
 		}
 		bt, ok := parseBluetoothInstance(r.id)
-		if !ok {
-			if isBluetoothInstance(r.id) {
-				inv.complete = false
-			}
-			continue
+		stack := isBluetoothInstance(r.id)
+		if stack && !ok {
+			inv.complete = false
 		}
-		if r.nameErr != nil || r.name == "" {
+		if r.nameErr != nil || r.name == "" && stack {
+			// A port name that could not be read may be any, the tuner's
+			// among them.
 			inv.complete = false
 			continue
+		}
+		if r.name == "" {
+			continue
+		}
+		c := claim{bt: bt}
+		if !ok {
+			c = claim{id: strings.ToUpper(r.id), stack: stack}
 		}
 		name := strings.ToUpper(r.name)
-		if prev, seen := inv.ports[name]; clash[name] || seen && prev != bt {
-			delete(inv.ports, name)
-			clash[name] = true
-			inv.complete = false
-			continue
+		if claims[name] == nil {
+			claims[name] = map[claim]bool{}
+			names = append(names, name)
 		}
-		inv.ports[name] = bt
+		claims[name][c] = true
+	}
+	for _, name := range names {
+		cs := claims[name]
+		var port btPort
+		recognized, stack := false, false
+		for c := range cs {
+			switch {
+			case c.id == "":
+				recognized, port = true, c.bt
+			case c.stack:
+				stack = true
+			}
+		}
+		switch {
+		case !recognized && !stack:
+			// Ports of other devices only: not ports of the service.
+		case len(cs) > 1:
+			// Records that say different things give this name, one of
+			// them of the Bluetooth stack.
+			inv.complete = false
+		case recognized:
+			inv.ports[name] = port
+		}
+		// A record of the stack of a form not understood, alone with its
+		// name, has left the inventory incomplete already.
 	}
 	return inv
 }

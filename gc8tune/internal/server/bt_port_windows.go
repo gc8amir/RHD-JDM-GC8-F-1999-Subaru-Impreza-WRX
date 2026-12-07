@@ -23,8 +23,8 @@ var errTooManyPorts = errors.New("more present ports than the walk reads")
 
 // systemBluetoothPorts reads, from the device setup records of the ports
 // present, which belong to Windows' own Bluetooth serial service
-// (parseBluetoothInstance), and whether every record could be read
-// (readBluetoothRecords). Windows ends the walk with ERROR_NO_MORE_ITEMS
+// (parseBluetoothInstance), the port name of each, and whether every record
+// could be read (readBluetoothRecords). Windows ends the walk with ERROR_NO_MORE_ITEMS
 // (Microsoft's documentation of SetupDiEnumDeviceInfo); any other error
 // cuts it short. Where Windows cannot be asked, known is false. Nothing is
 // opened or sent: the ids and port names are read from the records.
@@ -52,13 +52,25 @@ func systemBluetoothPorts() btInventory {
 		var r portRecord
 		r.id, r.idErr = set.DeviceInstanceID(data)
 		if r.idErr == nil {
-			if _, ok := parseBluetoothInstance(r.id); ok {
-				r.name, r.nameErr = portName(set, data)
+			// The name of every port is read, not only of those of the
+			// Bluetooth serial service: a name another record gives too
+			// leaves it unknown which device the port leads to
+			// (readBluetoothRecords). A port of another device for which
+			// Windows keeps no name gives none.
+			r.name, r.nameErr = portName(set, data)
+			if r.nameErr != nil && !isBluetoothInstance(r.id) && noName(r.nameErr) {
+				r.name, r.nameErr = "", nil
 			}
 		}
 		records = append(records, r)
 	}
 	return readBluetoothRecords(records, end)
+}
+
+// noName says whether err, from portName, says that Windows keeps no port
+// name for the device: its device key or the value is not there.
+func noName(err error) bool {
+	return errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_KEY_DOES_NOT_EXIST)
 }
 
 // portName reads the COM port name Windows keeps for a device.

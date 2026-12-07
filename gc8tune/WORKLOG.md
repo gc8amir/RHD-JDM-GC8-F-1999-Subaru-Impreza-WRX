@@ -9,7 +9,7 @@ Last updated: 2026-12-07, 18:08 UTC.
 
 ## Progress
 
-**About 63 % (estimate; 271 of 433 points).** The figure is points done out of points in the
+**About 61 % (estimate; 275 of 449 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -148,7 +148,15 @@ is worked out again; the change is noted under the table.
 | 23ax. Found while doing line 23au: findings that add up time over rows still count a row whose time is an assumption at a usual step of the log, and say for how long: high injector duty, airflow at the MAF limit, load at the load limit, power mode without a wideband reading or without the commanded mixture. The user guide says that how long the engine ran somewhere is not known from such rows. Wanted: such rows counted, not timed, in those findings too, as the lean findings now do | 2 | open |
 | 23ay. Codex's issue 26 (17:55 UTC) and its comment of 18:00 UTC on issue 1: with **Reconnect by itself** ticked, a lost link was tried again on the same COM number. When Windows gave the tuner's adapter (A) another number and the old one to another Bluetooth adapter (B) that reports the same firmware and SSM ids, the attempts read B into A's recording and B was remembered (Codex: 5 to 7 requests to B, 3 or 4 of B's rows in A's file). On the page, the chosen port, the note shown with it and the port Connect sends could disagree after **Look again**. Wanted: a lost link brought back only through A's device, on its port or its one port under another number; ended, with the drive saved, where that cannot be told for sure; no request to B, no row of B, B never remembered; ports without a device as before; the port checked again where its number changes between listing, choosing and opening; on the page, choice, note and Connect in agreement | 6 | done with the commits of 2026-12-07, 19:00 UTC (the program's part) and 19:08 UTC (the page's part) ("Commit by commit") |
 | 23az. Found while checking line 23at: with **Open new logs as they appear** ticked, a log written just after the box was ticked can carry a time stamp from just before that moment, and is then taken for one that already lay in the folder and is never opened by itself. On this Linux machine the kernel stamps files from a clock that moves in 4 ms steps, while the program's clock does not; in four failed runs the file's stamp lay 0.1 to 1.3 ms before the moment the box was ticked. It makes `TestTheClockExclusionListInTheDataFolderHoldsItsStretches` fail now and then (2 of 6 runs of three clock-list tests together, none of 3 runs of it alone). On Windows, Go takes the time of day from the system time, which moves in steps, and NTFS is thought to stamp files from the same time, so it may not happen there (not checked). Wanted: a log that appears after the box was ticked is opened, also with a coarse stamp, and what lay in the folder then is still left alone | 2 | open |
-| **Total** | **433** | **271 done** |
+| 23ba. Codex's review of 19:25 UTC on issue 1, with its receipts on issue 26: when adapter B answered on the port that had been A's, with the same firmware and SSM ids, and Windows' records could not say what that port was once the ECU had answered, the records read before the port was opened stood, and three of B's rows went into A's drive, at Connect and at a reconnect attempt. "Find the tuner" read the records once more after it had closed the port again. Codex's report adds a port name given to two records, the device's ports counted among the listed ones only, and a request for other values from a second window, sent without a device, that opened B on the port of the link that was up. Wanted: no read request to B and no row of B at Connect and at a reconnect attempt, no B given as A's in "Find the tuner", and the cases with a positive match or where no port was ever identified as before | 4 | done with the commit of 2026-12-07, 19:57 UTC ("Commit by commit") |
+| 23bb. The page's part of the same review (browser receipt on issue 26): a list of the ports that gives their names only can make the page forget A, after which **Connect** sends B without anyone having chosen B. Wanted: the device last confirmed for the chosen port kept across a list without device data, to be confirmed again by the next list and dropped only when another port is chosen by hand; while it is not confirmed, the page says so and chooses nothing by itself. The notice of "Find the tuner" shown only while both the port and the device it found are the ones chosen | 2 | open |
+| 23bc. Codex's issue 27: in a made-up capture of 300 rows at 8 Hz with four pairs of different wideband readings at the same source time, swapping 1.20 and 0.80 lambda within the pairs turns the fuelling check's 0.5 s lean warning into none, and the MAF check's four lean readings into none; it did so before line 23au too. Such readings are not used for sizing. Wanted: both extremes kept when the warning range is formed at a shared source time | 2 | open |
+| 23bd. Codex's report of 19:25 UTC on line 23au: one untimed 0.80 reading about 24.9 s after a measured lean reading changes the fuelling check's report from 1.0 s to 0.5 s plus four rows marked untimed, though that reading lies outside the 0.5 s warning window. Wanted: the readings each result rests on named, and a reading outside the window changes nothing | 2 | open |
+| 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | open |
+| 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | open |
+| 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | open |
+| 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
+| **Total** | **449** | **275 done** |
 
 Changes to the plan:
 
@@ -483,6 +491,11 @@ Changes to the plan:
   line 23at. The total went from 431 to 433. With line 23at done, 271 of
   433 points are done: 63 %. Without the new line it would have been 271
   of 431, 63 %.
+- 2026-12-07, 19:57 UTC. Lines 23ba (4 points), 23bb (2), 23bc (2), 23bd (2),
+  23be (1), 23bf (1), 23bg (2) and 23bh (2) are new, from Codex's review
+  of 19:25 UTC. The total went from 433 to 449. With line 23ba done, 275
+  of 449 points are done: 61 %. Without the new lines it would have been
+  271 of 433, 63 %.
 
 ## Commit by commit
 
@@ -492,7 +505,92 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 19:28 UTC. "logdata: a list of disturbed clocks that gives a name twice or has
+**2026-12-07, 19:57 UTC. "server: a Bluetooth port is read only where Windows' records say what it
+is while the ECU answers on it (Codex's issue 26, line 23ba)"** (parent `10d2d6a`).
+- Why: Codex's review of 19:25 UTC on issue 1, with its receipts on issue
+  26. When adapter B answered on the port that had been A's outgoing
+  port, with the same firmware and SSM ids, and Windows' records could not
+  say what that port was once the ECU had answered, what they said before
+  the port was opened stood, and three of B's rows went into A's drive,
+  at Connect and at a reconnect attempt. "Find the tuner" read the records
+  once more after it had closed the port again, when they may already
+  speak of another device. Codex's report adds: a port name that a record
+  of the Bluetooth stack and a record of another device both give; the
+  device's outgoing ports counted among the listed ports only; and a
+  request for other values from a second window, sent without a device,
+  that opened B on the port of the link that was up and saved B's
+  readings in a new drive. Wanted: no read request to B and no row of B
+  at Connect and at a reconnect attempt, no B given as A's in "Find the
+  tuner", and the cases with a positive match or where no port was ever
+  identified as before.
+- `internal/server/live.go`: once the ECU has answered, while the port is
+  still open, a port that was one of Windows' Bluetooth serial ports (by
+  the device address Connect sent, by the link that was up on it or is
+  being brought back, or by the records read before it was opened) is
+  read only where the records say again what it is. Where they cannot be
+  read, or not all of them, and do not say what it is, nothing more is
+  sent, nothing is remembered, and a link being brought back ends, its
+  drive saved. A Connect without a device for the port of the link that
+  is up is held to what the records said of that port when the link came
+  up (`connectRequest.active`, `expected`).
+- `internal/server/live_find.go`: the records of a port the ECU answered
+  on are read in `probe`, while the port is still open on the answer; the
+  read made after the search had closed the ports is gone. A port the
+  records listed as one of Windows' Bluetooth serial ports before the
+  search is chosen only where they say again what it is while the ECU
+  answers.
+- `internal/server/bt_port.go` and `bt_port_windows.go`: the port name of
+  every present port is read, not only of the ports of the Bluetooth
+  serial service. A name that a record of Windows' Bluetooth stack and
+  another record give, where the two say different things, leaves that
+  port out and the records incomplete; so does a port name that cannot be
+  read. On Windows, a port of another device for which Windows keeps no
+  name (key or value not there) gives none and leaves the records
+  complete. Two records of other devices with one name are no clash, and
+  neither are two records of the same Bluetooth port.
+- `internal/server/live_ports.go`: the outgoing ports of the remembered or
+  chosen device are counted in all of the records, also those of ports
+  missing from the list; its one outgoing port is chosen only where it is
+  listed, and a note says so where it is not.
+- Documents: user guide (the port list, **Connect**, "If Connect fails",
+  **Find the tuner**, "Remembered between runs", "Which port a lost link is
+  brought back on"); safety and limits (the reconnect bullet; the bullet
+  on the live link adds that whether Windows can give a port's number to
+  another device while a program holds the port open was not checked).
+- Tests (`live_bt_identity_test.go`): new
+  `TestConnectReadsNothingFromAPortItsRecordsDoNotConfirm` (with the
+  device and without; the record unread, Windows not to be asked, the
+  port missing from incomplete records: B gets the identification only,
+  no recording starts, nothing is remembered),
+  `TestALostLinkIsNotBroughtBackOnAPortItsRecordsDoNotConfirm` (the drive
+  saved with A's readings only, A on COM7 still kept),
+  `TestFindTakesNoDeviceFromRecordsReadOnceThePortWasClosed`,
+  `TestAnIncomingPortIsNotTakenUnlessItsRecordsSayAgainWhatItIs` and
+  `TestARequestForOtherValuesOnTheLinkThatIsUpOpensNoOtherDevice` (with
+  two controls: the same request with the records unchanged, and a
+  request for another port). Changed:
+  `TestFindKeepsTheDeviceTheECUAnsweredThrough` (the record unread while
+  the ECU answers: nothing chosen, what was kept stays; a control with the
+  records read), `TestConnectOpensNoPortThatChangedDeviceSinceItWasListed`
+  (Windows not to be asked with the device sent: nothing read after the
+  identification; without a device: read as before), five new cases in
+  the table of records and two in the table of the picker. The test bench
+  can now change things before a port is opened and after it is closed,
+  and lists a port once. Run against the code before this commit, every
+  new test and new case fails, except the controls.
+- Mutations: 16 of 16 caught, besides two no-change baselines that passed: the port taken in Find where the records do not say again what it is, and with only outgoing ports needing that; the records read after the close; no read at the answer; the same two for Connect; a reconnect attempt ending like a Connect; the page's device alone expected, the active link not kept, held on any port, or ignored by `expected`; a clashing name kept; another device's unreadable name passed over; other devices' names not claimed; an unlisted port chosen; only the listed ports counted.
+- Checks: gofmt and vet clean, also vet for windows/amd64 and
+  windows/arm64; the whole suite clean (11 packages).
+- Not checked: on a Windows computer with the tuner paired. The reading
+  of the port names of other devices runs on Windows only; here it was
+  only built and vetted for Windows.
+- Next for Codex: please replay `bt-bind-inventory`, the post-close Find
+  case, the duplicate-service case and the second-window case on this
+  commit (no read request to B, no row of B, no B given as A's), and the
+  positive and never-identified controls. Next here: line 23bb (the
+  page's part), then 23bd, 23bc, 23az and 23bh.
+
+**2026-12-07, 19:28 UTC. `10d2d6a` "logdata: a list of disturbed clocks that gives a name twice or has
 anything after it is not used (Codex's review of line 23ae, line 23at)"** (parent `83d4e07`).
 - Why: Codex's review of line 23ae (comment on issue 1, 17:23 UTC; the
   reproducer is on issue 13). The list still loaded when a file's SHA-256
@@ -4848,6 +4946,10 @@ current tune's text exactly.
   the tuner" (line 23ay): tested with made-up device records and
   simulated adapters only, not on a Windows computer with the tuner
   paired.
+- The records of a port read while the ECU answers on it, and the port
+  names of all present ports read (line 23ba): tested with made-up
+  records only. Whether Windows can give a port's number to another
+  device while a program holds the port open was not checked.
 - The meaning of trouble codes.
 - A tune file saved by the beta: none was observed. The beta's definitions
   add five maps for this ECU; the program handles them and was tested with

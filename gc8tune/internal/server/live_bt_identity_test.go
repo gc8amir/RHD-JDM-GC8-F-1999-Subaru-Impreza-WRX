@@ -101,6 +101,25 @@ type bench struct {
 	// afterOpen is called, with mu held, once a port has been opened: it
 	// can change what the records say while the port is open.
 	afterOpen func(b *bench, name string)
+	// beforeOpen is called, with mu held, when a port is to be opened,
+	// before anything is looked up: it can change what is behind the port
+	// and what the records say after they were read for the opening.
+	beforeOpen func(b *bench, name string)
+	// afterClose is called, with mu held, once a port opened while it was
+	// set has been closed: it can change what the records say after that.
+	afterClose func(b *bench, name string)
+}
+
+// closingPort calls closed once it has been closed.
+type closingPort struct {
+	ssm.Port
+	closed func()
+}
+
+func (p closingPort) Close() error {
+	err := p.Port.Close()
+	p.closed()
+	return err
 }
 
 func newBench() *bench {
@@ -136,14 +155,20 @@ func (b *bench) inventory() btInventory {
 func (b *bench) names() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []string
+	// A port listed twice (an incoming port with an adapter behind it, say)
+	// is one port.
+	seen := map[string]bool{}
 	for name := range b.at {
-		out = append(out, name)
+		seen[name] = true
 	}
 	for name := range b.incoming {
-		out = append(out, name)
+		seen[name] = true
 	}
 	for name := range b.wired {
+		seen[name] = true
+	}
+	var out []string
+	for name := range seen {
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -154,6 +179,9 @@ func (b *bench) open(name string) (ssm.Port, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.opens[name]++
+	if b.beforeOpen != nil {
+		b.beforeOpen(b, name)
+	}
 	if b.down {
 		return nil, errors.New("made-up fault: The semaphore timeout period has expired.")
 	}
@@ -167,6 +195,15 @@ func (b *bench) open(name string) (ssm.Port, error) {
 	p := a.open()
 	if b.afterOpen != nil {
 		b.afterOpen(b, name)
+	}
+	if b.afterClose != nil {
+		return closingPort{Port: p, closed: func() {
+			b.set(func(b *bench) {
+				if b.afterClose != nil {
+					b.afterClose(b, name)
+				}
+			})
+		}}, nil
 	}
 	return p, nil
 }
@@ -465,8 +502,10 @@ func TestRecordsThatChangeWhileALostLinkIsBroughtBackEndTheLink(t *testing.T) {
 
 // Connect sends the device the page listed the port with. If Windows lists
 // the port as anything else when it is to be opened, it is not opened.
-// Where Windows cannot be asked, the port is opened as before. An address
-// that is not one is refused.
+// Where Windows cannot be asked, the port is opened, and nothing but the
+// identification is sent unless the records say once the ECU has
+// answered that the port is the device's. An address that is not one is
+// refused.
 func TestConnectOpensNoPortThatChangedDeviceSinceItWasListed(t *testing.T) {
 	A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
 	b := newBench()
@@ -492,9 +531,19 @@ func TestConnectOpensNoPortThatChangedDeviceSinceItWasListed(t *testing.T) {
 	b.set(func(b *bench) { delete(b.incoming, "COM5"); b.at["COM5"] = A })
 	connectFor(t, a, map[string]any{"port": "COM5", "device": deviceA})
 	a.must("POST", "/api/live/disconnect", nil, nil)
-	// Windows cannot be asked: nothing contradicts what the page listed.
+	// Windows cannot be asked: nothing contradicts what the page listed
+	// before the port is opened, but nothing confirms it once the ECU has
+	// answered either, so nothing more is sent (Codex's review of line
+	// 23ay).
 	b.set(func(b *bench) { b.known = false })
-	connectFor(t, a, map[string]any{"port": "COM5", "device": deviceA})
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM5", "device": deviceA}, nil)
+	st = waitLink(t, a, "the link ended", func(s linkStatus) bool { return s.State == "off" && s.Error != "" })
+	if !strings.Contains(st.Error, "The ECU answered on COM5, which was the outgoing port of Bluetooth device "+deviceA+", but once the ECU had answered Windows' records could not be read") || A.last().reads.Load() != 0 {
+		t.Errorf("Windows not to be asked: %q, %d read request(s)", st.Error, A.last().reads.Load())
+	}
+	// Without a device, a port Windows says nothing of before or after is
+	// opened and read as before.
+	connectFor(t, a, map[string]any{"port": "COM5"})
 	a.must("POST", "/api/live/disconnect", nil, nil)
 	// Windows cannot be asked when the port is opened, and lists it as B's
 	// once the ECU has answered: what the page listed is contradicted then.
@@ -546,25 +595,255 @@ func TestFindKeepsTheDeviceTheECUAnsweredThrough(t *testing.T) {
 	})
 	got.Found, got.FoundDevice = "", ""
 	a.must("POST", "/api/live/find", nil, &got)
-	if got.Found != "" || got.FoundDevice != "" || !strings.Contains(got.Note, "The ECU answered on") || !strings.Contains(got.Note, "changed during the search") {
+	if got.Found != "" || got.FoundDevice != "" || !strings.Contains(got.Note, "The ECU answered on COM7, but Windows' records of that port changed during the search: it was the outgoing port of Bluetooth device "+deviceA+", and while the ECU answered it was the outgoing port of Bluetooth device "+deviceB) {
 		t.Errorf("search while the records change: %+v", got)
 	}
 	if port, device := settingsPort(t, a); port != "COM7" || device != deviceA {
 		t.Errorf("kept: %q, %q; want COM7 and A as before", port, device)
 	}
 	// A's port is COM12 now. Its record cannot be read once the search has
-	// opened it: what was read before the search stands.
+	// opened it: the records do not say, while the ECU answers, that the
+	// port is still A's, so no port is chosen and what was kept stays
+	// (Codex's review of line 23ay).
 	b.set(func(b *bench) {
 		b.at = map[string]*adapter{"COM12": A}
 		b.afterOpen = func(b *bench, name string) { b.unread[name] = true }
 	})
 	got.Found, got.FoundDevice = "", ""
 	a.must("POST", "/api/live/find", nil, &got)
+	if got.Found != "" || got.FoundDevice != "" || !strings.Contains(got.Note, "The ECU answered on COM12, which was the outgoing port of Bluetooth device "+deviceA+" before the search, but while it answered Windows' records could not be read, or not all of them, and did not say what COM12 is.") ||
+		!strings.Contains(got.Note, "no port is chosen or remembered") {
+		t.Errorf("search with the record unread while the ECU answered: %+v", got)
+	}
+	if port, device := settingsPort(t, a); port != "COM7" || device != deviceA {
+		t.Errorf("kept: %q, %q; want COM7 and A as before", port, device)
+	}
+	// The control: the record read again, COM12 is A's while the ECU
+	// answers, and it is chosen and remembered with A.
+	b.set(func(b *bench) { b.unread = map[string]bool{}; b.afterOpen = nil })
+	got.Found, got.FoundDevice = "", ""
+	a.must("POST", "/api/live/find", nil, &got)
 	if got.Found != "COM12" || got.FoundDevice != deviceA {
-		t.Errorf("search with the record unread after it: %+v", got)
+		t.Errorf("search with the records read: %+v", got)
 	}
 	if port, device := settingsPort(t, a); port != "COM12" || device != deviceA {
 		t.Errorf("kept: %q, %q; want COM12 and A", port, device)
+	}
+}
+
+// "Find the tuner" takes what the port is from Windows' records read while
+// the port is still open on the ECU's answer. Records read once the search
+// has closed the port say nothing of the device that answered (Codex's
+// review of line 23ay): here the record of COM7 cannot be read before the
+// search or while A answers on it, and once the search has closed COM7,
+// Windows lists it as B's outgoing port. COM7 is chosen, without a device,
+// and B is not kept for it.
+func TestFindTakesNoDeviceFromRecordsReadOnceThePortWasClosed(t *testing.T) {
+	A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+	b := newBench()
+	b.at["COM7"] = A
+	b.unread["COM7"] = true
+	b.afterClose = func(b *bench, name string) {
+		if name == "COM7" {
+			delete(b.unread, "COM7")
+			b.at["COM7"] = B
+		}
+	}
+	a := newBenchApp(t, b, 20*time.Second)
+	var got struct {
+		Found       string `json:"found"`
+		FoundDevice string `json:"foundDevice"`
+		Note        string `json:"note"`
+	}
+	a.must("POST", "/api/live/find", nil, &got)
+	if got.Found != "COM7" || got.FoundDevice != "" {
+		t.Errorf("search: %+v; want COM7 without a device", got)
+	}
+	if port, device := settingsPort(t, a); port != "COM7" || device != "" {
+		t.Errorf("kept: %q, %q; want COM7 without a device", port, device)
+	}
+	if inits, reads := B.requests(); inits != 0 || reads != 0 || len(B.opened) != 0 {
+		t.Errorf("B: %d opening(s), %d identify and %d read request(s)", len(B.opened), inits, reads)
+	}
+}
+
+// Codex's review of line 23ay: Windows lists COM7 as A's outgoing port when
+// Connect reads its records, then gives COM7 to B before the port is
+// opened, and once B's ECU has answered, the records do not say what COM7
+// is. That the port is still A's is not confirmed at the port that
+// answered, so B gets the identify request and nothing more, no recording
+// starts and nothing is remembered: with the device the page listed and
+// without one.
+func TestConnectReadsNothingFromAPortItsRecordsDoNotConfirm(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		req  map[string]any
+		lose func(b *bench, B *adapter)
+	}{
+		{"with the device, the record unread", map[string]any{"port": "COM7", "device": deviceA, "recordOnConnect": true}, func(b *bench, B *adapter) { b.unread["COM7"] = true }},
+		{"without a device, Windows not to be asked", map[string]any{"port": "COM7", "recordOnConnect": true}, func(b *bench, B *adapter) { b.known = false }},
+		{"without a device, COM7 missing from records that are incomplete", map[string]any{"port": "COM7", "recordOnConnect": true}, func(b *bench, B *adapter) {
+			delete(b.at, "COM7")
+			b.wired["COM7"], b.complete = B, false
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+			b := newBench()
+			b.at["COM7"] = A
+			b.beforeOpen = func(b *bench, name string) {
+				if name == "COM7" {
+					b.at["COM7"], b.at["COM23"] = B, A
+					c.lose(b, B)
+				}
+			}
+			a := newBenchApp(t, b, 20*time.Second)
+			a.must("POST", "/api/tune?slot=current", plainTune(), nil)
+			a.must("POST", "/api/live/connect", c.req, nil)
+			st := waitHold(t, a, 6*time.Second, "the link ended", func(s holdStatus) bool { return s.State == "off" && s.Error != "" })
+			for _, want := range []string{"The ECU answered on COM7, which was the outgoing port of Bluetooth device " + deviceA,
+				"but once the ECU had answered Windows' records could not be read, or not all of them, and did not say what COM7 is",
+				"nothing more is sent to it and nothing is remembered"} {
+				if !strings.Contains(st.Error, want) {
+					t.Errorf("the status does not say %q: %q", want, st.Error)
+				}
+			}
+			if inits, reads := B.requests(); inits == 0 || reads != 0 {
+				t.Errorf("B got %d identify and %d read request(s); want the identification only", inits, reads)
+			}
+			if inits, reads := A.requests(); inits != 0 || reads != 0 {
+				t.Errorf("A got %d identify and %d read request(s)", inits, reads)
+			}
+			if st.Recording || st.LastRecording != nil {
+				t.Errorf("a recording: %+v", st)
+			}
+			if port, device := settingsPort(t, a); port != "" || device != "" {
+				t.Errorf("kept: %q, %q; want nothing", port, device)
+			}
+		})
+	}
+}
+
+// The same at an attempt to bring a lost link back: Windows lists COM7 as
+// A's when the attempt reads the records, gives COM7 to B before the port
+// is opened, and once the ECU has answered, the record of COM7 cannot be
+// read. The link ends rather than read B into A's drive: B gets the
+// identify request and nothing more, the drive is saved with A's readings
+// only, and A on COM7 stays what is remembered.
+func TestALostLinkIsNotBroughtBackOnAPortItsRecordsDoNotConfirm(t *testing.T) {
+	A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+	b := newBench()
+	b.at["COM7"] = A
+	a := newBenchApp(t, b, 20*time.Second)
+	recordOnA(t, a)
+	b.set(func(b *bench) {
+		b.beforeOpen = func(b *bench, name string) {
+			if name == "COM7" {
+				b.at["COM7"], b.at["COM23"] = B, A
+				b.unread["COM7"] = true
+			}
+		}
+	})
+	A.last().gone.Store(true)
+	st := waitHold(t, a, 6*time.Second, "the link ended and the drive saved", func(s holdStatus) bool {
+		return s.State == "off" && !s.Recording && s.LastRecording != nil && s.LastRecording.Saved != ""
+	})
+	for _, want := range []string{"the ECU answered on COM7, which was the outgoing port of Bluetooth device " + deviceA,
+		"but once it had answered Windows' records could not be read, or not all of them, and did not say what COM7 is",
+		"rather than read another device into the same recording"} {
+		if !strings.Contains(st.Error, want) {
+			t.Errorf("the status does not say %q: %q", want, st.Error)
+		}
+	}
+	if inits, reads := B.requests(); inits == 0 || reads != 0 {
+		t.Errorf("B got %d identify and %d read request(s); want the identification only", inits, reads)
+	}
+	_, rows := downloadedDrive(t, a, st.LastRecording.Saved)
+	if len(rows) < 2 {
+		t.Fatalf("saved drive: %q", rows)
+	}
+	for _, row := range rows[1:] {
+		if row[1] != "1000" {
+			t.Errorf("a reading not from A: %v", row)
+		}
+	}
+	if port, device := settingsPort(t, a); port != "COM7" || device != deviceA {
+		t.Errorf("kept: %q, %q; want COM7 and A as before", port, device)
+	}
+}
+
+// The same holds for a port Windows listed as the incoming port of its
+// Bluetooth serial service before it was opened (an adapter answers on it
+// here): once the ECU has answered, the records must say so again, in
+// "Find the tuner" and at Connect.
+func TestAnIncomingPortIsNotTakenUnlessItsRecordsSayAgainWhatItIs(t *testing.T) {
+	A := newAdapter(deviceA, 1000)
+	b := newBench()
+	b.incoming["COM8"], b.wired["COM8"] = true, A
+	b.afterOpen = func(b *bench, name string) { b.unread[name] = true }
+	a := newBenchApp(t, b, 20*time.Second)
+	var got struct {
+		Found string `json:"found"`
+		Note  string `json:"note"`
+	}
+	a.must("POST", "/api/live/find", nil, &got)
+	if got.Found != "" || !strings.Contains(got.Note, "The ECU answered on COM8, which was the incoming port of Windows' Bluetooth serial service before the search, but while it answered Windows' records could not be read") {
+		t.Errorf("search: %+v", got)
+	}
+	b.set(func(b *bench) { b.unread = map[string]bool{} })
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM8"}, nil)
+	st := waitLink(t, a, "the link ended", func(s linkStatus) bool { return s.State == "off" && s.Error != "" })
+	if !strings.Contains(st.Error, "The ECU answered on COM8, which was the incoming port of Windows' Bluetooth serial service, but once the ECU had answered Windows' records could not be read") {
+		t.Errorf("connect: %q", st.Error)
+	}
+	if inits, reads := A.requests(); inits == 0 || reads != 0 {
+		t.Errorf("%d identify and %d read request(s); want the identification only", inits, reads)
+	}
+	if port, device := settingsPort(t, a); port != "" || device != "" {
+		t.Errorf("kept: %q, %q; want nothing", port, device)
+	}
+}
+
+// Codex's review of line 23ay: a request for other values on the link that
+// is up (another choice of values, sent without a device) is held to what
+// the link's port was when its ECU first answered. While the link is up on
+// A's outgoing port, Windows gives that number to B: the request opens
+// nothing, and B gets nothing.
+func TestARequestForOtherValuesOnTheLinkThatIsUpOpensNoOtherDevice(t *testing.T) {
+	A, B := newAdapter(deviceA, 1000), newAdapter(deviceB, 3000)
+	b := newBench()
+	b.at["COM7"] = A
+	a := newBenchApp(t, b, 20*time.Second)
+	recordOnA(t, a)
+	b.set(func(b *bench) { b.at["COM7"], b.at["COM23"] = B, A })
+	opens := b.opened()
+	a.must("POST", "/api/live/connect", map[string]any{"port": "COM7", "profile": "all-supported"}, nil)
+	st := waitHold(t, a, 6*time.Second, "the request refused", func(s holdStatus) bool { return s.State == "off" && s.Error != "" })
+	want := "COM7 was listed as the outgoing port of Bluetooth device " + deviceA + ", and Windows now lists it as the outgoing port of Bluetooth device " + deviceB + ". Nothing was opened."
+	if !strings.Contains(st.Error, want) {
+		t.Errorf("status: %q, want %q", st.Error, want)
+	}
+	if n := b.opened() - opens; n != 0 {
+		t.Errorf("%d port(s) opened", n)
+	}
+	if inits, reads := B.requests(); inits != 0 || reads != 0 || len(B.opened) != 0 {
+		t.Errorf("B: %d opening(s), %d identify and %d read request(s)", len(B.opened), inits, reads)
+	}
+	// The control: with the records unchanged, the same request reads the
+	// other values on A.
+	b.set(func(b *bench) { b.at = map[string]*adapter{"COM7": A} })
+	connectFor(t, a, map[string]any{"port": "COM7", "params": []string{"rpm"}})
+	connectFor(t, a, map[string]any{"port": "COM7", "profile": "all-supported"})
+	if inits, reads := B.requests(); inits != 0 || reads != 0 {
+		t.Errorf("B got %d identify and %d read request(s)", inits, reads)
+	}
+	// A request for another port, without a device, is not held to the
+	// link that is up: an adapter on a USB cable there is read.
+	C := newAdapter("", 2000)
+	b.set(func(b *bench) { b.wired["COM3"] = C })
+	connectFor(t, a, map[string]any{"port": "COM3"})
+	if _, reads := C.requests(); reads == 0 {
+		t.Error("the adapter on COM3 was not read")
 	}
 }
 
@@ -661,6 +940,10 @@ func TestTheRememberedServiceIsPreferredAndOtherwiseOnlyAUniqueOne(t *testing.T)
 		{"one other, some records unread", []string{"COM9"}, map[string]btPort{"COM9": out}, false, "", "Windows lists COM9 as an outgoing port of that device, but the records of some ports could not be read"},
 		{"one other", []string{"COM9"}, map[string]btPort{"COM9": out}, true, "COM9", "COM9 is chosen"},
 		{"none, some records unread", []string{"COM3"}, map[string]btPort{}, false, "", "Windows lists no outgoing port of that device among the others"},
+		// Codex's review of line 23ay: the device's outgoing ports are
+		// counted in all of the records, also those of ports not listed.
+		{"one other in the records, not listed", []string{"COM3"}, map[string]btPort{"COM9": out}, true, "", "Windows' records give COM9 as the outgoing port of that device, but it is not among the ports listed, so no port is chosen"},
+		{"two others in the records, one not listed", []string{"COM10"}, map[string]btPort{"COM10": out, "COM11": out}, true, "", "more than one outgoing port of that device (COM10, COM11)"},
 	} {
 		a := newAppWith(t, func(cfg *Config) {
 			if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
@@ -725,7 +1008,9 @@ func TestTheRecordsOfThePortsAreCompleteOnlyWhenAllWereRead(t *testing.T) {
 		outA = `BTHENUM\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\7&1A2B3C4D&0&00112233AABB_C00000000`
 		outB = `BTHENUM\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\7&1A2B3C4D&0&667788990011_C00000000`
 		in   = `BTHENUM\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&0000\7&1A2B3C4D&0&000000000000_00000000`
+		odd  = `BTHENUM\{00001101-0000-1000-8000-00805F9B34FB}_X\7&1&0&NOTANADDRESS_C0`
 		usb  = `USB\VID_0403&PID_6001\A12345`
+		usb2 = `USB\VID_0403&PID_6001\B67890`
 	)
 	fault := errors.New("made-up fault")
 	good := []portRecord{{id: outA, name: "com7"}, {id: in, name: "COM8"}, {id: usb}}
@@ -744,6 +1029,14 @@ func TestTheRecordsOfThePortsAreCompleteOnlyWhenAllWereRead(t *testing.T) {
 		{"a port name empty", []portRecord{{id: outA}, {id: in, name: "COM8"}}, nil, map[string]btPort{"COM8": {}}, false},
 		{"one name, two devices", []portRecord{{id: outA, name: "COM7"}, {id: outB, name: "COM7"}, {id: outA, name: "com7"}, {id: in, name: "COM8"}}, nil, map[string]btPort{"COM8": {}}, false},
 		{"one name, the same device twice", []portRecord{{id: outA, name: "COM7"}, {id: outA, name: "COM7"}}, nil, map[string]btPort{"COM7": {Outgoing: true, Address: deviceA}}, true},
+		// Codex's review of line 23ay: a name that a record of a port of
+		// another device gives too leaves it unknown which device the port
+		// leads to.
+		{"one name, a Bluetooth port and a USB port", []portRecord{{id: outA, name: "COM7"}, {id: usb, name: "com7"}, {id: in, name: "COM8"}}, nil, map[string]btPort{"COM8": {}}, false},
+		{"one name, a Bluetooth port and a Bluetooth record of another form", []portRecord{{id: outA, name: "COM7"}, {id: odd, name: "COM7"}, {id: in, name: "COM8"}}, nil, map[string]btPort{"COM8": {}}, false},
+		{"one name, two USB ports", []portRecord{{id: usb, name: "COM3"}, {id: usb2, name: "COM3"}, {id: outA, name: "COM7"}}, nil, map[string]btPort{"COM7": {Outgoing: true, Address: deviceA}}, true},
+		{"a USB port of another name", []portRecord{{id: outA, name: "COM7"}, {id: usb, name: "COM3"}}, nil, map[string]btPort{"COM7": {Outgoing: true, Address: deviceA}}, true},
+		{"a USB port's name unread", []portRecord{{id: outA, name: "COM7"}, {id: usb, nameErr: fault}}, nil, map[string]btPort{"COM7": {Outgoing: true, Address: deviceA}}, false},
 		{"no port at all", nil, nil, map[string]btPort{}, true},
 	} {
 		inv := readBluetoothRecords(c.records, c.end)
