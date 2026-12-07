@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 06:53 UTC.
+Last updated: 2026-12-07, 07:40 UTC.
 
 ## Progress
 
-**About 61 % (estimate).** The figure is points done out of points in the
+**About 60 % (estimate).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -65,12 +65,12 @@ is worked out again; the change is noted under the table.
 | 14-4. Review, work item 4: the fuel-cut warning looks at the highest pressure only; the boost analysis learns from rows it calls inconsistent with the tune | 3 | open |
 | 14-5. Review, work item 5: a knock event that opens another log of the same name; a Start page that is out of date loads the demonstration over unsaved edits; a change report that cannot be written; Connect stays disabled with two ports listed; exactly 4 % lean reported as more than 4 % | 5 | open |
 | 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
-| 15. Tune Lab hand-off, passed on by the owner on 2026-12-06 (23:49 UTC): ChatGPT's comparison of its Tune Lab with this program. Found on the owner's archive: the newer tune files hold `pe_delay` as 1×5 where the definitions expect 1×4, and 16 stored `spark_charge_temp` values do not sit on the step the editor assumes. Also: tie each drive to the tune it was recorded with | 5 | open; a guess. Codex's branch opens a file whose table shapes differ from the definitions for looking only (line 18); what the fifth `pe_delay` entry means is issue 6 of the companion repository and needs the owner's files |
+| 15. Tune Lab hand-off, passed on by the owner on 2026-12-06 (23:49 UTC): ChatGPT's comparison of its Tune Lab with this program. Found on the owner's archive: the newer tune files hold `pe_delay` as 1×5 where the definitions expect 1×4, and 16 stored `spark_charge_temp` values do not sit on the step the editor assumes. Also: tie each drive to the tune it was recorded with | 5 | 2 of 5 done: a file that holds `pe_delay` as 1×5 can be worked on, with that one table kept as it is (the definitions of the vendor's two versions were compared: the beta's give the table five values, and every other map of this ECU is defined alike in both). Open: the `spark_charge_temp` step (with line 22d), tying each drive to its tune, and what the fifth entry does in the ECU (issue 6 of the companion repository) |
 | 16a. The owner's rule of 2026-12-06: the program reads and tunes with a narrowband or a wideband oxygen sensor, and from 5000 rpm on only with a wideband. In the rule for timing given back and duty raised | 2 | done (commit `73a55dd`) |
 | 16b. The same rule in the fuelling check and the MAF calibration | 2 | open: as 14-2b |
 | 16c. The AEM 30-0310 wideband the owner has: its analog output from AEM's own manual, the tune's wideband calibration checked against it, and a log of it recorded apart and merged by time | 3 | open; a guess |
 | 17. The staged e-tuning loop asked for in issue 2 of the review repository: the closed-loop cruise revisions end to end, with restart and rollback replay | 8 | open; a guess. Codex's branch `codex/staged-cruise` (draft pull request 5 of the companion repository, `f5f16a0`) records which tune is installed and pairs drives with it; the candidate, its installation and the comparison of a fresh drive are still to be written |
-| 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | the merge and the one rule are done (commit `1ff049a`); the review has three of its four reports in (log import 8 findings, analyses 15, server and page still running), and what it found is line 22c; the review has still to be posted to pull request 4 |
+| 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | the merge and the one rule are done (commit `1ff049a`); the review has all four reports in (log import 8 findings, analyses 15, server 9, page 12: 44 in all, each confirmed by a second agent), and what it found is lines 22c and 22h; the review has still to be posted to pull request 4 |
 | 19a. Owner's request of 2026-12-07 (line 19), the Bluetooth part, built from the vendor's public guide for beta 1.7.3.6 (its licence forbids decompiling): reconnect by itself when the link drops, with a running recording going on; "Find the tuner" asks every port to identify the ECU; the values chosen are kept per firmware id between runs | 3 | done on branch `claude/project-thread-tc5f8u` (commit `f3db71b`, pull request 2); browser check of the off, find, reconnecting and back states |
 | 19b. Found while testing 19a: at the noise rate of the owner's own logs a damaged answer waited out the whole 1.2 s before it was asked for again (40 readings took about 20 s); a short loss of the link was not a gap in the saved recording; the retry status was changed in place while being written out (race detector) | 1 | done (commit `f3db71b`) |
 | 19. The rest of line 19: the comparison against both builds again; a wideband on a second port; a direct Bluetooth socket connection as projectLAMBDA's own logs show it using (cannot be tested here); what cannot be closed is said plainly | 3 | open; a guess until the comparison is in |
@@ -81,6 +81,7 @@ is worked out again; the change is noted under the table.
 | 22a. Codex's review of `52d0f2a` (four findings, with probes): replay its probes on the merged commit, and settle its optional rule that overshoot against a target at atmospheric pressure holds the whole engine speed | 2 | open |
 | 22b. Codex's connection revision `4bb4cb5` (a time limit on opening the port and identifying the ECU, channels the ECU does not offer named, the names of Bluetooth ports): bring it in and review the three things it asks about | 2 | done: merged in `f62aee5` with line 23b; the limit of 30 seconds applies to connecting, and the 5 minutes to a lost link (`81a6f3c`) |
 | 22c. What the review of `24b395e` found in the merged tree: 23 findings so far (A1 to A15 in the analyses, L1 to L8 in the log import), more to come from the server and page reviewers | 10 | 4 done with the merge commit: A1 (rows below 400 rpm), A2/L1/L2 (advance multiplier without a unit), A5 (fuel added under a hold), A8 (proportional boost control), A13 and A9 (thresholds), A14 (rich command). Open: A3/L3, A4/L4, A6, A10/L5, A11, A12, A15 (documented only), L6 to L8 |
+| 22h. The same review, server and page (S1 to S9, G1 to G12, listed under "Open", item 16), as far as lines 15, 22c and 23s do not cover them: S7 with G8, S8, S9, G3, G4, G9, G10, G12 | 5 | open; a guess |
 | 22d. Codex's two further findings: retyping a cell's original number stores a different number on a row off the grid (issue 6); the cruise picker offers a recording of the installation before (pull request 5) | 2 | open |
 | 22e. The vendor's beta is now 1.7.3.6 (the scan was of 1.7.2.1): download and scan it, bring the scan report and the capability map up to date | 2 | open |
 | 22f. The project thread's Bluetooth branch (holding and finding the link, readings remembered per ECU): merge and review it when it is pushed | 3 | merged on 2026-12-07 at 04:16 UTC (fast-forward to `6a7d12b`); the whole suite passes on it. Looked at before the merge: its search for the tuner sends the identify request and nothing else, and the SSM client still has no request other than identify and read. Codex reviewed it (three findings, line 23n), which is the review by someone who did not write it; all 3 points |
@@ -108,7 +109,7 @@ is worked out again; the change is noted under the table.
 | 23t-2. Same review, reconnect: closing the port that failed can outlast the time limit of a lost link, and a port that opened in time can still be announced after the limit | 2 | open: being written by a background run |
 | 23t-3. Same review, recordings: the result of an older recording that finishes late can take the place of the newer one in the status | 1 | open: the merged tree has a guard; a test of it is being written |
 | 23t-4. Same review (companion issue 7): what is remembered for an ECU is what it delivered, not what was asked for, so a value that was missing once is not asked for again | 1 | open: being written by a background run |
-| **Total** | **342** | **207 done** |
+| **Total** | **347** | **209 done** |
 
 Changes to the plan:
 
@@ -363,6 +364,14 @@ Changes to the plan:
   points, 61 %. The total did not change. Of line 23s the simulated
   car's knock value is fixed; the line stays open for its other three
   points and no points are counted for it yet.
+- 2026-12-07, 07:40 UTC. Two things. (a) The first part of line 15 is
+  done (2 of its 5 points): a tune that holds the delay table in the
+  beta's size can be worked on. (b) The server and page reviewers of
+  the review of `24b395e` had reported (21 findings) without their
+  findings reaching this log; they are listed under "Open", item 16.
+  What other lines do not cover is a new line 22h of 5 points, a
+  guess. The total went from 342 to 347; 209 of 347 points are done:
+  60 %. Without the new line it would have been 61 %.
 
 ## Commit by commit
 
@@ -372,8 +381,110 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 06:53 UTC. "sim: the simulated car fills the two ignition
-values that have no log key"** (parent `e4c851a`).
+**2026-12-07, 07:40 UTC. "defs: a table in its second known size is
+kept as it is; the rest of the tune can be worked on"** (parent
+`9e26dfd`).
+- Why: line 15, and finding S1 of the review of `24b395e`. Since
+  Codex's layout rule was merged (`viewOnly`, pull request 4 of the
+  companion repository), one table of another size made the whole
+  tune look-only. By Codex's count (issue 6 there) that is eleven of
+  the owner's fourteen tune files: 188 maps, and `pe_delay` as 1×5
+  where the definitions expect 1×4. The owner could look at most of
+  his own tunes and do nothing else with them, and the two documents
+  did not describe the rule.
+- Evidence. Structure only: ids, sizes and counts were read out, no
+  values and no label texts. The definition data of the two vendor
+  builds (in the quarantine folder, not in any repository) were
+  compared entry by entry, each entry as a hash.
+    - The two published base maps for this car hold 183 maps and
+      `pe_delay` as 1×4.
+    - Stable 1.6.19.0 lays `pe_delay` over the four-entry
+      `pe_delay_index`. Beta 1.7.2.1 gives `pe_delay` five values with
+      five labels of its own; `pe_delay_index` keeps four and is
+      listed as a table.
+    - Everything else the two builds define for this ECU (AE481 and
+      what it refers to: AF041, AF040, SSM2_JDM, SSM2) is the same,
+      apart from: three help texts; a `stride` of 0 the beta writes
+      into every axis; five maps only the beta has
+      (`fuel_accel_enrich`, `fuel_accel_enrich_decay`,
+      `fuel_accel_enrich_rpm_comp`, `fuel_accel_load_comp`,
+      `wg_secondary_enable`; 183 + 5 = 188); seven entries at the
+      general level only the beta has (`oil_temp`, four `avls_*`,
+      `vvl_state`, `log_iam`); the list of trouble codes.
+    - The first scan (2026-12-03) had found the five maps and missed
+      the delay table.
+- Change:
+    - `internal/defs/defs.go`: a definition can name a second size
+      (`Alt`: rows, columns, and a note that says where it comes from
+      and what is not known). `Check` reports a map held in that size
+      as `SecondSize`, information, and no longer as `ShapeMismatch`,
+      and lists it in `Report.Kept`. The loader refuses a second size
+      without a note, one equal to the first, and one on an axis map.
+    - `internal/defs/ae481.json`: `pe_delay` names 1×5.
+    - `internal/server/session.go`: the draft's map is marked
+      read-only with that reason. `tune.Map.Set` and `SetText` refuse
+      a read-only map, so no route changes it: typing, pasting,
+      Revert, an accepted suggestion, a copy into a mirrored map.
+    - `internal/autotune/lint.go`: the checks list it as a note,
+      "Table kept as it is", where it had been a "File check" warning.
+    - A size nothing explains still makes the whole tune look-only
+      (Codex's rule, unchanged).
+- Tests. Four mutations of the change were run through build
+  overlays; each is caught.
+    - `internal/server/second_size_test.go`: a file with five values
+      is not look-only and has one note; only the delay table is
+      closed, to every cell, with and without expert mode, and to
+      Revert; it is shown under the numbers 1 to 5 in file order; an
+      edit elsewhere is written, and every map but the edited one and
+      its copies is in the written file byte for byte, the two maps
+      without a description included; the written file opens again
+      as workable; a five-value tune with a four-value reference, and
+      the other way round, is checked and written.
+    - `internal/defs/second_size_test.go`: only `pe_delay` names a
+      second size; what the loader refuses.
+    - `internal/server/table_layout_test.go` (Codex's): the look-only
+      test now uses 1×6, a size nothing explains. The archive test
+      (`GC8TUNE_REAL_TUNES`) now expects a file with five values to be
+      workable with that table kept, and fails for any file with the
+      supported identity that is look-only, with the reason.
+    - `internal/server/cruise_test.go` (Codex's): the test of an
+      installed layout that is not qualified uses 1×6 as well. The
+      first run of the gate failed on it, with five values, and
+      nothing was committed. With five values the cruise steps are no
+      longer held for the layout, which the new test checks.
+- Documents: `docs/user-guide.md` (Start), `docs/safety-and-limits.md`
+  (Reading a tune; Coverage; Tunes saved by the beta),
+  `docs/tune-file-format.md`, `docs/capabilities.md`,
+  `docs/vendor-software-scan.md` (a table row and the paragraph).
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; `go test ./...
+  -count=1` ok (the commit's gate).
+- Not known:
+    - No file saved by the beta was seen here, and none of the
+      owner's files. That his eleven files hold exactly this shape,
+      and that their five maps without a description are the five
+      named above, is inferred from the definitions and from Codex's
+      count.
+    - What the fifth value does in the ECU, and how the four values
+      of the stable layout relate to the five. That is why the table
+      is kept and not edited.
+    - Whether the stable version of projectLAMBDA opens a file that
+      holds five. A draft made from such a file holds five as well.
+    - `pe_delay_index` has four values in both layouts and stays an
+      axis map here: locked without expert mode, kept in order.
+- Bears on line 23d: the beta's general definitions name an entry
+  `log_iam`. Only the id was read.
+- Next for Codex: (1) run `GC8TUNE_REAL_TUNES=<the archive> go test
+  ./internal/server -run TestArchivedTableLayoutAccess -count=1 -v`
+  and report whether the eleven files open as workable, whether
+  `pe_delay` is the only table of another size in them, whether their
+  maps without a description are the five ids above, and which
+  projectLAMBDA version saved them; (2) say whether keeping the table
+  and opening the rest meets issue 6, whose acceptance asks for proof
+  of the fifth entry before edits are enabled. No edit of that table
+  is enabled.
+
+**2026-12-07, 06:53 UTC. `9e26dfd` "sim: the simulated car fills the
+two ignition values that have no log key"** (parent `e4c851a`).
 - Why: R4 of the review of the continuous read ("Open", item 13, line
   23s). On the Live screen the simulated car showed -64° for
   "Diagnostic knock signal (unverified)" and for "Learned ignition
@@ -2319,6 +2430,10 @@ current tune's text exactly.
      1×4 in the definitions) and the `spark_charge_temp` values that do
      not sit on the assumed step. Until that is settled an edit to such
      a file must not be offered as if nothing were in doubt.
+     Settled for `pe_delay` on 2026-12-07 (07:40 UTC): 1×5 is the size
+     the beta's definitions give the table; such a file can be worked
+     on, and that table is kept as it is and cannot be edited ("Commit
+     by commit"). The `spark_charge_temp` step is open (line 22d).
    - Then: tie each drive to the tune it was recorded with (also finding
      3.9 of the review), the duty-mismatch quarantine (4.2) and the fuel
      cut at each row's barometric pressure in the warning (4.1, with the
@@ -2773,8 +2888,92 @@ current tune's text exactly.
       design of the coach (23c), which starts from the group "For the
       coach" above.
 
+16. **State on 2026-12-07, 07:40 UTC: the server and page findings of
+    the review of `24b395e`** (lines 18, 22c, 22h). Run
+    `wf_af42fa75-664` finished with 44 findings, each confirmed by a
+    second agent: L1 to L8 and A1 to A15 (line 22c) and the 21 below.
+    Each is to be replayed on the merged tree before it is fixed; the
+    reviewers' probes are in the scratch folder only. The review is
+    still to be posted to pull request 4 of the companion repository.
+    - Server:
+        - S1 (P1): one table of another size makes the whole tune
+          look-only, and the documents do not describe the rule.
+          Fixed for the known second size and documented (this
+          commit's entry in "Commit by commit").
+        - S2 (P1): a recording made over the program's own link gives
+          no knock finding and no timing reduction; the value at 0x22
+          is display-only even when it reads retard. With A3/L3 and
+          line 23d.
+        - S3 (P1): a column headed "Knock correction" is display-only
+          even after the operator sets it by hand to knock retard;
+          the server stores the setting, answers 200 and ignores it.
+          With A3/L3.
+        - S4 (P1): a multiplier column without a unit is not read.
+          Same as A2/L1, done with the merge commit; to be replayed.
+        - S5 (P1): a recognised wideband column that reads lean under
+          load gives no lean finding until the operator has recorded
+          a statement for it. Open.
+        - S6 (P1): MAF calibration from fuel trims with the stock
+          sensor below 5000 rpm is withheld at every breakpoint the
+          drive also crossed with the manifold above the barometer.
+          With A4/L4.
+        - S7 (P1): two sentences about writing the draft are no
+          longer kept: the report is saved before the file gets its
+          name, and a draft that passed every check is removed when
+          the report cannot be saved. Line 22h, with G8.
+        - S8 (P2): an accepted step can still be exported after the
+          log it came from was read again or its trim column was
+          unset by hand. Line 22h.
+        - S9 (P2): a file with an unverified layout can still be the
+          reference: restoring timing towards it is refused, but
+          "Take reference" for the same cell is accepted and written.
+          Line 22h.
+    - Page:
+        - G1 (P1): as S4.
+        - G2 (P1): as S2; the Live screen still says the analyses can
+          use the recording like any other log.
+        - G3 (P1): "Held changes (N)", the "Held:" line of a cell and
+          the two "changes held under load" warnings count cells
+          whose change is suggested, not held. Line 22h.
+        - G4 (P1): a multiplier of unknown scale is listed under
+          "Measured", plotted as a fraction and used as "logged IAM",
+          with nothing on the page saying it is an estimate. Line
+          22h.
+        - G5 (P1): a missing wideband also removes fuel-adding MAF
+          corrections that closed-loop trims support, and the
+          proposed curve ends in a step at the first held point. With
+          A4/L4 and A12.
+        - G6 (P1): the owner's 5000 rpm rule is not applied to the
+          MAF curve. Line 16b.
+        - G7 (P1): the two documents contradict each other about real
+          projectLAMBDA logs, and the replay the guide speaks of is
+          not in the tree. With L7.
+        - G8 (P1): steps 5 and 6 of "Write the draft" in the guide
+          give the old order. With S7.
+        - G9 (P2): a second window is not told that the oxygen
+          evidence changed and is not drawn again when its step is
+          refused. Line 22h.
+        - G10 (P2): "Wideband delay (s)" in the MAF and fuelling
+          settings changes nothing for a recording. Line 22h.
+        - G11 (P2): the simulated car shows -64°. Fixed (`9e26dfd`).
+        - G12 (P2): smaller gaps in the documents: the new write
+          refusal and the look-only case are missing from the lists,
+          and "knock correction" is still listed as read. The
+          look-only case is in the documents with this commit; the
+          rest is line 22h.
+    - This side's position on the knock group (S2, S3, G2, A3/L3):
+      retard that is not verified should count against a change (a
+      hold, a finding) and never for one, and a column the operator
+      identifies by hand should be used. To be settled with Codex.
+
 ## Not verified
 
+- A tune file saved by the vendor's beta. None was seen here, and none
+  of the owner's files. That such a file holds 188 maps and five
+  values in the power mode delay table is inferred from the beta's
+  definitions and from Codex's count on the owner's archive. What the
+  fifth value does in the ECU is not known, nor whether the stable
+  version opens a file that holds five.
 - The layout of a real projectLAMBDA log file: no sample log was available,
   so the import was built from the vendor's channel names and tested with
   made-up logs.

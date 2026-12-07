@@ -262,6 +262,13 @@ func (s *session) loadTune(which, name string, data []byte) error {
 		}
 		s.current = sl
 		s.draft = f.Clone()
+		// A map held in its second size is kept as it is (defs.Alt): every
+		// way of changing a cell asks the map of the draft.
+		for id, why := range cal.Report.Kept {
+			if m := s.draft.Map(id); m != nil && m.ReadOnly == "" {
+				m.ReadOnly = why
+			}
+		}
 		s.draftCal = nil
 		s.rev++
 		s.undo, s.redo = nil, nil

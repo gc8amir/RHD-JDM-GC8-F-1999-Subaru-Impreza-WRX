@@ -152,6 +152,11 @@ func lint(cal, ref, cur *model.Cal) (out []Finding) {
 			noDef = append(noDef, is.MapID)
 		case is.Kind == defs.NotInFile:
 			absent = append(absent, is.MapID)
+		case is.Kind == defs.SecondSize:
+			// Not a fault of the file: the table has the second size its
+			// definition names. A note, so that the review says what was
+			// not looked at and why.
+			add(Info, is.MapID, "Table kept as it is", "%s", is.Message)
 		default:
 			add(Warn, is.MapID, "File check", "%s", is.Message)
 		}

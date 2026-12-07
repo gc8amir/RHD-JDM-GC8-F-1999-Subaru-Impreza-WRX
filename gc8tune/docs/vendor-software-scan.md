@@ -125,10 +125,11 @@ Read from the program's text and its import table. None of this was observed.
 | Menus and dialogs | | identical to stable |
 | Tuner firmware carried | revision 7 | revision 10 |
 | Extra maps for this car's ECU | | five: four for acceleration enrichment and a switch for a secondary wastegate output pin |
-| Extra logger channels | | oil temperature and variable-valve-lift channels (for hardware this engine does not have, as far as I can tell) |
+| Power mode entry delay of this car's ECU | four values, laid over a four-value index map | five values with labels of their own; the four-value map is listed as a table |
+| Extra logger channels | | oil temperature and variable-valve-lift channels (for hardware this engine does not have, as far as I can tell), and one with the id `log_iam` |
 | Other | | contains a unit-test framework with its command-line options; additional Bluetooth radio queries; texts naming more ECU protocol families |
 
-For this car the commands are the same in both. The difference is in the definitions: the beta lists five maps for this ECU's software that stable does not. A tune for this car saved by the beta will therefore probably hold 188 maps where stable saves 183 (inferred from the definitions; not observed). This program keeps such maps exactly as they are and reports them; see [safety-and-limits.md](safety-and-limits.md).
+For this car the commands are the same in both. The difference is in the definitions: the beta lists five maps for this ECU's software that stable does not, and it gives the power mode entry delay five values where stable gives it four. Every other map of this ECU is defined alike in both, apart from three help texts. (The two sets of definitions were compared entry by entry on 2026-12-07, each entry as a whole; what was read out were ids, sizes and counts, no values. The first review had missed the delay table.) A tune for this car saved by the beta will therefore probably hold 188 maps where stable saves 183, and five values in that table (inferred from the definitions; not observed). This program keeps the five maps and that table exactly as they are and reports them; see [safety-and-limits.md](safety-and-limits.md).
 
 Otherwise the beta is newer by two years, supports more cars and carries newer tuner firmware. A unit-test framework left in a release is untidy, not a threat. A two-day-old build has had little time for problems to surface.
 

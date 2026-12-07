@@ -67,9 +67,21 @@ type Map struct {
 	Snap    bool      `json:"snap,omitempty"`
 	Mirror  []string  `json:"mirror,omitempty"`  // variant maps normally kept identical to this one
 	Special []Special `json:"special,omitempty"` // values with a meaning of their own
+	Alt     *Alt      `json:"alt,omitempty"`     // a second size files are known to hold this map in
 
 	axisName    string
 	axisChannel string
+}
+
+// Alt is a second size a map is known to have in files for this ECU. A
+// file that holds the map in that size is no cause to doubt the rest of
+// the file, as an unexplained size is; but the definition (axes, limits,
+// grid) was written for the first size, so the map itself is shown in file
+// order, kept as it is, and not edited.
+type Alt struct {
+	Rows int    `json:"rows"`
+	Cols int    `json:"cols"`
+	Note string `json:"note"` // where the second size comes from and what is not known about it
 }
 
 // Special is a stored value that stands for something other than a setting.
@@ -199,6 +211,7 @@ type rawMap struct {
 	Snap    bool      `json:"snap"`
 	Mirror  []string  `json:"mirror"`
 	Special []Special `json:"special"`
+	Alt     *Alt      `json:"alt"`
 }
 
 type rawSet struct {
@@ -313,6 +326,12 @@ func parse(data []byte) (*Set, error) {
 				return nil, fmt.Errorf("map %q: twin %q is not defined", rm.ID, rm.Twin)
 			}
 		}
+		if a := rm.Alt; a != nil {
+			if a.Rows < 1 || a.Cols < 1 || a.Note == "" || (a.Rows == m.Rows() && a.Cols == m.Cols()) || m.IsAxis {
+				return nil, fmt.Errorf("map %q: a second size needs rows, columns and a note, must differ from the first, and is not for an axis map", rm.ID)
+			}
+			m.Alt = a
+		}
 		s.Maps = append(s.Maps, m)
 		s.byID[m.ID] = m
 	}
@@ -419,6 +438,7 @@ const (
 // Kinds of issue that callers treat as a group.
 const (
 	ShapeMismatch = "shape-mismatch" // a defined table has different dimensions
+	SecondSize    = "second-size"    // a defined table has the second size its definition names
 	NoDefinition  = "no-definition"  // the file holds a map this tool has no definition for
 	NotInFile     = "not-in-file"    // a defined map is absent from the file
 )
@@ -436,13 +456,16 @@ type Report struct {
 	Supported bool            `json:"supported"` // the calibration is the one this tool is built for
 	Issues    []Issue         `json:"issues"`
 	Usable    map[string]bool `json:"-"` // maps whose shape, units and axes match their definition
+	// Kept names the maps that are held in their second size, each with
+	// the reason it is kept as it is: shown and written back, not edited.
+	Kept map[string]string `json:"-"`
 }
 
 // Check compares a tune with the definitions. A map is usable for analysis
 // only when its shape and units are the expected ones and its axes resolve;
 // everything else can still be viewed, and is always preserved on save.
 func (s *Set) Check(t *tune.File) *Report {
-	r := &Report{Usable: map[string]bool{}}
+	r := &Report{Usable: map[string]bool{}, Kept: map[string]string{}}
 	add := func(sev, id, format string, a ...any) {
 		r.Issues = append(r.Issues, Issue{Severity: sev, MapID: id, Message: fmt.Sprintf(format, a...)})
 	}
@@ -473,8 +496,14 @@ func (s *Set) Check(t *tune.File) *Report {
 		}
 		ok := true
 		if tm.Rows() != d.Rows() || tm.Cols() != d.Cols() {
-			add(Warn, tm.ID, "size is %d×%d but %d×%d is expected", tm.Rows(), tm.Cols(), d.Rows(), d.Cols())
-			r.Issues[len(r.Issues)-1].Kind = ShapeMismatch
+			if a := d.Alt; a != nil && tm.Rows() == a.Rows && tm.Cols() == a.Cols {
+				add(Info, tm.ID, "size is %d×%d; the description here is for %d×%d. %s", tm.Rows(), tm.Cols(), d.Rows(), d.Cols(), a.Note)
+				r.Issues[len(r.Issues)-1].Kind = SecondSize
+				r.Kept[tm.ID] = fmt.Sprintf("it is %d×%d in this file, and the description here is for %d×%d. %s", tm.Rows(), tm.Cols(), d.Rows(), d.Cols(), a.Note)
+			} else {
+				add(Warn, tm.ID, "size is %d×%d but %d×%d is expected", tm.Rows(), tm.Cols(), d.Rows(), d.Cols())
+				r.Issues[len(r.Issues)-1].Kind = ShapeMismatch
+			}
 			ok = false
 		}
 		if tm.Units != d.Units {

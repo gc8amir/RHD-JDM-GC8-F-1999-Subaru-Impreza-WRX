@@ -12,11 +12,13 @@ import (
 	"gc8tune/internal/tune"
 )
 
-// Real 188-map files have five PE delay cells where the known table has four.
-// Test the dimensions, independent of map count, filename or expert mode.
+// A table in a size nothing explains makes the whole tune look-only: here
+// six PE delay cells, where the known table has four and its second known
+// size five (second_size_test.go). Test the dimensions, independent of map
+// count, filename or expert mode.
 func TestUnverifiedTableLayoutIsViewOnly(t *testing.T) {
 	original := plainTune()
-	data := withMaps(t, withoutMap(t, original, "pe_delay"), mapBlock("pe_delay", "", "8, 7, 6, 5, 9"))
+	data := withMaps(t, withoutMap(t, original, "pe_delay"), mapBlock("pe_delay", "", "8, 7, 6, 5, 9, 4"))
 	sv, err := New(Config{DataDir: t.TempDir(), WatchDir: t.TempDir(), Token: "unit"})
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +28,7 @@ func TestUnverifiedTableLayoutIsViewOnly(t *testing.T) {
 	if err := s.loadTune("current", "same-shape.tune", data); err != nil {
 		t.Fatal(err)
 	}
-	assertUnknownLayout(t, s, data)
+	assertUnknownLayout(t, s, data, "pe_delay", "1×6", "1×4")
 	if err := s.loadTune("current", "known.tune", original); err != nil {
 		t.Fatal(err)
 	}
@@ -41,11 +43,16 @@ func TestUnverifiedTableLayoutIsViewOnly(t *testing.T) {
 	}
 }
 
-func assertUnknownLayout(t *testing.T, s *session, original []byte) {
+func assertUnknownLayout(t *testing.T, s *session, original []byte, names ...string) {
 	t.Helper()
 	why := s.current.ViewOnly
-	if !strings.Contains(why, "pe_delay") || !strings.Contains(why, "1×5") || !strings.Contains(why, "1×4") {
-		t.Fatalf("missing specific table-layout warning: %q", why)
+	if !strings.Contains(why, "unverified") {
+		t.Fatalf("missing table-layout warning: %q", why)
+	}
+	for _, n := range names {
+		if !strings.Contains(why, n) {
+			t.Fatalf("missing specific table-layout warning (%s): %q", n, why)
+		}
 	}
 	for _, m := range s.mapList() {
 		if m.ReadOnly == "" {
@@ -68,8 +75,44 @@ func assertUnknownLayout(t *testing.T, s *session, original []byte) {
 	}
 }
 
+// assertDelayTableKept checks a file that holds the PE delay table in its
+// second known size: the tune can be worked on, and that table is closed to
+// edits and is in the draft as it was read.
+func assertDelayTableKept(t *testing.T, s *session, name string, original []byte) {
+	t.Helper()
+	if s.current.ViewOnly != "" {
+		t.Errorf("%s is look-only: %s", name, s.current.ViewOnly)
+		return
+	}
+	m := s.draft.Map("pe_delay")
+	if m == nil || m.Rows() != 1 || m.Cols() != 5 || !strings.Contains(m.ReadOnly, "1×5") {
+		t.Errorf("%s: the delay table of the draft: %+v", name, m)
+		return
+	}
+	for _, expert := range []bool{false, true} {
+		if _, err := s.edit("pe_delay", []cellValue{{R: 0, C: 4, V: 3}}, false, expert, "kept"); err == nil || !strings.Contains(err.Error(), "cannot be edited") {
+			t.Errorf("%s: expert %v could reach the fifth PE delay cell: %v", name, expert, err)
+		}
+	}
+	open := 0
+	for _, mi := range s.mapList() {
+		if mi.ReadOnly == "" {
+			open++
+		}
+	}
+	if open == 0 {
+		t.Errorf("%s: no map of the tune can be edited", name)
+	}
+	if len(s.netChanges()) != 0 || !bytes.Equal(original, s.draft.Bytes()) {
+		t.Errorf("%s: the draft is not the file", name)
+	}
+}
+
 // Run against owner-provided original files locally. No original bytes are
-// included in the repository.
+// included in the repository. A file with the supported identity is expected
+// to be workable: with the PE delay table kept as it is where the file holds
+// five values, and as a whole where it holds four. A file that is look-only
+// fails the test with the table and the sizes the program names.
 func TestArchivedTableLayoutAccess(t *testing.T) {
 	dir := os.Getenv("GC8TUNE_REAL_TUNES")
 	if dir == "" {
@@ -79,7 +122,7 @@ func TestArchivedTableLayoutAccess(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no files under %s: %v", dir, err)
 	}
-	large, stable := 0, 0
+	five, four := 0, 0
 	for _, p := range files {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -96,19 +139,20 @@ func TestArchivedTableLayoutAccess(t *testing.T) {
 		if err := s.loadTune("current", filepath.Base(p), b); err != nil {
 			t.Fatal(err)
 		}
-		switch len(f.Maps) {
-		case 188:
-			large++
-			assertUnknownLayout(t, s, b)
-		case 183:
-			stable++
-			if s.current.ViewOnly != "" {
-				t.Errorf("183-map file %s: %s", filepath.Base(p), s.current.ViewOnly)
-			}
+		pd := f.Map("pe_delay")
+		switch {
+		case pd != nil && pd.Rows() == 1 && pd.Cols() == 5:
+			five++
+			assertDelayTableKept(t, s, filepath.Base(p), b)
+		case s.current.ViewOnly != "":
+			t.Errorf("%s (%d maps): %s", filepath.Base(p), len(f.Maps), s.current.ViewOnly)
+		default:
+			four++
 		}
+		t.Logf("%s: %d maps", filepath.Base(p), len(f.Maps))
 	}
-	if large+stable == 0 {
-		t.Fatal("no 183-map or 188-map AE481 tune with the supported identity")
+	if five+four == 0 {
+		t.Fatal("no AE481 tune with the supported identity")
 	}
-	t.Logf("checked access on %d larger layouts and %d 183-map layouts", large, stable)
+	t.Logf("checked access on %d file(s) with five PE delay values and %d without", five, four)
 }

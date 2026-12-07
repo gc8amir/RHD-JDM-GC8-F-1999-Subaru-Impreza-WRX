@@ -203,9 +203,12 @@ func TestCruiseAssignmentConcurrentInstall(t *testing.T) {
 	}
 }
 
+// The layout is one nothing explains: six PE delay values. (Five is the
+// table's second known size, and a file that holds five can be worked on:
+// second_size_test.go.)
 func TestCruiseCanRecordAnInstalledUnqualifiedLayoutWithoutAuthorizingAnEdit(t *testing.T) {
 	a := newApp(t)
-	file := withMaps(t, withoutMap(t, plainTune(), "pe_delay"), mapBlock("pe_delay", "", "7, 8, 9, 6, 5"))
+	file := withMaps(t, withoutMap(t, plainTune(), "pe_delay"), mapBlock("pe_delay", "", "7, 8, 9, 6, 5, 4"))
 	a.must("POST", "/api/tune?slot=current", file, nil)
 	var state cruiseStatus
 	a.must("GET", "/api/cruise/status", nil, &state)
