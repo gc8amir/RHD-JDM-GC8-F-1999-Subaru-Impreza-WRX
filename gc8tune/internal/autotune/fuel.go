@@ -194,10 +194,11 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		var lamM, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
 		if hasWB {
-			lamM, lamLo, lamHi, qualified = full.WidebandEvidence(delay)
+			var timeAssumed []bool
+			lamM, lamLo, lamHi, qualified, timeAssumed = full.WidebandAligned(delay)
 			lamM, qualified = logdata.Pick(lamM, rows), logdata.Pick(qualified, rows)
 			lamLo, lamHi = logdata.Pick(lamLo, rows), logdata.Pick(lamHi, rows)
-			wbAssumed = pickFlags(full.WidebandTimeAssumed(delay), rows)
+			wbAssumed = pickFlags(timeAssumed, rows)
 			wbLogs++
 		}
 		// The front oxygen sensor is checked for reading rich under load

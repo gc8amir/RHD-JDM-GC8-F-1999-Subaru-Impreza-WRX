@@ -178,10 +178,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		var lamW, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
 		if hasWB {
-			lamW, lamLo, lamHi, qualified = full.WidebandEvidence(delay)
+			var timeAssumed []bool
+			lamW, lamLo, lamHi, qualified, timeAssumed = full.WidebandAligned(delay)
 			lamW, qualified = logdata.Pick(lamW, rows), logdata.Pick(qualified, rows)
 			lamLo, lamHi = logdata.Pick(lamLo, rows), logdata.Pick(lamHi, rows)
-			wbAssumed = pickFlags(full.WidebandTimeAssumed(delay), rows)
+			wbAssumed = pickFlags(timeAssumed, rows)
 		}
 		// keep notes that a sample speaks against taking airflow out of
 		// the cells it lies on.

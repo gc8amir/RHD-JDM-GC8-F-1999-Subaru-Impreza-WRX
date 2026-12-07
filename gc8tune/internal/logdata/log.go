@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync/atomic"
 )
 
 // StandardBaro is the fixed standard sea-level pressure in kPa. The same
@@ -432,7 +433,16 @@ func ValidLambda(v float64) bool { return v >= 0.5 && v <= 1.6 }
 // Nor can a reading moved from a row whose time is an assumption, or onto
 // one (WidebandTimeAssumed).
 func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float64) {
-	value, lo, hi, qualified, _ = l.shifted(Lambda, delay)
+	value, lo, hi, qualified, _ = l.WidebandAligned(delay)
+	return
+}
+
+// WidebandAligned gives what WidebandEvidence and WidebandTimeAssumed give,
+// from one alignment of the readings. The fuelling check and the MAF
+// analysis need both; asked for each on its own, they aligned the readings
+// of every log twice (line 23be of WORKLOG.md).
+func (l *Log) WidebandAligned(delay float64) (value, lo, hi, qualified []float64, timeAssumed []bool) {
+	value, lo, hi, qualified, timeAssumed = l.shifted(Lambda, delay)
 	for i, v := range qualified {
 		if math.IsNaN(v) || !ValidLambda(lo[i]) || !ValidLambda(hi[i]) {
 			qualified[i] = math.NaN()
@@ -441,6 +451,14 @@ func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float6
 	}
 	return
 }
+
+// alignments counts the alignments of a channel's readings (shifted).
+var alignments atomic.Uint64
+
+// Alignments says how many times the readings of a channel have been
+// aligned since the program started, so that a test can tell how many
+// alignments an analysis makes.
+func Alignments() uint64 { return alignments.Load() }
 
 // WidebandTimeAssumed says, for each row, whether the wideband evidence of
 // WidebandEvidence rests on a time that is an assumption (TimeAssumed): the
@@ -496,6 +514,7 @@ func (l *Log) conflictingTimes(v []float64) []bool {
 }
 
 func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float64, untimed []bool) {
+	alignments.Add(1)
 	v := l.Get(key)
 	if v == nil {
 		return nil, nil, nil, nil, nil
