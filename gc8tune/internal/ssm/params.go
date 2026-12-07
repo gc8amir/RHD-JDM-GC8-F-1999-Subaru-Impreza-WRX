@@ -200,6 +200,43 @@ func (pl *Plan) Bytes() int { return len(pl.addrs) }
 // Requests is the number of sequential requests in one poll before retries.
 func (pl *Plan) Requests() int { return len(pl.ends) }
 
+// lineRate is what the diagnostic line carries at 4800 baud, ten bits to a
+// byte (a start bit, eight data bits and a stop bit): 480 bytes a second.
+const lineRate = 4800 / 10
+
+// LineBytes is the number of bytes one reading of the plan puts on the
+// diagnostic line when every request of it is written. A request is 7 bytes
+// and 3 for every address it names; its answer is 6 bytes and 1 for every
+// address. Both travel on the one wire. Not counted: a request lengthened
+// because an earlier answer may still be on its way (Client) costs 4 bytes
+// more for every value added, and a request to identify comes on top.
+func (pl *Plan) LineBytes() int {
+	n, first := 0, 0
+	for _, end := range pl.ends {
+		k := end - first
+		n += 7 + 3*k + 6 + k
+		first = end
+	}
+	return n
+}
+
+// MostPerSecond is the most readings a second the diagnostic line allows for
+// the plan, worked out from the bytes on it, not measured. polled is with
+// every reading asked for (LineBytes). continuous is with the ECU repeating
+// the answer to the one request of the plan by itself, so that only the
+// answer travels; it is 0 where the plan takes more than one request. The
+// time the ECU takes before it answers, and the time the adapter and the
+// computer take, are not counted: a rate measured on the car is lower.
+func (pl *Plan) MostPerSecond() (polled, continuous float64) {
+	if n := pl.LineBytes(); n > 0 {
+		polled = lineRate / float64(n)
+	}
+	if pl.Requests() == 1 && pl.Bytes() <= planMax {
+		continuous = lineRate / float64(pl.Bytes()+6)
+	}
+	return polled, continuous
+}
+
 // MaxPoll is the longest Poll can take on a port that works: every request
 // of the reading tried as often as allowed, and every try waiting out its
 // time. A Poll that is out for longer is not waiting for the ECU; it is

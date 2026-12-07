@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 12:26 UTC.
+Last updated: 2026-12-07, 12:38 UTC.
 
 ## Progress
 
-**About 59 % (estimate; 216 of 364 points).** The figure is points done out of points in the
+**About 60 % (estimate; 219 of 364 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -113,9 +113,9 @@ is worked out again; the change is noted under the table.
 | 23v. Codex's review of `b66b4e9`: the delay table of five values is shown under engine-speed bands it does not have; the exception for a second size is not limited to the documented one | 2 | open |
 | 23w. Codex's continuity probe: a reading that is missed on a connection that stays up is not marked in the recording, and a row across it reads as continuous | 2 | open |
 | 23x. Codex's pull requests 9 and 10 of the companion repository: the SHA-256 of every saved recording (`f410759`), and on top of it the ROM id, SSM id, selection and recorded values of every recording (`35ea5c8`). Review and take them | 2 | open |
-| 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | open; a guess. The evidence so far: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
+| 23y. The owner's request of 2026-12-07 (the goal given with `/goal`): look into the limit on how much the vendor's adapter logs at once, and improve the output where it can be. Explain the limit with evidence; show the bytes a selection costs and the readings a second to expect on the Live page | 3 | done with the commit of 2026-12-07, 12:38 UTC ("Commit by commit"): "Line limit" and the figure for the values ticked; the explanation is in the user guide ("How many values, how fast") and in the reply to the owner that follows this commit. The evidence: the archived recordings carry about ten answers of 47 bytes a second, which is about all a 4800 baud line carries |
 | 23z. Two of Codex's probes of the continuous read (`TestReviewStreamErrorWithLiveTraffic`): after a read error with a break the ECU ignores, the link is opened again by itself; a device removed at the first break of the trial is retired instead of held for Reconnect. Both fail the same way on `b66b4e9` | 2 | open |
-| **Total** | **364** | **216 done** |
+| **Total** | **364** | **219 done** |
 
 Changes to the plan:
 
@@ -394,8 +394,68 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 12:26 UTC. "ssm: a read is lengthened with other values
-the ECU offers; the line is checked first; another ECU ends the
+**2026-12-07, 12:38 UTC. "live: the line limit of the values read and of
+the values ticked"** (parent `d75be25`).
+- Why: the owner's request of 2026-12-07 (line 23y): look into the
+  limit on how much the vendor's adapter logs at once, and improve the
+  output where it can be. The limit is the line, not the adapter: 4800
+  baud, 480 bytes a second, shared by the requests and the answers. The
+  archived recordings made with the vendor's logger carry about ten
+  answers of 47 bytes a second, which is about all the line carries.
+  The page said only that more channels can lower the rate.
+- Change:
+    - `internal/ssm/params.go`: `Plan.LineBytes` (13 bytes a request
+      and 4 for every byte of values) and `Plan.MostPerSecond` (480
+      bytes a second over that; continuous: over the answer alone, 6
+      bytes and 1 a byte of values, and 0 for a plan of more than one
+      request).
+    - `internal/server`: the status of the link carries `lineLimit` for
+      the values being read; `GET /api/live/limit?ids=…` gives it for
+      any set of known values (`live_limit.go`), opens no port and
+      sends nothing.
+    - Page (`views/live.js`): "Line limit" under "Reading" while the
+      link is up; "Choose what to read" shows the figure for the values
+      ticked as they are ticked (only the answer to the latest change
+      is shown). Both say they are worked out, not measured. The help
+      under "Connecting through the projectLAMBDA Bluetooth tuner"
+      names the line speed and where the three figures are.
+- Tests:
+    - `TestTheLineLimitOfAPlan` (`internal/ssm/line_limit_test.go`): the
+      standard set is 17 bytes, 81 on the line, 5.9 and 20.9 a second
+      (the figures of the user guide); engine speed alone 21, 22.9 and
+      60; every value two requests and no continuous figure; and one
+      simulated reading of each of the three plans puts exactly
+      `LineBytes` on the line, counted at the port.
+    - `TestTheLineLimitIsGivenBeforeAndWhileReading`
+      (`internal/server/live_limit_test.go`): the figures before and
+      while reading; duplicate ids counted once; no id, empty ids and
+      an unknown id refused; no port opened. Without the status field
+      it fails ("line limit of the values being read: <nil>"; checked).
+    - Browser check with Chromium and the simulated car (a script
+      outside the repository): 11 of 11. "Line limit" reads "14
+      values, 17 bytes a scan in 1 request … at most 5.9 scans/s asked
+      one by one, or 20.9 with continuous reads"; the rate measured on
+      the simulated car was 5.4; unticking down to engine speed gives
+      22.9 and 60.0; nothing ticked, and every value (35 values, 36
+      bytes, 2 requests, 2.8 a second, no continuous figure); no line
+      limit once disconnected; no page errors.
+- Documents: `docs/user-guide.md`, new "How many values, how fast"; in
+  "What it reads" the old "about four or five complete readings" is
+  replaced by the limit of 5.9. `docs/safety-and-limits.md`, "The live
+  link": the figures are worked out and say so; working them out sends
+  nothing to the ECU.
+- Checks: `gofmt -l .` clean; `go vet ./...` clean; `go test ./...
+  -count=1` ok (the commit's gate).
+- Not done, and why: values read less often than others (fast and slow
+  groups, line 22g) would give the fast values more scans a second
+  when they are asked for; the coach is to choose the fewest values a
+  stage needs (line 23c). Both are open.
+- Next for Codex: nothing new to review beyond the arithmetic; your
+  14-channel figures (5.30 polled, 20.20 continuous on the simulator)
+  sit under the 5.9 and 20.9 worked out here.
+
+**2026-12-07, 12:26 UTC. `d75be25` "ssm: a read is lengthened with other
+values the ECU offers; the line is checked first; another ECU ends the
 link"** (parent `b66b4e9`).
 - Why: Codex's review of `e4c851a` (companion repository,
   `review/2026-12-07-e4c851a.md`; line 23u), with probes:
@@ -3119,6 +3179,25 @@ current tune's text exactly.
       for the owner (line 23y); the background run's fixes (23t-2 to
       23t-4); the missed poll (23w); the stream-failure probes (23z);
       Codex's pull requests 9 and 10 (23x); the layout findings (23v).
+
+18. **State on 2026-12-07, 12:38 UTC: the logging limit** (line 23y).
+    - The hand-off of `d75be25` to Codex is comment 7482091592 on
+      issue 1 of the companion repository.
+    - The limit on how much is logged at once is the line: 4800 baud,
+      480 bytes a second, requests and answers together. Every byte of
+      values costs 4 bytes on the line when it is asked for, and 1 when
+      the ECU repeats its answer by itself. The program now shows the
+      figure for the values read and for the values ticked.
+    - What would give more scans a second, in the order of what they
+      give: continuous reads (built, parked: the car has to show whether
+      the ECU and the adapter keep to them, and the owner has to rule on
+      the break); fewer values per stage (the coach, line 23c); fast and
+      slow groups when values are asked for (line 22g). A faster line
+      would take a request other than identify and read: not done.
+    - Next, in this order: the background run's fixes (23t-2 to 23t-4;
+      the review of them by the background run is in); the missed poll (23w); the
+      stream-failure probes (23z); Codex's pull requests 9 and 10
+      (23x); the layout findings (23v).
 
 ## Not verified
 

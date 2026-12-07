@@ -95,6 +95,7 @@ Short version:
 - An answer whose checksum is wrong is not taken as a reading. It is asked for again at once, up to two more times; bytes that do not belong to an answer are skipped.
 - What the live link remembers between runs (the port the ECU last answered on, and the values chosen for each ECU by its firmware id) is kept in `live-settings.json` in the data folder. It decides only which port is offered first and which values are read; nothing from the simulated car is kept.
 - The ROM id the ECU reports is compared with the tune that is open as the current tune, and a mismatch is shown. The comparison follows the open tune: a tune opened while the link is up, in place of another one or where none was open, is compared as soon as it is open.
+- "Line limit" on the Live card and the figure under "Choose what to read" are worked out from the bytes a scan puts on the 4800-baud line, and say that they are not measured. The rate measured is the one shown under "Reading". Working out the figure for the values ticked sends nothing to the ECU.
 
 **The local web page**
 

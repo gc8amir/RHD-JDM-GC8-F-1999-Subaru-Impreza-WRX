@@ -126,6 +126,22 @@ func paramView(p ssm.Param) liveParam {
 	return liveParam{ID: p.ID, Name: p.Name, Units: p.Units, Key: p.Key, Switch: p.Bit > 0, Core: p.Core, Unverified: p.Unverified}
 }
 
+// lineLimit is what the diagnostic line allows for a set of values, worked
+// out from the bytes one reading puts on it (ssm.Plan), not measured.
+type lineLimit struct {
+	Values         int     `json:"values"`
+	Bytes          int     `json:"bytes"`          // bytes of values in one reading
+	Requests       int     `json:"requests"`       // requests of one reading
+	LineBytes      int     `json:"lineBytes"`      // bytes on the line for one reading asked for
+	MostPolled     float64 `json:"mostPolled"`     // readings a second at most, each asked for
+	MostContinuous float64 `json:"mostContinuous"` // readings a second at most, the ECU repeating its answer; 0 for a set of more than one request
+}
+
+func limitOf(pl *ssm.Plan) *lineLimit {
+	polled, continuous := pl.MostPerSecond()
+	return &lineLimit{Values: len(pl.Params), Bytes: pl.Bytes(), Requests: pl.Requests(), LineBytes: pl.LineBytes(), MostPolled: polled, MostContinuous: continuous}
+}
+
 // omittedLiveParam explains the disposition of an explicitly requested channel.
 type omittedLiveParam struct {
 	ID     string `json:"id"`
@@ -171,6 +187,9 @@ type liveStatus struct {
 	LastRecording   *lastRecording `json:"lastRecording,omitempty"`
 	RequestsPerPoll int            `json:"requestsPerPoll,omitempty"` // planned read requests, before any retries
 	LastPollMS      float64        `json:"lastPollMs,omitempty"`      // elapsed time inside the last successful Poll
+	// LineLimit is what the line allows for the values being read: worked
+	// out, not measured (the page says so).
+	LineLimit *lineLimit `json:"lineLimit,omitempty"`
 }
 
 // lastRecording is the outcome of a recording.
@@ -673,6 +692,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		}
 		st.Restored = l.restored
 		st.RequestsPerPoll = plan.Requests()
+		st.LineLimit = limitOf(plan)
 		l.st, l.client, l.info, l.plan, l.wire, l.acquisition = st, client, info, plan, wire, source
 		l.cur = &linkInfo{req: req, romID: info.ROMID, params: ids}
 		l.interruptionError = ""

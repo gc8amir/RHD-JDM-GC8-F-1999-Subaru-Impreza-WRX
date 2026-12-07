@@ -291,6 +291,7 @@ export default {
         on ? h('dl', { class: 'kv small' },
           h('dt', { text: 'ECU firmware id' }), h('dd', null, h('code', { text: s.romId || '–' }), ' ', s.romCheck === 'match' ? h('span', { class: 'status' }, icon('ok'), s.romNote) : s.romCheck === 'mismatch' ? h('span', { class: 'status' }, icon('danger'), s.romNote) : h('span', { class: 'muted', text: s.romNote || '' })),
           h('dt', { text: 'Reading' }), h('dd', { id: 'live-rate', text: rateText(s) }),
+          s.lineLimit ? [h('dt', { text: 'Line limit' }), h('dd', { id: 'live-limit', text: limitText(s.lineLimit) })] : null,
           s.restored ? [h('dt', { text: 'Link lost and back' }), h('dd', { text: `${plural(s.restored, 'time')} since Connect` })] : null) : null,
         on || s.state === 'connecting' ? scanAge : null,
         on && s.acquisitionMode ? h('p', { class: 'small', text: ({ polling: 'Polling.', qualifying: 'Qualifying continuous reads.', continuous: 'Continuous reads.' }[s.acquisitionMode] || '') + (s.acquisitionNote ? ' ' + s.acquisitionNote : '') }) : null,
@@ -303,7 +304,7 @@ export default {
             h('li', { text: 'Close projectLAMBDA first. Only one program can hold the port at a time; flashing and live tuning stay in projectLAMBDA.' }),
             h('li', { text: 'Choose the port above and connect.' })),
           h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. With "Try continuous reads" on, the read request asks the ECU to repeat its answer, and a serial break, a signal on the line that carries no data, ends that. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
-          h('p', { class: 'small muted', text: 'The reading rate depends on the channels you select. After connecting, check the measured readings per second shown above.' }),
+          h('p', { class: 'small muted', text: 'The reading rate depends on the values you choose. The line to the ECU runs at 4800 baud, about 480 bytes a second, shared by the requests and the answers. After connecting, "Line limit" above shows the most it allows for the values being read, "Choose what to read" shows it for the values you tick, and "Reading" shows the measured rate.' }),
           h('p', { class: 'small muted', text: 'The diagnostic knock signal and front A/F reading are displayed for inspection. Their interpretation on this ECU is unverified, so recordings cannot supply feedback knock retard or calibrated wideband lambda. A vendor log can supply identified feedback retard and a separately verified controller can supply measured lambda.' }))]);
     }
 
@@ -315,15 +316,38 @@ export default {
       return `${plural((s.params || []).length, 'value')} at ${fmtSig(sample?.rate ?? s.rate ?? 0, 2)} scans/s${requests}${elapsed} · ${(sample?.n ?? s.polls ?? 0).toLocaleString('en-US')} scans, ${plural(s.errors || 0, 'missed scan')}`;
     }
 
+    // limitText says what the 4800-baud line allows for a set of values. The
+    // program works it out from the bytes a reading puts on the line
+    // (ssm.Plan.MostPerSecond); it is not measured.
+    function limitText(l) {
+      const continuous = l.mostContinuous > 0 ? `, or ${l.mostContinuous.toFixed(1)} with continuous reads` : '; continuous reads need values that fit one request';
+      return `${plural(l.values, 'value')}, ${plural(l.bytes, 'byte')} a scan in ${plural(l.requests, 'request')}. The 4800-baud line allows at most ${l.mostPolled.toFixed(1)} scans/s asked one by one${continuous}. Worked out from the bytes on the line, not measured: the ECU, the tuner and the computer take time too.`;
+    }
+
     function chooser(s) {
       const reading = new Set((s.params || []).map((p) => p.id));
       const chosen = new Set(reading);
       const avail = (s.available || []).filter((p) => mem.unverified || !p.unverified || reading.has(p.id));
+      // The line limit of the values ticked, asked for as the ticks change;
+      // only the answer to the latest change is shown.
+      const limitLine = h('p', { class: 'small muted', id: 'live-limit-ticked', role: 'status', style: { marginTop: '8px' }, text: s.lineLimit ? 'Ticked: ' + limitText(s.lineLimit) : '' });
+      let limitAsk = 0;
+      const showLimit = async () => {
+        const ask = ++limitAsk;
+        if (!chosen.size) { limitLine.textContent = 'Ticked: nothing.'; return; }
+        try {
+          const l = await api.get('/api/live/limit?ids=' + encodeURIComponent([...chosen].join(',')));
+          if (ask === limitAsk) limitLine.textContent = 'Ticked: ' + limitText(l);
+        } catch (e) {
+          if (ask === limitAsk) limitLine.textContent = '';
+        }
+      };
       return h('details', { class: 'acc', style: { marginTop: '10px' } },
         h('summary', null, h('b', { text: 'Choose what to read' }), h('span', { class: 'muted small', text: `${reading.size} of ${avail.length} shown. More channels can lower the reading rate.${s.sim ? '' : ' The choice is remembered for this ECU (by its firmware id).'}` })),
         h('div', { class: 'opts' }, avail.map((p) => h('label', { class: 'check small' },
-          h('input', { type: 'checkbox', checked: reading.has(p.id), on: { change: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); } } }),
+          h('input', { type: 'checkbox', checked: reading.has(p.id), on: { change: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); showLimit(); } } }),
           h('span', null, p.name, p.units ? h('span', { class: 'muted', text: ' ' + p.units }) : null, p.unverified ? h('span', { class: 'muted', text: ' (unconfirmed)' }) : null)))),
+        limitLine,
         h('div', { class: 'row', style: { marginTop: '8px' } },
           h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } mem.params = [...chosen]; connect('selected'); } } }),
           h('button', { class: 'quiet', disabled: busy || s.profile === 'all-supported',
