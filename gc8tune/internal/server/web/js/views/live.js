@@ -422,7 +422,7 @@ export default {
         !up && mem.continuous ? h('p', { class: 'small muted',
           text: 'The simulated car supports this test. For a parked physical check, start gc8tune with -continuous-port followed by the exact port name. Choose channels that fit in one request.' }) : null,
         (up ? s.profile : mem.profile) === 'all-supported' ? h('p', { class: 'small muted',
-          text: 'Includes every standard channel this app defines and the ECU advertises. Tuning analyses still require verified measurements.' }) : null,
+          text: 'Includes every standard channel this app defines and the ECU advertised when the link started. Tuning analyses still require verified measurements.' }) : null,
         !up && lastNote ? h('div', { class: 'notice', role: 'status', style: { marginTop: '10px' } }, icon('info'), h('div', { text: lastNote })) : null,
         settingsNote ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: settingsNote })) : null,
         up ? null : findResult(),
@@ -472,6 +472,10 @@ export default {
 
     function chooser(s) {
       const reading = new Set((s.params || []).map((p) => p.id));
+      // A link that reads every value the ECU offered when it started does
+      // not read what the ECU offers only since it came back (s.notRead):
+      // then "Read all" connects again to read it.
+      const readsAll = s.profile === 'all-supported' && !(s.notRead || []).length;
       const chosen = new Set(reading);
       const avail = (s.available || []).filter((p) => mem.unverified || !p.unverified || reading.has(p.id));
       // The line limit of the values ticked, asked for as the ticks change;
@@ -511,8 +515,8 @@ export default {
         limitLine,
         h('div', { class: 'row', style: { marginTop: '8px' } },
           h('button', { text: 'Read these', on: { click: () => { if (!chosen.size) { app.toast('info', 'Tick at least one value.'); return; } mem.params = [...chosen]; connect('selected'); } } }),
-          h('button', { class: 'quiet', disabled: busy || s.profile === 'all-supported',
-            text: s.profile === 'all-supported' ? 'Reading all ECU-advertised standard channels' :
+          h('button', { class: 'quiet', disabled: busy || readsAll,
+            text: readsAll ? 'Reading all ECU-advertised standard channels' :
               s.recording ? 'End recording and read all ECU-advertised standard channels' : 'Read all ECU-advertised standard channels',
             on: { click: () => connect('all-supported') } }),
           h('button', { class: 'quiet', text: 'Back to the standard set', on: { click: () => { mem.params = null; connect('standard', { forget: true }); } } })));

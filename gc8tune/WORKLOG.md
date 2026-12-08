@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-07, 23:42 UTC.
+Last updated: 2026-12-08, 00:07 UTC.
 
 ## Progress
 
-**About 64 % (estimate; 302 of 474 points).** The figure is points done out of points in the
+**About 64 % (estimate; 304 of 474 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -165,11 +165,11 @@ is worked out again; the change is noted under the table.
 | 23bo. Codex's review of 22:05 UTC (issue 26): a link came up on COM7 while Windows could not be asked which device each port belongs to. A window that had COM7 listed as A's asks for other values on it and sends A, after A has moved to COM9 and B has COM7; since line 23bj such a request dropped A, and B was opened and recorded in a new drive. Wanted: no opening of B from that request; with A throughout, the new drive A's only; with the link off, B chosen and **Connect** still read B | 2 | done with the commit of 2026-12-07, 22:26 UTC ("Commit by commit") |
 | 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | done with the commit of 2026-12-07, 22:34 UTC ("Commit by commit") |
 | 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | open |
-| 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | open |
+| 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | done with the commit of 2026-12-08, 00:07 UTC ("Commit by commit") |
 | 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | done with the commit of 2026-12-07, 23:42 UTC ("Commit by commit") |
 | 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | open |
 | 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | open |
-| **Total** | **474** | **302 done** |
+| **Total** | **474** | **304 done** |
 
 Changes to the plan:
 
@@ -550,6 +550,8 @@ Changes to the plan:
   replaces the rule of line 23bo: on a link of which nothing was known
   when it came up, the device a request names no longer counts; such a
   request is refused, and the link goes on.
+- 2026-12-08, 00:07 UTC. With line 23br done, 304 of 474 points are done:
+  64 %.
 
 ## Commit by commit
 
@@ -559,7 +561,59 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-07, 23:42 UTC. "server: a link whose device is not known reads no other adapter, by
+**2026-12-08, 00:07 UTC. "server, page: a link reading every value the ECU offered names what the
+ECU offers since it came back (Codex's receipt of 22:39 UTC on issue 7, line 23br)"** (parent `89b8a96`).
+- Why: line 23br, from Codex's receipt of 22:39 UTC (issue 7, on
+  `8c33833`). A drive was started with **All ECU-advertised standard
+  channels** while the ECU offered the engine speed only. The link was
+  lost and came back to the same ECU, which now offered the MAF sensor
+  voltage as well. The link rightly went on with the engine speed only,
+  into the same drive; but both Live windows said "Reading all
+  ECU-advertised standard channels" and kept that button switched off:
+  nothing said that a value the ECU offered was not read, and nothing
+  read it.
+- What changed: `internal/server/live.go`: the status of a link with that
+  profile lists the values the ECU that answered last offers and the link
+  does not read (`notRead`), and the card says which, why (not offered
+  when the link started; a link that comes back reads what it read
+  before, so that a recording keeps its columns) and that **Read all
+  ECU-advertised standard channels** connects again and reads them, a
+  running recording ended and saved first (`notReadOf` and
+  `offeredNotRead` in `live_settings.go`). `web/js/views/live.js`: that
+  button is switched off, and says "Reading all ECU-advertised standard
+  channels", only while the ECU offers nothing the link does not read;
+  the note under the profile says the ECU advertised the values "when
+  the link started".
+- Documents: user guide (what that profile reads: what the ECU
+  advertises when the link starts; **Reconnect by itself**: a value the
+  ECU offers only since then, on such a link, the card and the button).
+- Tests: `live_read_all_test.go`, Codex's case on the simulated bench:
+  back to an ECU that offers the voltage, the status and the card name it;
+  back to one that does not, nothing; back to one that does again, named
+  again; **Connect** with the profile then reads both, and the drive saved
+  before it has the engine speed only; values chosen by name are not named
+  as not read. `page_read_all_test.go` (node, the view mounted with fake
+  elements): the button in four states (every value offered read; the
+  voltage offered since; the same while a recording runs; another profile)
+  and what it sends. Both fail on the parent: the server test (with only
+  the status field declared there, so that it builds) where the ECU offers
+  the voltage, both times; the page test in 7 of its checks.
+- Mutations: 7 of 7 caught in the server, besides a no-change baseline
+  that passed: the values not read never listed; the note left out; both
+  given on every profile; every offered value listed, or none; the note's
+  number words swapped; the note without how to read them. 5 of 5 caught
+  on the page (run on a copy of the tree), besides a baseline: what is not
+  read ignored, the button switched off or labelled as before, the
+  profile's note as before, and the button switched off on any profile.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: no hardware and no browser run; the page test mounts the
+  view in node with fake elements.
+- Next for Codex: please replay your receipt's case on this commit, in
+  both windows. Next here: line 23bn and 23bt (both on wideband readings
+  set against the ECU's rows), then 23bu (your PR 31), 23bh (PR 28) and
+  23bq (PR 29).
+
+**2026-12-07, 23:42 UTC. `89b8a96` "server: a link whose device is not known reads no other adapter, by
 itself or for other values (Codex's review of 22:33 UTC on issue 26 and its PR 30, line 23bs)"** (parent `f2cd65b`).
 - Why: line 23bs, from Codex's review of 22:33 UTC (issue 26) and its
   PR 30 in the companion repository, made on `f9bd586`. On a link that

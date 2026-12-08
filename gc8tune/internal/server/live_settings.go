@@ -276,6 +276,29 @@ func offeredNow(ids []string, offered []ssm.Param) string {
 	return fmt.Sprintf(" The ECU offers %s now: connect again to read %s.", names(now), plural3(len(now), "it", "them"))
 }
 
+// notReadOf lists the ids of the values the ECU offers (offered) that a
+// link does not read (read), in the order the ECU's list has them.
+func notReadOf(read, offered []ssm.Param) []string {
+	var out []string
+	for _, p := range offered {
+		if !offeredBy(read, p.ID) {
+			out = append(out, p.ID)
+		}
+	}
+	return out
+}
+
+// offeredNotRead says which values the ECU that answered last offers and
+// a link reading every value offered when it started does not read (ids),
+// and how to read them; "" where there are none.
+func offeredNotRead(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The ECU offers %s now, which this link does not read: %s not offered when this link started, and a link that comes back reads what it read before, so that a recording keeps its columns. \"Read all ECU-advertised standard channels\" connects again and reads %s; a running recording is ended and saved first.",
+		names(ids), plural3(len(ids), "it was", "they were"), plural3(len(ids), "it", "them"))
+}
+
 func paramIDs(params []ssm.Param) []string {
 	ids := make([]string, len(params))
 	for i, p := range params {

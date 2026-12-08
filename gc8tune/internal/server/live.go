@@ -247,6 +247,11 @@ type liveStatus struct {
 	// ProfileNote says where the values being read came from, when they
 	// were not the ones asked for or the standard set.
 	ProfileNote string `json:"profileNote,omitempty"`
+	// NotRead lists, for a link that reads every standard value the ECU
+	// offered when it started (the profile "all-supported"), the values
+	// the ECU that answered last offers and the link does not read: a link
+	// that comes back reads what it read before (see notReadOf).
+	NotRead []string `json:"notRead,omitempty"`
 	// LastRecording says what became of the recording that ended last,
 	// however it ended: by "Stop", with the link, or with a fault on it.
 	LastRecording   *lastRecording `json:"lastRecording,omitempty"`
@@ -1028,6 +1033,18 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		offered := ssm.Available(info, req.Unverified)
 		st.Omitted = omittedNow(link.omitted, offered)
 		st.ProfileNote += offeredNow(link.leftOut, offered)
+		// A link that reads every value the ECU offered when it started
+		// goes on with those when it comes back to an ECU that offers
+		// more, so that a recording keeps its columns; the card names what
+		// it does not read (Codex's receipt of 22:39 UTC on issue 7: both
+		// windows said that every value was read, and offered no way to
+		// read the one the ECU offered since).
+		if req.Profile == allSupportedProfile {
+			st.NotRead = notReadOf(chosen, offered)
+			if note := offeredNotRead(st.NotRead); note != "" {
+				st.ProfileNote = strings.TrimSpace(st.ProfileNote + " " + note)
+			}
+		}
 		source := newAcquisition(client, plan, req.Continuous)
 		st.AcquisitionMode, st.AcquisitionNote = source.mode, source.note
 		wire := newWireLock()
