@@ -274,6 +274,39 @@ func prepare(l *logdata.Log, tpsRate, airRate float64) *prepared {
 	return p
 }
 
+// standFor returns how long each row of l stands for in an analysis that
+// reads only the rows for which read says so: what prepare gives on the log
+// without the others. A row that is not read stands for nothing, and its
+// time goes with the row read before it, within the limits prepare sets. A
+// pause anywhere between two rows read is a pause before the second, as
+// where rows are set aside (logdata.Log.EngineRows). This keeps what "What
+// the analyses assume" in docs/safety-and-limits.md says of a row with an
+// empty field: how long something lasted is judged from the rows that are
+// left (line 23cj).
+func standFor(l *logdata.Log, read func(i int) bool) []float64 {
+	out := make([]float64, l.Len())
+	left := &logdata.Log{}
+	var rows []int
+	pause := false
+	for i := range out {
+		if l.Gap != nil && l.Gap[i] {
+			pause = true
+		}
+		if !read(i) {
+			continue
+		}
+		left.Time = append(left.Time, l.Time[i])
+		left.Gap = append(left.Gap, pause && len(rows) > 0)
+		rows = append(rows, i)
+		pause = false
+	}
+	pr := prepare(left, 1e9, 1e9)
+	for k, i := range rows {
+		out[i] = pr.dt[k]
+	}
+	return out
+}
+
 // pickFlags is logdata.Pick for flags: v at the rows given, or v itself
 // where either is nil.
 func pickFlags(v []bool, rows []int) []bool {

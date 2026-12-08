@@ -201,6 +201,11 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		sourceRows := controller.inspect(cal, fuelObservations(full, l, rows, delay), l, pr, pe, modeKnown, edge, opt, delay, logN, seen, restsOn(aligned, rows))
 		leanRun, oddRun := 0.0, 0.0
 		peRun, wasPE := 0.0, false // how long the engine has been in power mode under load
+		// How long each row stands for. A row without engine speed or load
+		// is not read below: its time goes with the row read before it, as
+		// on the log without it (line 23cj). last is the row read before.
+		dts := standFor(l, func(i int) bool { return !nan(at(rpm, i), at(load, i)) })
+		last := -1
 		protect := newProtectionSignals(cal, l)
 		front := stockFrontVoltage(cal, l)
 		opportunities := mixtureOpportunity(full, rows, delay)
@@ -266,7 +271,9 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 				p.Samples.reject("engine not running or no reading")
 				continue
 			}
-			dt := pr.dt[i]
+			dt := dts[i]
+			before := last
+			last = i
 			// tell passes a sample that counts as lean on to the listener:
 			// by is how far lean the wideband read, in percent, or the
 			// voltage of the front sensor.
@@ -322,8 +329,8 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			untimed := pr.assumed(i) || (source.assumed && !full.TimeEstimated) || (wbAssumed != nil && wbAssumed[i])
 			onEdge := edge[i]
 			if known && inPE && highLoad {
-				if wasPE && i > 0 {
-					peRun += pr.dt[i-1]
+				if wasPE && before >= 0 {
+					peRun += dts[before]
 				}
 				wasPE = true
 			} else {
