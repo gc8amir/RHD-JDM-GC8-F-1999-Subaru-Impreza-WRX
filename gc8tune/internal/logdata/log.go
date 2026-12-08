@@ -437,7 +437,7 @@ const Bridge = 0.5
 // assumption (TimeAssumed): when that reading was taken, against the row's
 // moment, is not known. With none, a row keeps its own reading.
 func (l *Log) Shifted(key string, delay float64) []float64 {
-	val, _, _, _, _ := l.shifted(key, delay)
+	val, _, _, _, _, _, _ := l.shifted(key, delay, false)
 	return val
 }
 
@@ -461,7 +461,7 @@ func (l *Log) Shifted(key string, delay float64) []float64 {
 // 1/16 s apart, with a delay of 0.25 s, leave every other reading of the
 // first 0.25 s of the faster part out of every range).
 func (l *Log) ShiftedRange(key string, delay float64) (lo, hi []float64) {
-	_, lo, hi, _, _ = l.shifted(key, delay)
+	_, lo, hi, _, _, _, _ = l.shifted(key, delay, false)
 	return lo, hi
 }
 
@@ -484,14 +484,68 @@ func (l *Log) WidebandEvidence(delay float64) (value, lo, hi, qualified []float6
 // analysis need both; asked for each on its own, they aligned the readings
 // of every log twice (line 23be of WORKLOG.md).
 func (l *Log) WidebandAligned(delay float64) (value, lo, hi, qualified []float64, timeAssumed []bool) {
-	value, lo, hi, qualified, timeAssumed = l.shifted(Lambda, delay)
+	value, lo, hi, qualified, timeAssumed, _, _ = l.shifted(Lambda, delay, false)
+	qualifyWideband(value, lo, hi, qualified)
+	return
+}
+
+// qualifyWideband leaves a row's value and qualified reading empty where
+// the readings around its moment are not all in the range a correction can
+// be sized from (ValidLambda).
+func qualifyWideband(value, lo, hi, qualified []float64) {
 	for i, v := range qualified {
 		if math.IsNaN(v) || !ValidLambda(lo[i]) || !ValidLambda(hi[i]) {
 			qualified[i] = math.NaN()
 			value[i] = math.NaN()
 		}
 	}
-	return
+}
+
+// WidebandAlignment is what WidebandAligned gives, from one alignment of
+// the readings, with what the wideband evidence of each row rests on
+// (RestsOn).
+type WidebandAlignment struct {
+	Value, Lo, Hi, Qualified []float64
+	TimeAssumed              []bool
+	// before and after hold, for each row, the first row of the group of
+	// readings (rows that share their time, or shared it in the file before
+	// a coarse clock was spread) that its evidence rests on: the reading at
+	// its moment or the nearest one before it, and the nearest one after
+	// it; -1 where none counts (shifted). time is the log's Time.
+	before, after []int32
+	time          []float64
+}
+
+// WidebandAlignment aligns the wideband readings once, as WidebandAligned
+// does, and keeps for each row which readings its evidence rests on. The
+// fuelling check and the MAF analysis need that to tell a reading a row is
+// judged by from one that only lies next to it (line 23ce of WORKLOG.md).
+func (l *Log) WidebandAlignment(delay float64) WidebandAlignment {
+	var a WidebandAlignment
+	a.Value, a.Lo, a.Hi, a.Qualified, a.TimeAssumed, a.before, a.after = l.shifted(Lambda, delay, true)
+	a.time = l.Time
+	qualifyWideband(a.Value, a.Lo, a.Hi, a.Qualified)
+	return a
+}
+
+// RestsOn says whether the wideband evidence of row i (its Value, Lo, Hi,
+// Qualified and TimeAssumed) rests on the readings of observation e, which
+// WidebandObservations made from the same log and placed next to row i:
+// whether they are the readings at the row's moment, moved by the delay, or
+// the nearest before it or the nearest after it that count (ShiftedRange),
+// with those of the rows that share their time. Readings that are none of
+// these change nothing for the row's evidence (user guide, "Which logs
+// work": "Only the readings a row is judged by count for this"). An instant
+// is told by its time, that of the first row of its group (e.Time): a row's
+// evidence rests only on readings between the same two breaks in the
+// recording (Gap), and there the time never goes back, so that no two
+// groups share one.
+func (a WidebandAlignment) RestsOn(i int, e WidebandObservation) bool {
+	if i < 0 || i >= len(a.before) {
+		return false
+	}
+	at := func(r int32) bool { return r >= 0 && int(r) < len(a.time) && a.time[r] == e.Time }
+	return at(a.before[i]) || at(a.after[i])
 }
 
 // alignments counts the alignments of a channel's readings (shifted).
@@ -515,7 +569,7 @@ func Alignments() uint64 { return alignments.Load() }
 // ShiftedRange): a reading of such a row further away changes nothing for
 // the row. Nil when no row's time is an assumption.
 func (l *Log) WidebandTimeAssumed(delay float64) []bool {
-	_, _, _, _, untimed := l.shifted(Lambda, delay)
+	_, _, _, _, untimed, _, _ := l.shifted(Lambda, delay, false)
 	return untimed
 }
 
@@ -555,13 +609,27 @@ func (l *Log) conflictingTimes(v []float64) []bool {
 	return conflict
 }
 
-func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float64, untimed []bool) {
+// shifted aligns the readings of a channel to each row's moment moved by
+// delay: what Shifted, ShiftedRange, WidebandAligned and WidebandTimeAssumed
+// give. With rests, before and after give for each row the first row of the
+// group of the readings its evidence rests on, as useA and useB below choose
+// them: the reading at its moment or the nearest one before it, and the
+// nearest one after it; -1 where none counts. A row index fits an int32:
+// each row is a line of the file, and the program reads no log larger than
+// 128 MB (server/logs.go).
+func (l *Log) shifted(key string, delay float64, rests bool) (val, lo, hi, qualified []float64, untimed []bool, before, after []int32) {
 	alignments.Add(1)
 	v := l.Get(key)
 	if v == nil {
-		return nil, nil, nil, nil, nil
+		return nil, nil, nil, nil, nil, nil, nil
 	}
 	n := len(v)
+	if rests {
+		before, after = make([]int32, n), make([]int32, n)
+		for i := range before {
+			before[i], after[i] = -1, -1
+		}
+	}
 	// assumed says whether the time of row k is an assumption.
 	assumed := func(k int) bool { return k >= 0 && k < len(l.TimeAssumed) && l.TimeAssumed[k] }
 	if slices.Contains(l.TimeAssumed, true) {
@@ -658,6 +726,9 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 			// of the rows that share its time.
 			g := grp[i]
 			val[i], lo[i], hi[i] = v[i], gLo[g], gHi[g]
+			if rests {
+				before[i] = int32(g)
+			}
 			if agrees(i) {
 				qualified[i] = v[i]
 			}
@@ -713,6 +784,14 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 		exact := a >= 0 && l.Time[a] >= t
 		useA := a >= 0 && (exact || nearA || t-l.Time[a] <= Bridge)
 		useB := !exact && b >= 0 && (nearB || l.Time[b]-t <= Bridge)
+		if rests {
+			if useA {
+				before[i] = int32(grp[a])
+			}
+			if useB {
+				after[i] = int32(grp[b])
+			}
+		}
 		// A reading moved onto a row whose time is an assumption, or taken
 		// from one, is not known to belong to this row's moment: it sizes
 		// and qualifies nothing. What it read still counts in the range. A
@@ -761,7 +840,7 @@ func (l *Log) shifted(key string, delay float64) (val, lo, hi, qualified []float
 			val[i] = v[a] + f*(v[b]-v[a])
 		}
 	}
-	return val, lo, hi, qualified, untimed
+	return val, lo, hi, qualified, untimed, before, after
 }
 
 // derive fills in channels that can be computed from the ones present. Each

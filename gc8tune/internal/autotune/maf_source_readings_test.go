@@ -106,8 +106,8 @@ type mafReadingsPull struct {
 // MAF point 20 that the controller reads at lambda 1.000, broken by pulls.
 // edits change the poll of a tick, lines replace what the controller wrote
 // at a tick, and untimed gives, for a tick, the first of its lines whose
-// time is an assumption (Row time provenance 1): that line and those after
-// it.
+// time is an assumption (Row time provenance mark, 1 where it is empty):
+// that line and those after it.
 type mafReadingsPlan struct {
 	secs    float64
 	delay   float64
@@ -115,6 +115,7 @@ type mafReadingsPlan struct {
 	edits   map[int]func(p *mafReadingsPoll)
 	lines   map[int][]string
 	untimed map[int]int
+	mark    string
 }
 
 func (pl mafReadingsPlan) log(t *testing.T, cal *model.Cal) *logdata.Log {
@@ -153,9 +154,13 @@ func (pl mafReadingsPlan) log(t *testing.T, cal *model.Cal) *logdata.Log {
 		},
 	}
 	if pl.untimed != nil {
+		mark := pl.mark
+		if mark == "" {
+			mark = "1"
+		}
 		d.provenance = func(tick, line int) string {
 			if first, ok := pl.untimed[tick]; ok && line >= first {
-				return "1"
+				return mark
 			}
 			return "0"
 		}

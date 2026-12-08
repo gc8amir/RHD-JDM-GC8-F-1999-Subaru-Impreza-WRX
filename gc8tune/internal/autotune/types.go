@@ -287,6 +287,23 @@ func pickFlags(v []bool, rows []int) []bool {
 	return out
 }
 
+// restsOn says whether the wideband evidence of engine row k rests on the
+// readings of observation e (logdata.WidebandAlignment.RestsOn). rows maps
+// the engine rows to the rows of the log the alignment and the observations
+// were made from (nil: the same rows). Without an alignment, the evidence
+// of no row rests on any reading.
+func restsOn(a logdata.WidebandAlignment, rows []int) func(int, logdata.WidebandObservation) bool {
+	return func(k int, e logdata.WidebandObservation) bool {
+		if rows != nil {
+			if k < 0 || k >= len(rows) {
+				return false
+			}
+			k = rows[k]
+		}
+		return a.RestsOn(k, e)
+	}
+}
+
 // leanFor begins a finding on lean wideband readings: for how long they
 // lasted where their time was read from the log (secs), and on how many
 // readings it was an assumption (untimed), the row's own time or that of a

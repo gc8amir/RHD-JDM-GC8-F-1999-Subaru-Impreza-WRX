@@ -127,7 +127,11 @@ func fuelObservations(full, engine *logdata.Log, original []int, delay float64) 
 // inspect compares each distinct controller instant once. The interpolation
 // used for calibration remains on the engine clock and cannot create a source
 // observation. A source-only observation can hold its assigned ECU row.
-func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandObservation, l *logdata.Log, pr *prepared, pe, known, edge []bool, opt FuelOptions, delay float64, logN int, seen func(mark)) []fuelSourceRow {
+//
+// rests says whether the wideband evidence of a row rests on a reading
+// (restsOn): only then can the reading's time or its disagreement set that
+// row's evidence aside.
+func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandObservation, l *logdata.Log, pr *prepared, pe, known, edge []bool, opt FuelOptions, delay float64, logN int, seen func(mark), rests func(int, logdata.WidebandObservation) bool) []fuelSourceRow {
 	if len(events) == 0 {
 		return nil
 	}
@@ -258,7 +262,15 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 			}
 			continue
 		}
+		// Only a row whose evidence rests on the reading is judged by it:
+		// a reading between two polls that each have one at their moment
+		// changes nothing for them, whatever its time or value (user guide,
+		// "Which logs work": "Only the readings a row is judged by count
+		// for this"; line 23ce).
 		for k := e.FirstRow; k <= e.LastRow; k++ {
+			if !rests(k, e) {
+				continue
+			}
 			rows[k].conflict = rows[k].conflict || e.Conflict || !logdata.ValidLambda(e.Lo) || !logdata.ValidLambda(e.Hi)
 			rows[k].assumed = rows[k].assumed || e.Assumed
 		}

@@ -189,13 +189,14 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		// Warning counts below come from the underlying controller instants.
 		var lamW, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
+		var aligned logdata.WidebandAlignment
 		if hasWB {
-			var timeAssumed []bool
-			lamW, lamLo, lamHi, qualified, timeAssumed = full.WidebandAligned(delay)
-			lamW, qualified = logdata.Pick(lamW, rows), logdata.Pick(qualified, rows)
-			lamLo, lamHi = logdata.Pick(lamLo, rows), logdata.Pick(lamHi, rows)
-			wbAssumed = pickFlags(timeAssumed, rows)
+			aligned = full.WidebandAlignment(delay)
+			lamW, qualified = logdata.Pick(aligned.Value, rows), logdata.Pick(aligned.Qualified, rows)
+			lamLo, lamHi = logdata.Pick(aligned.Lo, rows), logdata.Pick(aligned.Hi, rows)
+			wbAssumed = pickFlags(aligned.TimeAssumed, rows)
 		}
+		rests := restsOn(aligned, rows)
 		// keep notes that a sample speaks against taking airflow out of
 		// the cells it lies on.
 		keep := func(what []float64, pos grid.Position) {
@@ -358,8 +359,13 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					}
 					continue
 				}
+				// Only a row whose evidence rests on the reading is judged
+				// by it: a reading between two polls that each have one at
+				// their moment changes nothing for them, whatever its time
+				// or value (user guide, "Which logs work": "Only the
+				// readings a row is judged by count for this"; line 23ce).
 				for k := e.FirstRow; k <= e.LastRow; k++ {
-					if e.Conflict || e.Assumed || !logdata.ValidLambda(e.Lo) || !logdata.ValidLambda(e.Hi) {
+					if (e.Conflict || e.Assumed || !logdata.ValidLambda(e.Lo) || !logdata.ValidLambda(e.Hi)) && rests(k, e) {
 						qualified[k], lamW[k] = math.NaN(), math.NaN()
 					}
 				}
@@ -404,13 +410,13 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						// it as logged, against the logged command: a
 						// reading lean only once the long-term trim is
 						// taken out holds nothing there (line 23bw).
-						// Suppress sizing as well if the ECU context is
-						// ambiguous.
+						// Where the reading says different things against
+						// the polls, it sizes nothing by itself, but the
+						// readings a poll's sample rests on size it
+						// whatever else is said of them (user guide, "MAF
+						// sensor calibration"): its points are held below.
 						if !compatible || protect.adverse(k, qualified[k]) == "" {
 							qualified[k] = math.NaN()
-							if !compatible {
-								lamW[k] = math.NaN()
-							}
 						}
 						if !compatible || !samePosition {
 							pos, ok := place(k)

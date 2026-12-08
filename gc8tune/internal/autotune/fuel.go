@@ -148,12 +148,12 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		hasWB := l.Has(logdata.Lambda)
 		var lamM, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
+		var aligned logdata.WidebandAlignment
 		if hasWB {
-			var timeAssumed []bool
-			lamM, lamLo, lamHi, qualified, timeAssumed = full.WidebandAligned(delay)
-			lamM, qualified = logdata.Pick(lamM, rows), logdata.Pick(qualified, rows)
-			lamLo, lamHi = logdata.Pick(lamLo, rows), logdata.Pick(lamHi, rows)
-			wbAssumed = pickFlags(timeAssumed, rows)
+			aligned = full.WidebandAlignment(delay)
+			lamM, qualified = logdata.Pick(aligned.Value, rows), logdata.Pick(aligned.Qualified, rows)
+			lamLo, lamHi = logdata.Pick(aligned.Lo, rows), logdata.Pick(aligned.Hi, rows)
+			wbAssumed = pickFlags(aligned.TimeAssumed, rows)
 			wbLogs++
 		}
 		// The front oxygen sensor is checked for reading rich under load
@@ -198,7 +198,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		// Runs of samples in which the wideband read lean under load, and
 		// in which it read leaner than can be used.
 		var lean4, lean30 spell
-		sourceRows := controller.inspect(cal, fuelObservations(full, l, rows, delay), l, pr, pe, modeKnown, edge, opt, delay, logN, seen)
+		sourceRows := controller.inspect(cal, fuelObservations(full, l, rows, delay), l, pr, pe, modeKnown, edge, opt, delay, logN, seen, restsOn(aligned, rows))
 		leanRun, oddRun := 0.0, 0.0
 		peRun, wasPE := 0.0, false // how long the engine has been in power mode under load
 		protect := newProtectionSignals(cal, l)
