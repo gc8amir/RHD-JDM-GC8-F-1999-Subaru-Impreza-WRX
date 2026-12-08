@@ -296,12 +296,22 @@ func pickFlags(v []bool, rows []int) []bool {
 func leanFor(where string, secs float64, untimed int) string {
 	switch {
 	case untimed == 0:
-		return fmt.Sprintf("For %.1f s %s", secs, where)
+		return fmt.Sprintf("For %s s %s", leanSeconds(secs), where)
 	case secs == 0:
 		return fmt.Sprintf("On %d reading(s) %s whose time is an assumption,", untimed, where)
 	default:
-		return fmt.Sprintf("For %.1f s %s, and on %d reading(s) whose time is an assumption,", secs, where, untimed)
+		return fmt.Sprintf("For %s s %s, and on %d reading(s) whose time is an assumption,", leanSeconds(secs), where, untimed)
 	}
+}
+
+// leanSeconds writes a measured duration to a tenth of a second. Two
+// controller readings 1/64 s apart are 0.03 s of measured lean mixture,
+// which must not read as no time at all (PR 32 review).
+func leanSeconds(secs float64) string {
+	if secs > 0 && secs < 0.05 {
+		return "less than 0.1"
+	}
+	return fmt.Sprintf("%.1f", secs)
 }
 
 // leanUntimed says, after leanFor, what readings whose time is an

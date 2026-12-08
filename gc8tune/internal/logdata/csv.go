@@ -94,6 +94,16 @@ var clockUnits = map[string]string{
 
 const estimatedTimeMarker = "# gc8tune time: estimated"
 
+// A normalized recording can have a verified clock unit even when part of
+// its display clock is estimated. Older readers still see estimatedTimeMarker.
+const rowEstimatedSourceMarker = "# gc8tune source clock: row estimates"
+
+// coarseSourceMarker follows rowEstimatedSourceMarker where the clock of the
+// log moved in coarse steps (spreadStamps). The rows keep their repeated
+// times, so the steps show again when the copy is read; where they do not,
+// nothing says which times were spread, and the clock is unverified.
+const coarseSourceMarker = "# gc8tune source clock: coarse steps"
+
 func canonicalClockUnit(unit string) string {
 	switch normUnit(unit) {
 	case "s", "sec", "second", "seconds":
@@ -171,10 +181,17 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	// and is followed, within two lines, by a mostly numeric row with the
 	// same number of fields.
 	hdr, delim := -1, byte(',')
+	estimatedMarkers, rowEstimatedMarkers, coarseMarkers := 0, 0, 0
 	for i := 0; i < len(lines) && i < 200 && hdr < 0; i++ {
 		ln := lines[i]
-		if strings.TrimSpace(ln) == estimatedTimeMarker {
-			l.TimeEstimated = true
+		switch strings.TrimSpace(ln) {
+		case estimatedTimeMarker:
+			estimatedMarkers++
+			l.TimeEstimated, l.unverifiedClock = true, true
+		case rowEstimatedSourceMarker:
+			rowEstimatedMarkers++
+		case coarseSourceMarker:
+			coarseMarkers++
 		}
 		if strings.TrimSpace(ln) == ssmMarker && !l.SSMRecording {
 			l.SSMRecording = true
@@ -217,6 +234,18 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				return nil, fmt.Errorf("invalid or duplicate %q column in the CSV header", rowTimeColumn)
 			}
 			rowTimeCol = c
+		}
+	}
+	scopedClock := false
+	if rowEstimatedMarkers > 0 {
+		if rowEstimatedMarkers != 1 || estimatedMarkers != 1 || coarseMarkers > 1 || rowTimeCol < 0 {
+			// Like any other line that begins with #, it is then a comment:
+			// the file is read as it would be without it.
+			l.Warnings = append(l.Warnings, fmt.Sprintf("The line %q was not used: it counts only once, with one line %q and a column %q.", rowEstimatedSourceMarker, estimatedTimeMarker, rowTimeColumn))
+		} else {
+			// Only interpret the scope of the saved marker. Header units and
+			// the actual time column below still establish independent limits.
+			l.unverifiedClock, scopedClock = false, true
 		}
 	}
 	budgetColumns := ncol
@@ -292,14 +321,14 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			if suffix != "" {
 				explicit := normUnit(units[c])
 				if explicit != "" && canonicalClockUnit(explicit) != suffix {
-					l.TimeEstimated = true
+					l.TimeEstimated, l.unverifiedClock = true, true
 					l.Warnings = append(l.Warnings, fmt.Sprintf("The time header %q has conflicting units; elapsed time is unverified.", heads[c]))
 				} else {
 					units[c] = suffix
 				}
 			}
 			if strange[c] != "" {
-				l.TimeEstimated = true
+				l.TimeEstimated, l.unverifiedClock = true, true
 				l.Warnings = append(l.Warnings, fmt.Sprintf("The time column unit %q is unknown; elapsed time is unverified.", strange[c]))
 			}
 		}
@@ -367,8 +396,10 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			switch flag {
 			case "0", "1", "2":
 				savedTime = append(savedTime, flag[0]-'0')
+			case "I":
+				savedTime = append(savedTime, 'I')
 			default:
-				return nil, fmt.Errorf("line %d: %q must contain 0, 1 or 2", i+1, rowTimeColumn)
+				return nil, fmt.Errorf("line %d: %q must contain 0, 1, 2 or I", i+1, rowTimeColumn)
 			}
 		}
 		for c := 0; c < ncol; c++ {
@@ -435,9 +466,16 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 	}
 	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows, excluded)
-	marked, held := 0, 0
+	marked, held, interpolated := 0, 0, 0
 	for i, flag := range savedTime {
-		if flag != 0 {
+		switch flag {
+		case 'I':
+			if l.missingStamps == nil {
+				l.missingStamps = make(missingClockStamps)
+			}
+			l.missingStamps.mark(i)
+			interpolated++
+		case 1, 2:
 			if l.TimeAssumed == nil {
 				l.TimeAssumed = make([]bool, rows)
 			}
@@ -447,6 +485,20 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				held++
 			}
 		}
+	}
+	// A scoped marker with no corresponding row evidence cannot clear a
+	// filewide estimate. This also covers a truncated import whose flags
+	// were all outside the imported portion.
+	switch {
+	case scopedClock && coarseMarkers == 1 && !l.coarseClock:
+		l.unverifiedClock = true
+		l.Warnings = append(l.Warnings, "The source clock marker says the clock moved in coarse steps, but the imported times no longer show them. Their source timing remains unverified.")
+	case scopedClock && marked == 0 && interpolated == 0 && !l.coarseClock:
+		l.unverifiedClock = true
+		l.Warnings = append(l.Warnings, "The source clock marker names row estimates, but the imported rows contain none. Their source timing remains unverified.")
+	}
+	if interpolated > 0 {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("The column %q marks %d interpolated source timestamp(s). Wideband readings on those rows have unknown dwell.", rowTimeColumn, interpolated))
 	}
 	if marked > 0 {
 		// Without this the rows would lie in pauses, or count as assumed,
@@ -979,7 +1031,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		default:
 			// Estimate the unit from cadence for plotting only. An observed
 			// increment of one can mean either one second or one millisecond.
-			l.TimeEstimated = true
+			l.TimeEstimated, l.unverifiedClock = true, true
 			guess := "seconds"
 			var d []float64
 			for i := 1; i < rows; i++ {
@@ -1095,6 +1147,14 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 	// worked out between two rows whose time is (Log.TimeAssumed).
 	var assumed []bool
 	if bad > 0 {
+		// Preserve source-clock provenance before fillTimes interpolates
+		// blanks. A measured controller value can still lack a measured time.
+		l.missingStamps = make(missingClockStamps)
+		for i, stamp := range raw {
+			if math.IsNaN(stamp) {
+				l.missingStamps.mark(i)
+			}
+		}
 		var filled int
 		filled, assumed = fillTimes(raw, typical/k, other)
 		note := "they were given times in step with the rows around them"
@@ -1187,7 +1247,7 @@ func buildTime(l *Log, tcol int, cols [][]float64, timeText []string, units []st
 		step = typical
 	}
 	if s := spreadStamps(t, gap, step); s.coarse {
-		l.TimeEstimated = true
+		l.TimeEstimated, l.coarseClock = true, true
 		note := fmt.Sprintf("the time column is coarser than the logging rate: %d of %d rows carry the same time as the row before, and the column moves in steps of about %s. The rows of one step were spread over that step (about %s apart), so times within a step are estimates", s.shared, kept, seconds(typical), seconds(s.pace))
 		if s.ends > 0 {
 			note += fmt.Sprintf(". %d rows share the first or the last time of a recording. The column does not say how long they took, so they were laid out at the pace of the rows near them", s.ends)
@@ -2170,7 +2230,9 @@ const BoundaryColumn = "Gap before this row"
 
 // rowTimeColumn is optional metadata in normalized CSVs. 0 adds no
 // restriction, 1 marks an assumed display time, and 2 marks an assumed row
-// held at a clock boundary. A 2 uses the same reconstruction as a held
+// held at a clock boundary. I preserves a missing source timestamp that was
+// interpolated between recorded times, without changing the display clock
+// or existing aligned sizing. A 2 uses the same reconstruction as a held
 // original row, so repeated display times never become a coarse clock.
 const rowTimeColumn = "Row time provenance"
 
@@ -2217,7 +2279,7 @@ func WriteCSV(w io.Writer, l *Log) error {
 	if l.TimeAssumed != nil && len(l.TimeAssumed) != len(l.Time) {
 		return errors.New("row time provenance does not match the number of timestamps")
 	}
-	saveTime := l.hasRowTimeColumn || slices.Contains(l.TimeAssumed, true)
+	saveTime := l.hasRowTimeColumn || len(l.missingStamps) > 0 || slices.Contains(l.TimeAssumed, true) || l.rowScopedSourceClock()
 	bw := bufio.NewWriter(w)
 	otherGaps := false
 	for i := 1; i < len(l.Gap) && i < len(l.Time); i++ {
@@ -2248,6 +2310,8 @@ func WriteCSV(w io.Writer, l *Log) error {
 			assumed := l.TimeAssumed != nil && l.TimeAssumed[i]
 			if assumed && i < len(l.Gap) && l.Gap[i] && (i == 0 || l.Time[i] == l.Time[i-1]) {
 				bw.WriteString(",2")
+			} else if !assumed && l.missingStamps.has(i) {
+				bw.WriteString(",I")
 			} else {
 				writeCSVFlag(bw, assumed)
 			}
@@ -2295,11 +2359,34 @@ func WriteCSVHeading(w io.Writer, l *Log, gaps bool) error {
 	return bw.Flush()
 }
 
+// rowScopedSourceClock distinguishes a partial clock estimate from an
+// unverified global clock or a synthetic log with no recorded bytes. At
+// least one row must have a time that was read. What makes the clock an
+// estimate is in the rows (I, 1 and 2) or in coarse steps that the rows
+// show again (coarseSourceMarker).
+func (l *Log) rowScopedSourceClock() bool {
+	if !l.TimeEstimated || l.unverifiedClock || l.SourceSHA == "" {
+		return false
+	}
+	for i := range l.Time {
+		if !l.missingStamps.has(i) && !(i < len(l.TimeAssumed) && l.TimeAssumed[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 // writeCSVHeading writes the marker lines and the heading, and returns the
 // channels that have a column, in the order of their columns.
 func writeCSVHeading(bw *bufio.Writer, l *Log, gaps, otherGaps, saveTime bool, driveComment string) []*Channel {
 	if l.TimeEstimated {
 		bw.WriteString(estimatedTimeMarker + "\r\n")
+		if saveTime && l.rowScopedSourceClock() {
+			bw.WriteString(rowEstimatedSourceMarker + "\r\n")
+			if l.coarseClock {
+				bw.WriteString(coarseSourceMarker + "\r\n")
+			}
+		}
 	}
 	if l.SSMRecording {
 		bw.WriteString(ssmMarker + "\r\n")

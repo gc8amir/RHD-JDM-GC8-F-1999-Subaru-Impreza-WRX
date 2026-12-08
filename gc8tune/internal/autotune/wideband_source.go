@@ -164,3 +164,15 @@ func contributingRange(axis []float64, coord float64) (int, int) {
 func exceedsPercent(value, limit float64) bool {
 	return value > limit+1e-9
 }
+
+// mixtureReference returns the commanded target, or the leanest possible target
+// when the ECU did not log a command. The latter is diagnostic evidence only.
+func mixtureReference(cal *model.Cal, target, rpm, load float64) (float64, bool) {
+	if logdata.ValidLambda(target) {
+		return target, false
+	}
+	if ref, ok := cal.LeanestCommanded(rpm, load); ok {
+		return ref, true
+	}
+	return math.NaN(), false
+}

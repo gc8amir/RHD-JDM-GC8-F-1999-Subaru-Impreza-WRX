@@ -92,48 +92,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 	var mafVMax, mafMaxSecs, capSecs, capRPM float64
 	var trim grid.Accumulator
 	var ectMax, rpmMax float64
-	// lean is a wideband reading under load that was leaner than what it is
-	// compared with: how far, where, the reading and what it was compared
-	// with. byLimit says that this was not the commanded mixture, which the
-	// log does not hold, but the leanest mixture the ECU can have commanded.
-	type lean struct {
-		err, rpm, load, lam, tgt float64
-		byLimit                  bool
-	}
-	worse := func(worst *lean, w lean) {
-		if w.err > worst.err {
-			*worst = w
-		}
-	}
-	// worstOf holds the leanest reading of a kind twice: among the samples
-	// inside power mode, and among those taken as power mode started or
-	// ended (see peEdge). As the throttle closes, the fuel cut that follows
-	// shows on the last samples of power mode, because the wideband reads
-	// late. Such a reading counts as part of a lean run that lasted, but it
-	// is not how lean the engine ran: the reading quoted as the leanest
-	// comes from the samples inside power mode while there are any.
-	type worstOf struct{ inside, edge lean }
-	note := func(w *worstOf, r lean, onEdge bool) {
-		if onEdge {
-			worse(&w.edge, r)
-		} else {
-			worse(&w.inside, r)
-		}
-	}
-	quoted := func(w worstOf) (r lean, onEdge bool) {
-		if w.inside.err > 0 {
-			return w.inside, false
-		}
-		return w.edge, true
-	}
-	// Time under load with the wideband leaner than commanded by more than
-	// leanMin, and leaner than the leanest mixture the ECU can have
-	// commanded where the log does not hold the commanded one.
-	var wbLean, limLean float64
-	// Lean samples whose time is an assumption (see untimed below): they
-	// are counted, not timed.
-	var wbLeanN, limLeanN int
-	var wbWorst, limWorst worstOf
+	var controller fuelSourceFindings
 	// Power-mode samples in which the wideband read leaner than can be used
 	// for a suggestion: how much of them fell on each cell, for how long,
 	// and the leanest of them; and the ones that lasted a moment only,
@@ -152,10 +111,6 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		noTrim[r] = make([]float64, cols)
 		slow[r] = make([]float64, cols)
 	}
-	var vlSecs, vlBrief float64
-	var vlN int // very lean samples whose time is an assumption
-	var vlWorst worstOf
-	var vlBriefWorst lean
 	var unknownWB float64 // s with a wideband reading where power mode cannot be told
 	var noReading float64 // s of power mode in logs with a wideband column, without a reading near
 	mafLimit, hasLimit := cal.Scalar(model.MAFLimit)
@@ -243,6 +198,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		// Runs of samples in which the wideband read lean under load, and
 		// in which it read leaner than can be used.
 		var lean4, lean30 spell
+		sourceRows := controller.inspect(cal, fuelObservations(full, l, rows, delay), l, pr, pe, modeKnown, edge, opt, delay, logN, seen)
 		leanRun, oddRun := 0.0, 0.0
 		peRun, wasPE := 0.0, false // how long the engine has been in power mode under load
 		protect := newProtectionSignals(cal, l)
@@ -254,8 +210,22 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 		for i := 0; i < l.Len(); i++ {
 			p.Samples.Total++
 			inPE, known := mode(i)
+			var source fuelSourceRow
+			if sourceRows != nil {
+				source = sourceRows[i]
+			}
 			if r, ld := at(rpm, i), at(load, i); !(r < 400) {
-				h := mixtureSafety(protect, i, ld, at(qualified, i), inPE, known, edge[i], opportunities[i], front, math.Max(opt.RichVolts, DefaultFuelOptions().RichVolts))
+				q := at(qualified, i)
+				if source.conflict || source.assumed {
+					q = math.NaN()
+				}
+				h := mixtureSafety(protect, i, ld, q, inPE, known, edge[i], opportunities[i], front, math.Max(opt.RichVolts, DefaultFuelOptions().RichVolts))
+				if source.unknownContext {
+					h.add(mixtureHold{reduction: "controller reading spans different ECU operating states"})
+				}
+				if source.peak > 0 && !edge[i] {
+					h.add(mixtureHold{reduction: protect.adverse(i, source.peak)})
+				}
 				if h.reason() != "" {
 					r0, r1 := contributingRange(fb.Y, r)
 					c0, c1 := contributingRange(fb.X, ld)
@@ -337,14 +307,16 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			// on a guess.
 			steady := pr.quiet[i] >= 0.3 || pr.assumed(i)
 			// untimed: the wideband reading of this sample rests on a time
-			// that is an assumption, the row's own or that of a row the
+			// that is an assumption: the row's own, that of a row the
 			// reading was moved from by the wideband's delay
-			// (logdata.Log.WidebandTimeAssumed). It sizes nothing. A lean
-			// one is taken at its word as on a row of steady running, and
-			// counted, not timed: how long it lasted is not known (Codex's
-			// issue 24).
-			untimed := pr.assumed(i) || (wbAssumed != nil && wbAssumed[i])
-			steadyWB := steady || untimed
+			// (logdata.Log.WidebandTimeAssumed), or the controller time of
+			// a reading between ECU polls that belongs to this row
+			// (logdata.WidebandObservation.Assumed; where the whole clock
+			// of the file is an estimate, the hold for estimated times
+			// covers it). It sizes nothing. A lean one is taken at its
+			// word as on a row of steady running, and counted, not timed:
+			// how long it lasted is not known (Codex's issue 24).
+			untimed := pr.assumed(i) || (source.assumed && !full.TimeEstimated) || (wbAssumed != nil && wbAssumed[i])
 			onEdge := edge[i]
 			if known && inPE && highLoad {
 				if wasPE && i > 0 {
@@ -369,13 +341,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			near := hasWB && !nan(lamHi[i]) && lamHi[i] > 0
 			tgt := at(lamT, i)
 			haveTgt := logdata.ValidLambda(tgt)
-			ref, byLimit := tgt, false
-			if !haveTgt {
-				ref = math.NaN()
-				if v, ok := cal.LeanestCommanded(rpm[i], load[i]); ok {
-					ref, byLimit = v, true
-				}
-			}
+			ref, byLimit := mixtureReference(cal, tgt, rpm[i], load[i])
 			m := math.NaN() // % leaner than that, by the leaner of the readings around the moment
 			if near && (inPE || !known) {
 				m = (lamHi[i]/ref - 1) * 100
@@ -403,62 +369,27 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			if !nan(m) && known && m <= fuelMaxErr {
 				lean30.end()
 			}
+			// Keep the conservative grid veto across the aligned reading range.
+			// Only controller observations count toward the findings and duration.
 			if !nan(m) && highLoad && exceedsPercent(m, leanMin) {
-				w := lean{m, rpm[i], load[i], lamHi[i], ref, byLimit}
 				lean4.add(i, l.Time[i], dt, func(long bool) {
-					if long || steadyWB && !onEdge {
-						switch {
-						case w.byLimit && untimed:
-							limLeanN++
-						case w.byLimit:
-							limLean += dt
-						case untimed:
-							wbLeanN++
-						default:
-							wbLean += dt
-						}
-						if w.byLimit {
-							note(&limWorst, w, onEdge)
-						} else {
-							note(&wbWorst, w, onEdge)
-						}
-						tell(w.err, false)
-					}
-					// Lean for a while: the cells in question are not ones
-					// to take fuel out of, whatever their other samples
-					// average.
 					if long {
 						mark(slow)
 					}
 				})
 			}
 			if !nan(m) && known && inPE && m > fuelMaxErr {
-				// Too far lean to size a correction from, and too lean to
-				// ignore: it speaks against taking fuel out of the cells it
-				// lies on, and it is reported. Whether it counts is settled
-				// when the run of such samples ends.
-				w := lean{m, rpm[i], load[i], lamHi[i], ref, byLimit}
 				lean30.add(i, l.Time[i], dt, func(long bool) {
-					switch {
-					case long || steadyWB && !onEdge:
+					if long || !onEdge {
 						mark(veryLean)
-						if untimed {
-							vlN++
-						} else {
-							vlSecs += dt
-						}
-						note(&vlWorst, w, onEdge)
-						tell(w.err, false)
-					case onEdge:
-						// The reading of a moment as power mode starts or
-						// ends: the mixture of the state next to it.
-					default:
-						mark(veryLean)
-						vlBrief += dt
-						worse(&vlBriefWorst, w)
-						tell(w.err, false)
 					}
 				})
+			}
+			if source.holdExtreme {
+				mark(veryLean)
+			}
+			if source.holdSustained {
+				mark(slow)
 			}
 			// Narrowband: in power mode under load the sensor must read
 			// rich. Looked at once the engine has run steadily for a
@@ -516,7 +447,11 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			var dst [][]grid.Accumulator
 			switch {
 			case inPE && near:
-				if m > fuelMaxErr {
+				if source.unknownContext {
+					p.Samples.reject("controller reading spans different ECU operating states")
+					continue
+				}
+				if m > fuelMaxErr || source.extreme {
 					p.Samples.reject("power mode, leaner than can be used")
 					continue
 				}
@@ -541,7 +476,7 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 					p.Samples.reject("power mode just entered or about to end")
 					continue
 				}
-				if lamLo[i] <= 0 {
+				if lamLo[i] <= 0 || source.conflict {
 					p.Samples.reject("implausible reading")
 					continue
 				}
@@ -721,39 +656,32 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 	if leanSecs > 0 {
 		p.find(Danger, "Front oxygen sensor not rich under load", "For %.1f s in power mode above %.1f g/rev the front sensor read below %.2f V (lowest %.2f V at %.0f rpm, %.2f g/rev; %s, %.1f s). A narrowband sensor should sit rich the whole time the engine is on boost. Stop and find out why before driving it hard: fuel delivery, a MAF reading low, or a sensor fault.", leanSecs, opt.HighLoad, opt.RichVolts, leanWorstV, leanRPM, leanLoad, leanLog, leanTime)
 	}
-	against := func(w lean) string {
-		if w.byLimit {
-			return fmt.Sprintf("lambda %.2f at %.0f rpm, %.2f g/rev, %.0f %% leaner than %.2f, which is the leanest mixture the ECU can have commanded there (stoichiometric, or the leanest of this tune's power-mode targets for that engine speed and load; the commanded mixture is not in the log)", w.lam, w.rpm, w.load, w.err, w.tgt)
-		}
-		return fmt.Sprintf("lambda %.2f against %.2f commanded (%.0f %% lean) at %.0f rpm, %.2f g/rev", w.lam, w.tgt, w.err, w.rpm, w.load)
-	}
-	// leanestOf words the reading that is quoted as the leanest of a kind,
-	// and says so when it is one taken as power mode started or ended.
-	leanestOf := func(w worstOf) string {
-		r, onEdge := quoted(w)
-		if onEdge {
-			return against(r) + " (read as power mode started or ended, where the wideband shows the mixture of the state next to it as much as that of the engine under load; the lean run holds no reading from inside power mode)"
-		}
-		return against(r)
-	}
 	if oddSecs > 0 {
 		p.find(Warn, "The two oxygen sensors disagree under load", "For %.1f s in power mode above %.1f g/rev the front sensor read below %.2f V (lowest %.2f V at %.0f rpm, %.2f g/rev), which is lean, while the wideband read on target or rich against the commanded mixture (lambda %.2f at that moment). One of the two is wrong. A wideband with the wrong calibration or scaling reads rich while the engine runs lean, so do not take the wideband's word for it: check both sensors before driving the car hard.", oddSecs, opt.HighLoad, opt.RichVolts, oddWorstV, oddRPM, oddLoad, oddLam)
 	}
-	if vlSecs > 0 || vlN > 0 {
+	if controller.ambiguous > 0 {
+		w := controller.ambiguousPeak
+		stamp := fmt.Sprintf("at controller time %.7g s", w.stamp)
+		if w.assumed {
+			stamp = "with assumed timing"
+		}
+		p.find(Warn, "Wideband reading at a change of operating state", "%d controller reading(s) could be lean under one of the recorded ECU states. The largest was lambda %.2f in %s %s. The applicable command and dwell are unknown. These readings hold fuel reductions at the possible operating points.", controller.ambiguous, w.lam, w.log, stamp)
+	}
+	if r := controller.extreme; r.count > 0 {
 		held := ""
 		if heldByLean > 0 {
 			held = fmt.Sprintf(" %d cell(s) that otherwise read rich keep their fuel because of this.", heldByLean)
 		}
-		p.find(Danger, "Wideband read very lean in power mode", "%s the wideband read more than %.0f %% leaner than commanded.%s The leanest was %s. A sample is judged by the leanest of the wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a suggestion, and no fuel is taken out of the cells they fall on.%s If the reading is right, the engine ran dangerously lean. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again.", leanFor("in power mode", vlSecs, vlN), fuelMaxErr, leanUntimed(vlN), leanestOf(vlWorst), held)
+		p.find(Danger, "Wideband read very lean in power mode", "%s the wideband read more than %.0f %% leaner than commanded.%s The leanest was %s. Readings that far out are excluded from sizing and hold fuel in the cells they fall on.%s Check the fuel supply and the wideband itself before driving at full load again.", r.when("in power mode"), fuelMaxErr, r.evidence(), r.leanest(), held)
 	}
-	if vlBrief > 0 {
-		p.find(Warn, "Wideband read very lean for a moment in power mode", "For %.1f s in all, each time for less than %.1f s and while throttle or airflow was changing, the wideband read more than %.0f %% leaner than commanded in power mode. The leanest was %s. A lean reading for a moment while the airflow changes can come from the wideband reading late as well as from the mixture, so it is not counted as a lean condition here. No fuel is taken out of the cells these readings fall on. If it shows on every pull, look at the pull in the log viewer.", vlBrief, spellMin, fuelMaxErr, against(vlBriefWorst))
+	if r := controller.brief; r.count > 0 {
+		p.find(Warn, "Wideband read very lean for a moment in power mode", "%s the wideband read more than %.0f %% leaner than commanded while throttle or airflow was changing.%s The leanest was %s. Wideband delay can contribute during a transient. The affected cells keep their fuel.", r.when("in power mode"), fuelMaxErr, r.evidence(), r.leanest())
 	}
-	if wbLean >= 0.3 || wbLeanN > 0 {
-		p.find(Danger, "Leaner than commanded under load", "%s the wideband read more than %.0f %% leaner than the commanded target.%s The leanest was %s. Samples taken in steady running count one by one; samples taken while throttle or airflow was changing, or as power mode started or ended, count where the lean readings lasted %.1f s or more.", leanFor("under load", wbLean, wbLeanN), leanMin, leanUntimed(wbLeanN), leanestOf(wbWorst), spellMin)
+	if r := controller.underLoad; r.count > 0 {
+		p.find(Danger, "Leaner than commanded under load", "%s the wideband read more than %.0f %% leaner than the commanded target.%s The leanest was %s. Samples taken in steady running count one by one. During a transient or power-mode transition the warning requires a sustained lean run.", r.when("under load"), leanMin, r.evidence(), r.leanest())
 	}
-	if limLean >= 0.3 || limLeanN > 0 {
-		p.find(Danger, "Lean under load, commanded mixture not logged", "%s the wideband read more than %.0f %% leaner than the leanest mixture the ECU can have commanded there.%s The leanest was %s. Whichever target applied, the mixture was leaner than it. Stop and find out why before driving the car hard: fuel delivery, a MAF reading low, or the wideband itself. Log the commanded mixture as well, so that the reading can be compared with it.", leanFor(fmt.Sprintf("above %.1f g/rev", opt.HighLoad), limLean, limLeanN), leanMin, leanUntimed(limLeanN), leanestOf(limWorst))
+	if r := controller.limit; r.count > 0 {
+		p.find(Danger, "Lean under load, commanded mixture not logged", "%s the wideband read more than %.0f %% leaner than the leanest mixture the ECU can have commanded there.%s The leanest was %s. Check fuel delivery, MAF and wideband readings before driving hard. Log the commanded mixture so the reading can be compared with it.", r.when(fmt.Sprintf("above %.1f g/rev", opt.HighLoad)), leanMin, r.evidence(), r.leanest())
 	}
 	switch {
 	case dutyMax >= 95:

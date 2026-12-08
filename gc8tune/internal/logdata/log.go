@@ -67,6 +67,12 @@ type Log struct {
 	// the logging rate. How long something lasted is then an estimate, and
 	// nothing that needs that as evidence is drawn from the log.
 	TimeEstimated bool
+	// unverifiedClock applies to every row: the time unit is unknown
+	// or the normalized input explicitly marked its clock as estimated.
+	// Other reasons for TimeEstimated may affect only part of the log.
+	unverifiedClock bool
+	coarseClock     bool               // repeated recording timestamps were spread on a coarse clock
+	missingStamps   missingClockStamps // no timestamp read for these original rows, including bounded interpolation
 	// TimeAssumed marks the rows whose time is an assumption: it is not read
 	// from the file, nor worked out between two rows whose time is. That is
 	// every row where the time column is missing or cannot be read; the rows
@@ -89,6 +95,13 @@ type Log struct {
 	sourceRepeats []bool
 	byKey         map[string]*Channel
 }
+
+// missingClockStamps allocates one bit per absent timestamp in occupied
+// 64-row blocks. Most imports supply a clock stamp for every recorded row.
+type missingClockStamps map[int]uint64
+
+func (m missingClockStamps) mark(row int)     { m[row/64] |= uint64(1) << (row % 64) }
+func (m missingClockStamps) has(row int) bool { return m[row/64]&(uint64(1)<<(row%64)) != 0 }
 
 // Len returns the number of samples.
 func (l *Log) Len() int { return len(l.Time) }
@@ -306,6 +319,9 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 	if l.TimeAssumed != nil {
 		out.TimeAssumed = make([]bool, len(rows))
 	}
+	if l.missingStamps != nil {
+		out.missingStamps = make(missingClockStamps)
+	}
 	if l.sourceRepeats != nil {
 		out.sourceRepeats = make([]bool, len(rows))
 	}
@@ -328,6 +344,9 @@ func (l *Log) EngineRows(keep ...string) (*Log, []int) {
 		out.Time[k] = l.Time[i]
 		if out.TimeAssumed != nil {
 			out.TimeAssumed[k] = l.TimeAssumed[i]
+		}
+		if l.missingStamps.has(i) {
+			out.missingStamps.mark(k)
 		}
 		if k == 0 {
 			// The first row that is left is where the log starts.

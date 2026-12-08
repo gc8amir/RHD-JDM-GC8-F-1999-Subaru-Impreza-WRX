@@ -71,7 +71,7 @@ func TestALeanReadingBesideAReadingOfZeroAtTheSameTimeWarns(t *testing.T) {
 		{"the 0 on a row of the controller alone", sharedRow{true, "1.200"}, sharedRow{false, "0.000"}, sharedRow{false, "0.800"}},
 	} {
 		want := run([2]sharedRow{c.lean, c.rich})
-		if !strings.HasPrefix(want.fuelLean, "For 0.5 s ") || want.mafLean == "" {
+		if !strings.Contains(want.fuelLean, "4 distinct reading(s)") || !strings.Contains(want.fuelLean, "Dwell is unknown for 4") || strings.HasPrefix(want.fuelLean, "For ") || want.mafLean == "" {
 			t.Fatalf("%s, 1.20 beside 0.80: the fuelling check gives %q, the MAF analysis %q", c.name, want.fuelLean, want.mafLean)
 		}
 		for _, order := range []struct {

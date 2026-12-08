@@ -57,7 +57,7 @@ func sharedTimeCapture(t *testing.T, cal *model.Cal, pair [2]sharedRow) *logdata
 // Codex's issue 27: at four moments of a pull the wideband controller's
 // readings, lambda 1.20 and the commanded 0.80, share the time written for
 // them. Where the lean reading came first in each pair, the fuelling check
-// warned of lean running for 0.5 s and the MAF analysis of four lean
+// previously attributed 0.5 s to the four instants and MAF reported four lean
 // samples; with the two rows of each pair the other way round, neither
 // did. Both orders now give the same findings, which warn: the two readings
 // of one time are one moment, and a sample that reads that moment reads
@@ -111,7 +111,7 @@ func TestReadingsThatShareATimeWarnWhateverTheirOrder(t *testing.T) {
 	} {
 		leanFirst, fuelFirst, mafFirst, judgedFirst := report([2]sharedRow{c.lean, c.rich})
 		_, fuelSecond, mafSecond, judgedSecond := report([2]sharedRow{c.rich, c.lean})
-		if !strings.HasPrefix(leanFirst, "For 0.5 s ") {
+		if !strings.Contains(leanFirst, "4 distinct reading(s)") || !strings.Contains(leanFirst, "Dwell is unknown for 4") || strings.HasPrefix(leanFirst, "For ") {
 			t.Errorf("%s, the lean reading first: the fuelling check gives %q", c.name, leanFirst)
 		}
 		if !strings.Contains(strings.Join(mafFirst, "\n"), "on 4 sample(s)") {

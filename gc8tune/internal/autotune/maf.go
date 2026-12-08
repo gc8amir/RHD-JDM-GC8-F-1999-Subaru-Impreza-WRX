@@ -77,8 +77,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	// reading, what it was compared with, and whether that was the leanest
 	// target of the tune's maps for want of the commanded mixture.
 	type leanest struct {
-		err, at, lam, tgt float64
-		byMap             bool
+		err, at, far, lam, tgt   float64
+		byMap, assumed, unplaced bool
+		stamp                    float64
+		log                      string
 	}
 	leanN, briefN := 0, 0 // samples that count as a lean condition, and ones that lasted a moment only
 	// worstOf holds the leanest reading of a kind twice: among the samples
@@ -103,6 +105,16 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		return w.edge, true
 	}
+	isolatedSevere, ambiguous := 0, 0
+	var ambiguousPeak leanest
+	// Moderately lean controller readings without a measured duration, with
+	// the breakpoints each one lies on: isolated readings, and readings whose
+	// time is an assumption, however many of those there are in a row.
+	type undated struct {
+		w      leanest
+		points []int
+	}
+	var isolatedModerate []undated
 	var leanWorst worstOf
 	var briefWorst leanest
 	// Samples with a wideband reading that could not be judged, because the
@@ -118,7 +130,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	// or ended, or with no second reading close enough to read a value
 	// between the two).
 	slow := make([]float64, n)
-	slowN, slowUnsized := 0, 0
+	slowN, slowUnsized, slowUntimed := 0, 0, 0
 	var slowWorst worstOf
 	// How many of the lean samples counted above were taken on an engine
 	// that was not warm.
@@ -172,9 +184,9 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		// moment, which is what a correction is sized from. lamLo and lamHi
 		// are the richest and the leanest of the readings around the moment
 		// as they were logged: those two, with the readings of rows that
-		// share the time of one of them (logdata.Log.ShiftedRange). Whether
-		// the wideband read lean is judged by the leanest, so that a reading
-		// is never halved by the one next to it.
+		// share the time of one of them (logdata.Log.ShiftedRange). This
+		// range can veto a correction at either neighboring breakpoint.
+		// Warning counts below come from the underlying controller instants.
 		var lamW, lamLo, lamHi, qualified []float64
 		var wbAssumed []bool
 		if hasWB {
@@ -240,6 +252,18 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			}
 			return grid.Position{}, false
 		}
+		holdAt := func(pos grid.Position, placed bool, h mixtureHold) {
+			if !placed {
+				unplaced.add(h)
+				return
+			}
+			if pos.Frac < 1 {
+				holds[pos.Index].add(h)
+			}
+			if pos.Frac > 0 && pos.Index+1 < n {
+				holds[pos.Index+1].add(h)
+			}
+		}
 		add := func(acc []grid.Accumulator, pos grid.Position, e, w float64, dt float64) {
 			if pos.Clamped != 0 {
 				return
@@ -249,6 +273,137 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			if pos.Index+1 < n && pos.Frac > 0 {
 				acc[pos.Index+1].Add(e, w*pos.Frac)
 				secs[pos.Index+1] += dt * pos.Frac
+			}
+		}
+		// A missing logged command can still bound a severe observation against
+		// the leanest mixture the ECU could have commanded.
+		reference := func(i int) (float64, bool) {
+			return mixtureReference(cal, at(lamT, i), at(rpm, i), loadAt(i))
+		}
+		leanError := func(i int, peak, ref float64, byMap bool) float64 {
+			ratio := peak / ref
+			err := (ratio - 1) * 100
+			if lt := at(ltft, i); !byMap && !nan(lt) {
+				err = math.Max(err, (ratio*(1+lt/100)-1)*100)
+			}
+			return err
+		}
+
+		// A controller can supply many readings between ECU polls. Count
+		// each source instant once, at the operating point reached after
+		// applying sensor delay. These observations can veto an optimistic
+		// row, but never provide an interpolated value for correction sizing.
+		var severeRow, sparse []bool
+		var events []logdata.WidebandObservation
+		var severe, moderate []sourceLeanState
+		if hasWB {
+			events = full.WidebandObservations(delay, rows)
+			severe, moderate = make([]sourceLeanState, len(events)), make([]sourceLeanState, len(events))
+			severeRow = make([]bool, l.Len())
+			sparse = make([]bool, len(events))
+			for j := range events {
+				sparse[j] = sparseSource(events, j)
+			}
+			splitSourceRuns(events, func(a, b int) bool {
+				return l.Gap[b] || pr.assumed(a) || pr.assumed(b) ||
+					modeKnown[a] != modeKnown[b] || pe[a] != pe[b] ||
+					(at(rpm, a) < 400) != (at(rpm, b) < 400)
+			})
+			for j, e := range events {
+				// A fast controller may land between rows with different commands.
+				// A possible lean reading holds both endpoints. Declare it lean
+				// only when all plausible operating points agree: their commands
+				// may differ (a power-mode target can step on every poll of a
+				// pull) as long as the reading is lean, or not, against each.
+				// Lean against each, it is judged against the nearest row also
+				// where it is beyond the outlier limit against one of them only;
+				// not lean against either, the outlier limit has to agree too, as
+				// the long-term trim can take one row beyond it.
+				eligible := func(k int) bool {
+					return !(at(rpm, k) < 400) && pe[k] && modeKnown[k]
+				}
+				for k := e.FirstRow; k <= e.LastRow; k++ {
+					if e.Conflict || e.Assumed || !logdata.ValidLambda(e.Lo) || !logdata.ValidLambda(e.Hi) {
+						qualified[k], lamW[k] = math.NaN(), math.NaN()
+					}
+				}
+				compatible := compatibleSource(e, func(a, b int) bool {
+					ar, am := reference(a)
+					br, bm := reference(b)
+					leanA := exceedsPercent((e.Hi/ar-1)*100, leanMin)
+					return eligible(a) == eligible(b) && am == bm && nan(ar) == nan(br) &&
+						leanA == exceedsPercent((e.Hi/br-1)*100, leanMin) &&
+						(leanA || (leanError(a, e.Hi, ar, am) > opt.MaxTrim) == (leanError(b, e.Hi, br, bm) > opt.MaxTrim))
+				})
+				samePosition := compatibleSource(e, func(a, b int) bool {
+					pa, oka := place(a)
+					pb, okb := place(b)
+					return oka && okb && pa == pb
+				})
+				// A reading lean only against rows in the first or last 0.3 s
+				// of power mode is left out here, as the aligned analysis
+				// leaves out a short lean moment there (safety-and-limits.md):
+				// the wideband shows the mixture of the state next to it, and
+				// at power-mode entry with a lagging wideband one reading
+				// always still shows closed loop. A run of half a second or
+				// more still counts (below).
+				adverse := false
+				for k := e.FirstRow; k <= e.LastRow; k++ {
+					ref, byMap := reference(k)
+					if eligible(k) && !edge[k] {
+						adverse = adverse || exceedsPercent((e.Hi/ref-1)*100, leanMin) || leanError(k, e.Hi, ref, byMap) > opt.MaxTrim
+					}
+				}
+				if adverse {
+					if !compatible && opt.OpenLoop {
+						ambiguous++
+						if e.Hi > ambiguousPeak.lam {
+							ambiguousPeak = leanest{lam: e.Hi, stamp: e.Time, assumed: e.Assumed, log: l.Name}
+						}
+					}
+					for k := e.FirstRow; k <= e.LastRow; k++ {
+						ref, byMap := reference(k)
+						if !compatible || !exceedsPercent(leanError(k, qualified[k], ref, byMap), leanMin) {
+							// A nearer, ordinary reading cannot clear this observation.
+							// Suppress sizing as well if the ECU context is ambiguous.
+							qualified[k] = math.NaN()
+							if !compatible {
+								lamW[k] = math.NaN()
+							}
+						}
+						if !compatible || !samePosition {
+							pos, ok := place(k)
+							holdAt(pos, ok, mixtureHold{reduction: "wideband peak between different ECU operating points"})
+						}
+					}
+				}
+				if !opt.OpenLoop || !compatible {
+					continue
+				}
+				i := e.Row
+				if l.Gap[i] || at(rpm, i) < 400 || modeKnown[i] && !pe[i] {
+					continue
+				}
+				if !modeKnown[i] || !(e.Hi > 0) {
+					severe[j], moderate[j] = sourceSilent, sourceSilent
+					continue
+				}
+				ref, byMap := reference(i)
+				err := leanError(i, e.Hi, ref, byMap)
+				if err > opt.MaxTrim {
+					severe[j], moderate[j] = sourceLean, sourceLean
+					for k := e.FirstRow; k <= e.LastRow; k++ {
+						severeRow[k] = true
+					}
+				} else if byMap || nan(ref) {
+					severe[j], moderate[j] = sourceSilent, sourceSilent
+				} else if exceedsPercent((e.Hi/ref-1)*100, leanMin) {
+					if nan(at(ltft, i)) {
+						moderate[j] = sourceSilent
+					} else {
+						moderate[j] = sourceLean
+					}
+				}
 			}
 		}
 		protect := newProtectionSignals(cal, l)
@@ -261,16 +416,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			if r := at(rpm, i); !(r < 400) {
 				h := mixtureSafety(protect, i, loadAt(i), at(qualified, i), inPE, known, edge[i], opportunities[i], front, DefaultFuelOptions().RichVolts)
 				if h.reason() != "" {
-					if ok {
-						if pos.Frac < 1 {
-							holds[pos.Index].add(h)
-						}
-						if pos.Frac > 0 && pos.Index+1 < n {
-							holds[pos.Index+1].add(h)
-						}
-					} else {
-						unplaced.add(h)
-					}
+					holdAt(pos, ok, h)
 				}
 			}
 			if l.Gap[i] {
@@ -393,46 +539,18 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				tgt := at(lamT, i)
 				haveTgt := logdata.ValidLambda(tgt)
 				noTrim := ltft == nil || nan(lt)
-				ref, byMap := tgt, false
-				if !haveTgt {
-					ref = math.NaN()
-					if v, ok := cal.LeanestCommanded(at(rpm, i), loadAt(i)); ok {
-						ref, byMap = v, true
-					}
-				}
-				// How far lean of that the wideband read, by the leanest of
-				// the readings around the moment, so that one lean reading
-				// is not halved by the one next to it. As measured;
-				// and, where the long-term trim is known, also with the
-				// trim taken out, whichever is leaner (see below).
-				m := (lamHi[i]/ref - 1) * 100
-				if haveTgt && !noTrim {
-					m = math.Max(m, (lamHi[i]/ref*(1+lt/100)-1)*100)
-				}
+				ref, byMap := reference(i)
+				m := leanError(i, lamHi[i], ref, byMap)
 				if m > opt.MaxTrim {
 					// Too far lean to size a correction from, and too lean
 					// to ignore: it speaks against taking airflow out of
 					// the cells it lies on. Whether it counts is settled
 					// when the run of such samples ends.
-					w := leanest{m, where(pos), lamHi[i], ref, byMap}
+					// The aligned range also protects neighboring breakpoints.
+					// Only the source pass above counts the observation.
 					lean.add(i, l.Time[i], pr.dt[i], func(long bool) {
-						if cold && (long || !onEdge) {
-							coldLean++
-						}
-						switch {
-						case long || steady && !onEdge:
+						if long || !onEdge {
 							keep(veryLean, pos)
-							leanN++
-							note(&leanWorst, w, onEdge)
-						case onEdge:
-							// The reading of a moment as power mode starts
-							// or ends: the mixture of the state next to it.
-						default:
-							keep(veryLean, pos)
-							briefN++
-							if w.err > briefWorst.err {
-								briefWorst = w
-							}
 						}
 					})
 					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
@@ -440,6 +558,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 							keep(slow, pos)
 						}
 					})
+					left("power mode, leaner than the limit for trims")
+					continue
+				}
+				if severeRow[i] {
 					left("power mode, leaner than the limit for trims")
 					continue
 				}
@@ -476,27 +598,16 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					lam = lamHi[i]
 				}
 				measured := (lam/tgt - 1) * 100
+				if exceedsPercent(measured, leanMin) {
+					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
+						if long {
+							keep(slow, pos)
+						}
+					})
+				} else {
+					lean4.end()
+				}
 				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) {
-					// The reading and the airflow it belongs to cannot be
-					// lined up well enough to size a correction. Where the
-					// wideband read lean for a while all the same, the
-					// cells in question keep their airflow.
-					if !exceedsPercent(measured, leanMin) {
-						lean4.end()
-					} else {
-						w := leanest{measured, where(pos), lam, tgt, false}
-						lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
-							if long {
-								keep(slow, pos)
-								slowN++
-								slowUnsized++
-								if cold {
-									coldLean++
-								}
-								note(&slowWorst, w, onEdge)
-							}
-						})
-					}
 					switch {
 					case cold:
 						p.Samples.reject("engine not warm")
@@ -512,21 +623,6 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						p.Samples.reject("power mode, no second wideband reading close by")
 					}
 					continue
-				}
-				if !exceedsPercent(measured, leanMin) {
-					lean4.end()
-				} else {
-					// Sized below. Lean for a while, it also keeps the cells
-					// it lies on from losing airflow, whatever the other
-					// samples of those cells average.
-					w := leanest{measured, where(pos), lam, tgt, false}
-					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
-						if long {
-							keep(slow, pos)
-							slowN++
-							note(&slowWorst, w, onEdge)
-						}
-					})
 				}
 				// lambda measured / target = real air / air the ECU fuelled
 				// for. If the ECU kept applying its long-term trim, the
@@ -585,6 +681,83 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		lean.end()
 		lean4.end()
+		// A slow controller cannot establish that a transient excursion was
+		// brief. Its peak can warn without any measured controller duration.
+		veryTime, moderateTime := sourceLeanTimes(events, severe), sourceLeanTimes(events, moderate)
+		for j, e := range events {
+			if moderate[j] != sourceLean {
+				continue
+			}
+			i := e.Row
+			ref, byMap := reference(i)
+			onEdge := edge[i]
+			cold := ect == nil || nan(ect[i]) || ect[i] < minECT
+			steady := (pr.quiet[i] >= 0.3 || pr.assumed(i) || e.Assumed) && !cold
+			w := leanest{err: (e.Hi/ref - 1) * 100, at: math.Inf(1), far: math.Inf(-1), lam: e.Hi, tgt: ref, byMap: byMap,
+				assumed: e.Assumed, stamp: e.Time, log: l.Name}
+			for k := e.FirstRow; k <= e.LastRow; k++ {
+				if placed, ok := place(k); ok && placed.Clamped == 0 {
+					w.at, w.far = math.Min(w.at, where(placed)), math.Max(w.far, where(placed))
+					if moderateTime[j].Sustained {
+						keep(slow, placed)
+					}
+					if severe[j] == sourceLean && (veryTime[j].Sustained || !edge[k]) {
+						keep(veryLean, placed)
+					}
+				} else {
+					w.unplaced = true
+					if severe[j] == sourceLean && !edge[k] || moderateTime[j].Sustained {
+						unplaced.add(mixtureHold{reduction: "lean wideband reading without a calibrated airflow position"})
+					}
+				}
+			}
+			if severe[j] == sourceLean {
+				w.err = leanError(i, e.Hi, ref, byMap)
+				switch {
+				case veryTime[j].Sustained || (steady || sparse[j]) && !onEdge:
+					leanN++
+					if veryTime[j].Seconds == 0 {
+						isolatedSevere++
+					}
+					note(&leanWorst, w, onEdge)
+				case !onEdge:
+					briefN++
+					if w.err > briefWorst.err {
+						briefWorst = w
+					}
+				}
+				if cold && (veryTime[j].Sustained || !onEdge) {
+					coldLean++
+				}
+			} else if moderateTime[j].Sustained {
+				slowN++
+				if moderateTime[j].Seconds == 0 {
+					slowUntimed++
+				}
+				note(&slowWorst, w, onEdge)
+				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) || severeRow[i] {
+					slowUnsized++
+				}
+				if cold {
+					coldLean++
+				}
+			} else if !onEdge && moderateTime[j].Seconds == 0 {
+				reading := undated{w: w}
+				for k := e.FirstRow; k <= e.LastRow; k++ {
+					pos, ok := place(k)
+					if !ok || pos.Clamped != 0 {
+						continue
+					}
+					if pos.Frac < 1 {
+						reading.points = append(reading.points, pos.Index)
+					}
+					if pos.Frac > 0 && pos.Index+1 < n {
+						reading.points = append(reading.points, pos.Index+1)
+					}
+				}
+				isolatedModerate = append(isolatedModerate, reading)
+			}
+		}
 	}
 
 	// Per-cell estimate: closed- and open-loop evidence combined by weight.
@@ -950,11 +1123,58 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	if openUsed > 0 {
 		p.find(Info, "Wideband data used", "%d power-mode samples were judged from measured versus commanded lambda after aligning each recording to its wideband delay. The long-term trim averaged %+.1f %% while they were taken. This program does not know whether this ECU keeps applying that trim in power mode, so each sample was worked out both ways and the result that reads more air was used. Where the trim is large, the top of the curve can come out a little rich on this pass rather than lean; the next log shows what is left. A cell is not given less airflow than its own power-mode samples support, whatever its closed-loop samples say.", openUsed, openTrim.Mean())
 	}
-	against := func(w leanest) string {
-		if w.byMap {
-			return fmt.Sprintf("lambda %.2f at %.2f V, %.0f %% leaner than %.2f, which is the leanest mixture the ECU can have commanded there (stoichiometric, or the leanest of this tune's power-mode targets for that engine speed and load; the commanded mixture is not in the log)", w.lam, w.at, w.err, w.tgt)
+	peakLocation := func(w leanest) string {
+		location := fmt.Sprintf(" in %s at controller time %g s", w.log, w.stamp)
+		if w.assumed {
+			location = fmt.Sprintf(" in %s (controller or aligned engine time assumed)", w.log)
 		}
-		return fmt.Sprintf("lambda %.2f against %.2f commanded (%.0f %% lean), at %.2f V", w.lam, w.tgt, w.err, w.at)
+		return location
+	}
+	if ambiguous > 0 {
+		p.find(Warn, "Wideband peak between different ECU operating conditions", "On %d controller reading(s), the surrounding engine samples disagreed about the conditions needed to judge the mixture. The highest was lambda %.2f%s. Its duration and exact operating point are unknown. The possible breakpoints are held against an airflow reduction.", ambiguous, ambiguousPeak.lam, peakLocation(ambiguousPeak))
+	}
+	against := func(w leanest) string {
+		location := peakLocation(w)
+		position := fmt.Sprintf("at %.2f V", w.at)
+		if w.unplaced {
+			position = "with the MAF position unresolved"
+		} else if w.far != w.at {
+			position = fmt.Sprintf("between ECU samples at %.2f and %.2f V", w.at, w.far)
+		}
+		if w.byMap {
+			return fmt.Sprintf("lambda %.2f %s, %.0f %% leaner than %.2f, which is the leanest mixture the ECU can have commanded there (stoichiometric, or the leanest of this tune's power-mode targets for that engine speed and load; the commanded mixture is not in the log)", w.lam, position, w.err, w.tgt) + location
+		}
+		return fmt.Sprintf("lambda %.2f against %.2f commanded (%.0f %% lean), %s", w.lam, w.tgt, w.err, position) + location
+	}
+	// A moderate singleton does not establish a sustained excursion. If
+	// a reduction the pooled data supported was held at its breakpoint,
+	// retain the observed peak in the MAF report as well as the fuel check.
+	// Each reading counts once, however many held breakpoints it lies on.
+	var isolatedHeld leanest
+	isolatedN, isolatedUntimed := 0, 0
+	for _, reading := range isolatedModerate {
+		held := false
+		for _, i := range reading.points {
+			held = held || have[i] && raw[i] <= -opt.Deadband && newV[i] >= old[i]
+		}
+		if !held {
+			continue
+		}
+		isolatedN++
+		if reading.w.assumed {
+			isolatedUntimed++
+		}
+		if reading.w.err > isolatedHeld.err {
+			isolatedHeld = reading.w
+		}
+	}
+	switch {
+	case isolatedN == 1 && isolatedUntimed == 0:
+		p.find(Info, "Isolated wideband reading at a held MAF breakpoint", "The controller read %s. Dwell is unknown for this isolated observation. The combined samples at the affected breakpoint supported a decrease, and the under-load evidence kept its airflow from being reduced.", against(isolatedHeld))
+	case isolatedN > 0:
+		// A run of readings whose time is an assumption is no isolated
+		// observation, and its count is part of the evidence (PR 32 review).
+		p.find(Info, "Wideband readings of unknown duration at held MAF breakpoints", "On %d controller reading(s) the wideband read more than %g %% leaner than commanded without a measured duration: %d of them on rows whose time is an assumption, the others isolated. How long they lasted is not known. The leanest was %s. The combined samples at the affected breakpoints supported a decrease, and the under-load evidence kept their airflow from being reduced.", isolatedN, leanMin, isolatedUntimed, against(isolatedHeld))
 	}
 	// leanestOf words the reading that is quoted as the leanest of a kind,
 	// and says so when it is one taken as power mode started or ended.
@@ -972,10 +1192,13 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		if math.Max(leanWorst.inside.err, leanWorst.edge.err) >= veryLeanDanger {
 			sev, what = Danger, "If the reading is right, the engine ran dangerously lean under load. Check the fuel supply (pump, filter, pressure regulator, injectors) and the wideband itself before driving at full load again."
 		}
-		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was %s. A sample is judged by the leanest of the wideband readings around its moment, so that one lean reading is not evened out by the one next to it. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, leanestOf(leanWorst), leanHeld, what)
+		if isolatedSevere > 0 {
+			what += fmt.Sprintf(" Dwell is unknown for %d of these controller readings.", isolatedSevere)
+		}
+		p.find(sev, "Wideband read very lean in power mode", "In power mode the wideband read more than %.0f %% leaner than commanded on %d sample(s). The leanest was %s. Each controller timestamp counts once. If readings at that timestamp disagree, the leanest is reported. Readings that far out are not used to size a correction (that is what \"Ignore trims beyond\" is for), but they are not ignored either: no airflow is taken out at the points of the curve they fall on (%d kept as they are because of this). %s", opt.MaxTrim, leanN, leanestOf(leanWorst), leanHeld, what)
 	}
 	if briefN > 0 {
-		p.find(Warn, "Wideband read very lean for a moment in power mode", "On %d power-mode sample(s) taken while throttle or airflow was changing, the wideband read more than %.0f %% leaner than commanded, each time for less than %.1f s. The leanest was %s. A lean reading for a moment while the airflow changes can come from the wideband reading late as well as from the mixture, so it is not counted as a lean condition here. It is not ignored either: no airflow is taken out at the points of the curve these readings fall on. If it shows on every pull, look at the pull in the log viewer.", briefN, opt.MaxTrim, spellMin, against(briefWorst))
+		p.find(Warn, "Wideband read very lean for a moment in power mode", "On %d power-mode sample(s) taken while throttle or airflow was changing, the wideband read more than %.0f %% leaner than commanded, without establishing a run of %.1f s. The leanest was %s. A lean reading for a moment while the airflow changes can come from the wideband reading late as well as from the mixture, so it is not counted as a lean condition here. It is not ignored either: no airflow is taken out at the points of the curve these readings fall on. If it shows on every pull, look at the pull in the log viewer.", briefN, opt.MaxTrim, spellMin, against(briefWorst))
 	}
 	if blindNoTarget > 0 {
 		p.find(Warn, "Wideband reading without the commanded mixture", "On %d power-mode sample(s) the logs hold a wideband reading but not the mixture the ECU commanded, so the reading could not be judged: the tune has several power-mode targets and the log does not say which one applied. Those samples size nothing. No airflow is taken out at the points of the curve they fall on (%d kept as they are because of this): less airflow there is a leaner mixture in power mode, and the wideband may have read lean. Log the commanded mixture as well. This program reads it from a column named, for example, \"Lambda target\" or \"Power Mode - Fuel Ratio Target\".", blindNoTarget, blindHeld)
@@ -995,7 +1218,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		if slowHeld > 0 {
 			sev, held = Warn, fmt.Sprintf("%d of them were kept as they are because of this, against what the closed-loop fuel trims ask for.", slowHeld)
 		}
-		p.find(sev, "Wideband read lean in power mode for a while", "On %d power-mode sample(s) the wideband read more than %.0f %% leaner than commanded, for %.1f s or more at a stretch. The leanest was %s. %d of those samples size nothing, because they were taken while throttle or airflow was changing, as power mode started or ended, or with no second reading close by. Lean for that long is not noise: no airflow is taken out at the points of the curve these samples fall on, whatever the other samples of those points average. %s The fuelling check reports how long the mixture was lean under load.", slowN, leanMin, spellMin, leanestOf(slowWorst), slowUnsized, held)
+		duration := fmt.Sprintf("in a series spanning at least %.1f s at the recorded controller sampling rate", spellMin)
+		if slowUntimed > 0 {
+			duration = fmt.Sprintf("across a run of observations with unknown dwell for %d reading(s)", slowUntimed)
+		}
+		p.find(sev, "Wideband read lean in power mode for a while", "On %d power-mode sample(s) the wideband read more than %.0f %% leaner than commanded, %s. The leanest was %s. %d observations were associated with rows that could not size a correction. The affected points keep their airflow. %s The fuelling check reports how long the mixture was lean under load.", slowN, leanMin, duration, leanestOf(slowWorst), slowUnsized, held)
 	}
 	if coldLean > 0 {
 		p.find(Info, "Wideband read lean before the engine was warm", "%d of the lean power-mode samples named above were taken with the coolant below %.0f °C. Nothing is sized from a sample of an engine that is not warm, because the ECU enriches the mixture then. A lean wideband in power mode counts there as it does anywhere else: the points of the curve those samples fall on lose no airflow. If the log starts with a cold start, bear in mind that a wideband controller does not measure the mixture while its sensor heats up, and what it puts out then can look like a lean reading.", coldLean, minECT)

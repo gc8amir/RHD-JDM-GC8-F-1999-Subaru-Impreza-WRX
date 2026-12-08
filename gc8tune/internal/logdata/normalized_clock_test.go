@@ -85,7 +85,7 @@ func TestNormalizedClockEvidenceAcrossTwoImports(t *testing.T) {
 			l := original
 			for n := 1; n <= 2; n++ {
 				csv := normalizedClockCSV(t, l)
-				if strings.Contains(csv, rowTimeColumn) != (len(tc.marks) > 0) {
+				if strings.Contains(csv, rowTimeColumn) != (len(tc.marks) > 0 || len(original.missingStamps) > 0) {
 					t.Fatalf("round %d: unexpected clock layout: %s", n, csv)
 				}
 				l = mustParse(t, csv)
@@ -265,6 +265,85 @@ func TestNormalizedClockCannotClaimAnOriginalRecordedParameter(t *testing.T) {
 		}
 		if !genuine && (len(l.Channels) != 1 || !slices.Equal(l.TimeAssumed, []bool{false, true})) {
 			t.Fatalf("metadata in %q affected channels or row flags", h)
+		}
+	}
+}
+
+func TestNormalizedBoundedSourceTimeKeepsClockAndSizing(t *testing.T) {
+	const sample = "Time (s),Engine speed (rpm),AEM Lambda Ratio (lambda)\n0,2000,.8\n.125,2000,.8\n,2000,1.2\n.375,2000,.8\n.5,2000,.8\n"
+	l := mustParse(t, sample)
+	for round := 0; round <= 2; round++ {
+		delay := 0.0
+		l.WidebandKey, l.WidebandTune, l.ExternalWideband, l.WidebandDelay = ControllerLambda, "test", true, &delay
+		q := l.QualifiedWideband("test")
+		_, rows := q.EngineRows()
+		events := q.WidebandObservations(0, rows)
+		if l.TimeEstimated || len(l.TimeAssumed) != 0 || len(events) != 5 ||
+			events[1].Assumed || !events[2].Assumed || events[3].Assumed ||
+			events[2].Hi != 1.2 || events[2].Time != .25 {
+			t.Fatalf("round %d: new source warning changed a timestamp or lost its provenance: %+v", round, events)
+		}
+		_, _, _, qualified := q.WidebandEvidence(0)
+		if !slices.Equal(qualified, []float64{.8, .8, 1.2, .8, .8}) {
+			t.Fatalf("round %d: original aligned sizing path changed: %v", round, qualified)
+		}
+		if round < 2 {
+			saved := normalizedClockCSV(t, l)
+			if !strings.Contains(saved, "0.250,2000,1.2,I\r\n") || strings.Contains(saved, rowEstimatedSourceMarker) {
+				t.Fatalf("round %d: bounded source time has wrong format: %s", round, saved)
+			}
+			l = mustParse(t, saved)
+		}
+	}
+}
+
+func TestNormalizedSourceClockScopeCannotClearOtherRestrictions(t *testing.T) {
+	const head = "Time (s),Engine speed (rpm)," + rowTimeColumn + "\n"
+	const data = "0,2000,0\n.125,2000,1\n.125,2000,2\n.25,2000,0\n.375,2000,I\n.5,2000,0\n"
+	const marker = rowEstimatedSourceMarker + "\n"
+	const estimated = estimatedTimeMarker + "\n"
+	const coarse = coarseSourceMarker + "\n"
+	unused := fmt.Sprintf("The line %q was not used", rowEstimatedSourceMarker)
+	// Missing, duplicate, or conflicting format markers cannot override
+	// a legacy filewide estimate, or be mistaken for a verified clock. Like
+	// any other line that begins with #, such a marker is then a comment:
+	// the file opens as it would without it, and its notes say so.
+	for _, invalid := range []struct {
+		csv       string
+		estimated bool
+	}{
+		{marker + head + data, false},
+		{estimated + marker + marker + head + data, true},
+		{estimated + estimated + marker + head + data, true},
+		{estimated + marker + coarse + coarse + head + data, true},
+		{estimated + marker + "Time (s),Engine speed (rpm)\n0,2000\n.125,2000\n.25,2000\n", true},
+	} {
+		l := mustParse(t, invalid.csv)
+		if l.TimeEstimated != invalid.estimated || l.unverifiedClock != invalid.estimated || !slices.ContainsFunc(l.Warnings, func(w string) bool { return strings.HasPrefix(w, unused) }) {
+			t.Fatalf("invalid source clock scope used, or not said: estimated %v, unverified %v, notes %q in %q", l.TimeEstimated, l.unverifiedClock, l.Warnings, invalid.csv)
+		}
+	}
+	// Any other line that begins as a source clock marker is a comment.
+	for _, comment := range []string{"# gc8tune source clock: my note\n", "  # gc8tune source clock: row estimates, more\n"} {
+		plain := mustParse(t, comment+"Time (s),Engine speed (rpm)\n0,2000\n.1,2000\n.2,2000\n")
+		if plain.TimeEstimated || plain.unverifiedClock || !slices.Equal(plain.Time, []float64{0, .1, .2}) {
+			t.Fatalf("a comment changed the clock: %v, %v, %v", plain.TimeEstimated, plain.unverifiedClock, plain.Time)
+		}
+		with, without := mustParse(t, estimated+marker+comment+head+data), mustParse(t, estimated+marker+head+data)
+		if with.unverifiedClock != without.unverifiedClock || !slices.Equal(assumedRows(with), assumedRows(without)) || !slices.Equal(with.Warnings, without.Warnings) {
+			t.Fatalf("a comment changed a scoped clock: %v, %v, %q", with.unverifiedClock, assumedRows(with), with.Warnings)
+		}
+	}
+	if l := mustParse(t, estimated+marker+head+"0,2000,0\n.125,2000,0\n.25,2000,0\n"); !l.unverifiedClock {
+		t.Fatal("row scope cleared the global estimate with no matching row evidence")
+	}
+	// Even a well-formed scoped export cannot certify the physical unit of
+	// its own input. Nor can I turn a legacy assumed row back into a measurement.
+	for _, scope := range []string{"", marker} {
+		l := mustParse(t, estimated+scope+strings.Replace(head, "Time (s)", "Time", 1)+data)
+		if !l.unverifiedClock || !slices.Equal(assumedRows(l), []int{1, 2}) ||
+			!l.missingStamps.has(4) || !l.Gap[2] {
+			t.Fatalf("scope %q replaced independent clock restrictions: %v, %v", scope, l.TimeAssumed, l.Gap)
 		}
 	}
 }
