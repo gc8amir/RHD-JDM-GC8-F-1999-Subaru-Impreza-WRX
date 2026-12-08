@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 13:04 UTC.
+Last updated: 2026-12-08, 13:31 UTC.
 
 ## Progress
 
-**About 68 % (estimate; 357 of 525 points).** The figure is points done out of points in the
+**About 68 % (estimate; 359 of 529 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -78,9 +78,9 @@ is worked out again; the change is noted under the table.
 | 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
 | 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with `4bfdd56` |
 | 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | done with `50a51f2` |
-| 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | done with the commit of 2026-12-08, 13:04 UTC ("Commit by commit") |
-| 19i. Line 19 (from the check): four sentences of the capability map that the code does not keep: "tested with ... a virtual serial link" (that replay was Codex's, outside this repository), "the standard diagnostic values only" (an unconfirmed advance-multiplier address can be ticked), a wideband column "recognised and used" (used only once it is confirmed), and the 58 archived originals (Codex's replay) | 1 | open |
-| 19j. Line 19: a direct Bluetooth socket connection as projectLAMBDA's own logs show it using, and the comparison against beta 1.7.3.6: not built or done here; said plainly in the capability map | 1 | open |
+| 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | done with `8e1bc0f` |
+| 19i. Line 19 (from the check): four sentences of the capability map that the code does not keep: "tested with ... a virtual serial link" (that replay was Codex's, outside this repository), "the standard diagnostic values only" (an unconfirmed advance-multiplier address can be ticked), a wideband column "recognised and used" (used only once it is confirmed), and the 58 archived originals (Codex's replay) | 1 | done with the commit of 2026-12-08, 13:31 UTC ("Commit by commit") |
+| 19j. Line 19: a direct Bluetooth socket connection as projectLAMBDA's own logs show it using, and the comparison against beta 1.7.3.6: not built or done here; said plainly in the capability map | 1 | done with the commit of 2026-12-08, 13:31 UTC ("Commit by commit") |
 | 20. Two independent final reviews together with Codex (owner, 2026-12-07): each one a review here by agents that did not write the code, the same commit handed to Codex, and what both turn up fixed | 6 | open; a guess |
 | 21a. Owner's request of 2026-12-07 (about 03:10 UTC): read every other Claude Code chat on this project before committing | 1 | done: the project thread and its coordinator were read to their start; see "Open", item 10 |
 | 21b. The same request: check both repositories for new commits, branches, pull requests and comments | 1 | done at 03:25 and again at 03:52 UTC; Codex's newest commit is `4bb4cb5` |
@@ -98,7 +98,7 @@ is worked out again; the change is noted under the table.
 | 23c. The design of the coach: the stages, the values each one reads, what the driver is told, what counts as a usable pass, what ends a pass early, which analysis builds the revision, what must hold before the next stage | 2 | open |
 | 23d. Knock information on the live link. The link reads a standard knock value and a knock switch whose meaning on this ECU is not confirmed (finding A3/L3 of line 22c); the advance multiplier, fine learning and feedback knock that projectLAMBDA's logs carry are read by the vendor's program at addresses this program does not have. Without it no stage under load can be run from the program's own link | 3 | open; needs the owner (see "Open", item 11) |
 | 23e. The stage engine in the server: the stages, their state kept across restarts, which revision is installed, tests against the simulator | 4 | open; a guess |
-| 23f. The values to read chosen by the program for each stage, in a fast and a slow group, and the rate a stage needs checked against the rate the link gives | 2 | open; a guess |
+| 23f. The values to read chosen by the program for each stage, and the rate a stage needs checked against the rate the link gives. Fast and slow groups of the standard set were studied on 2026-12-08 and not built: at most 6.7 scans a second against 5.9, worked out, and empty cells that three analyses misread (line 23cq; entry of 13:31 UTC) | 2 | open; a guess; with the coach |
 | 23g. Passes recognised while driving (the gear from the ratio of road speed to engine speed, throttle, the sweep of engine speed, temperatures) and warnings to lift (knock, a lean mixture, boost over target) | 4 | open; a guess |
 | 23h. The page: what to do next in a few large words, progress per stage and gear, the result of each pass | 4 | open; a guess |
 | 23i. The full-throttle stages: each of gears 1 to 5 covered, only a wideband from 5000 rpm on, gears 4 and 5 marked for the track, the revision from the passes under both sets of rules, a check drive after each flash | 5 | open; a guess |
@@ -190,7 +190,8 @@ is worked out again; the change is noted under the table.
 | 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
-| **Total** | **525** | **357 done** |
+| 23cq. Found by the study of line 23f (rows with an empty cell; P1s: a number that is not true, missing warnings, an untrue reason): (a) the fuelling check sizes a closed-loop row whose long-term trim is empty as if the trim were 0, and adds it into the closed-loop trim; (b) its narrowband check starts counting again after a row whose front-sensor voltage is empty, so where the sensor is read on one row in four its Danger warning is never given (goes with line 23ck); (c) the airflow analysis places a row whose MAF voltage is empty by its airflow and counts it as placed by voltage, without the note that the voltage was not logged; (d) it rejects a row whose coolant temperature is empty as "engine not warm"; (e) injector duty peaks and their seconds are worked out only from rows with the pulse width. (a) to (c) are named in Safety and limits as not handled yet. Imported and merged logs can have such rows. Wanted: such a row left out of what needs the value, durations judged from the rows that are left, true reasons, each with a test | 4 | open |
+| **Total** | **529** | **359 done** |
 
 Changes to the plan:
 
@@ -659,6 +660,13 @@ Changes to the plan:
   standard set names the values the ECU does not offer, and a recording
   keeps when it started, with the time zone. 357 of 525 points are done:
   68 %. Next: line 23f.
+- 2026-12-08, 13:31 UTC. Lines 19i and 19j (1 point each) are done with
+  this commit. Line 23f was studied: fast and slow groups of the
+  standard set give at most 6.7 scans a second against 5.9 (worked out)
+  and would leave empty cells, which three analyses misread; they are
+  not built, and line 23f stays open with the coach. The study found
+  new line 23cq (4 points), so the total went from 525 to 529. 359 of
+  529 points are done: 68 %. Next: line 19e.
 
 ## Flagged for a deeper review
 
@@ -701,9 +709,9 @@ Second: getting a lost link back, and which times count as measured.
 | `4bfdd56` (line 19f) | with "Reconnect by itself", a link on which no reading has come back for 10 s is brought back like one whose port failed | `server/live.go` (the reading loop: `answered`, `quiet`), `live_hold.go` (`quietFor`) | changes what happens with the ignition switched off on the default setting (the link ends if the ignition stays off for the 5 minutes of trying); tested with simulated ports only, never on the owner's adapter |
 
 Not flagged so far: `861f74d` (the watched folder), `ee64d06` (a line
-above the heading), `50a51f2` (breaks in the live charts), the commit of
-line 19h (values not offered named; the start of a recording), commits
-that change only the page, and commits of documents or of this log.
+above the heading), `50a51f2` (breaks in the live charts), `8e1bc0f`
+(values not offered named; the start of a recording), commits that
+change only the page, and commits of documents or of this log.
 
 ## Commit by commit
 
@@ -713,7 +721,78 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 13:04 UTC. "server, page: the standard set names the values the ECU does not offer; a recording keeps when it started, with
+**2026-12-08, 13:31 UTC. "docs, worklog: fast and slow groups studied and not built (line 23f); the capability map says what it does not keep
+(lines 19i, 19j); rows with an empty cell (new line 23cq)"** (parent `8e1bc0f`).
+- Why: line 23f was the next step on the logging limit: values read in a
+  fast and a slow group, so that those that change fast are read more
+  often within the 480 bytes a second of the line. Before building it,
+  two studies of the code (read only, nothing run) asked which values
+  can be read less often without changing a suggestion or a warning, and
+  what reading in groups would take. Lines 19i and 19j: sentences of the
+  capability map that the code does not keep.
+- What the study found (worked out from the code; nothing measured):
+  - The standard set (14 values, 17 bytes, one request) gives at most
+    5.9 scans a second. With coolant temperature, intake temperature and
+    long-term trim read one per scan in turn: 6.6 (+11 %); read every
+    fourth scan: 6.7 (+12.5 %); with only the two temperatures read less
+    often: 6.2 to 6.4. Each request carries 13 bytes of framing, and the
+    three values are 3 of the 17 bytes, so little is saved. The simulated
+    car read 5.4 against its 5.9, so the car would likely gain less.
+  - A value read less often leaves its cell empty in the rows between,
+    and the analyses misread such rows today. Checked here in the code:
+    the fuelling check sizes a closed-loop row without its long-term trim
+    as if the trim were 0 and adds it into the closed-loop trim
+    (`autotune/fuel.go`, the closed-loop branch: `lt` stays 0), so +12 %
+    read on one row in four counts as about +3 %; its narrowband check
+    starts counting again after a row without the front-sensor voltage
+    (`leanRun, oddRun = 0, 0`), so with one reading in four the 0.3 s it
+    needs is never reached and its Danger warning is not given; the
+    airflow analysis rejects a row without coolant temperature as
+    "engine not warm" (`autotune/maf.go`, `cold`). From the study, to be
+    shown with tests: a row without MAF voltage is placed on the curve by
+    its airflow and counted as placed by voltage; injector duty peaks are
+    missed over rows without pulse width. The study also named as a P0
+    that the hold "independent stock oxygen sensor and wideband disagree"
+    is lost on a row without the front-sensor voltage. Checked here, it
+    is not one: such a row is judged as in a log without that sensor, by
+    the source-qualified wideband (`autotune/wideband_source.go`,
+    `mixtureSafety`).
+  - The program's own recordings hold no knock value the analyses use,
+    no commanded mixture and no boost target, so giving timing back and
+    raising duty are held on every row of them, whatever the rate.
+- Decision: fast and slow groups are not built. They give little, and
+  every recording would have empty cells that three analyses misread.
+  What gives more readings a second: continuous reads (20.9 a second for
+  the standard set; built, waiting for one test on the car), and fewer
+  values per stage, which the coach is to choose. Line 23f stays open
+  for that, with the coach (lines 23c and 23e).
+- What changed:
+  - `docs/capabilities.md` (line 19i): "Tested with simulated ECUs and a
+    virtual serial link" now says the virtual serial link was Codex's,
+    outside this repository; "the standard diagnostic values only" now
+    names the unconfirmed advance-multiplier address that **Offer
+    unconfirmed values too** offers; a wideband column is "recognised
+    and used" only once its source has been confirmed, and reading a
+    controller on a second port is not built; the replay of the 58
+    archived originals is named as Codex's, outside this repository.
+    Line 19j: a direct Bluetooth socket connection, as projectLAMBDA's
+    logs show it using, is said not to be built; beta 1.7.3.6 is said
+    not to have been scanned or compared.
+  - `docs/safety-and-limits.md`: the sentence that a row with an empty
+    field is left out by the analysis that needs it now names the three
+    cases checked above, in which it does not hold yet.
+  - This log: lines 19i and 19j done; line 23f rewritten; new line 23cq
+    (4 points), so the total went from 525 to 529 points.
+- Tests: none changed (documents and this log only); the gate ran the
+  whole suite.
+- Deeper review: not flagged: documents and this log only.
+- Next for Codex: please replay `4bfdd56` (flagged), `50a51f2` and
+  `8e1bc0f`, and say whether you agree to leave fast and slow groups
+  unbuilt. Next here: line 19e (the AEM 30-0310 read on a second port
+  while the link runs), starting with a study of what it takes; then
+  23cq with 23ck, 23cm, 23cg, 23ch, 23v and 22d.
+
+**2026-12-08, 13:04 UTC. `8e1bc0f` "server, page: the standard set names the values the ECU does not offer; a recording keeps when it started, with
 the time zone (line 19h)"** (parent `50a51f2`).
 - Why: line 19h (from the check of line 19). (a) Where the standard set
   was read, a value of it that the ECU did not offer was left out without
