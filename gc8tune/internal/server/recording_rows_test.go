@@ -195,3 +195,37 @@ func TestSavedRecordingRowsFromEarliestNativeCSV(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedRecordingShowsPortsOnlyAtARecordedLinkLoss(t *testing.T) {
+	const annotation = "# gc8tune link lost on \"COM7\", back on \"COM15\"\r\n"
+	const elapsedAndRPM = "Time (s),Engine speed (rpm)"
+	for _, tc := range []struct {
+		name    string
+		headers string
+		body    string
+		wantRow int64
+	}{
+		{"marked second row", ",Link lost before this row", "0,1000,0\r\n" + annotation + "1,1100,1\r\n", 2},
+		{"first recorded sample", ",Link lost before this row", annotation + "0,1000,1\r\n1,1100,0\r\n", 0},
+		{"link flag cleared", ",Link lost before this row", "0,1000,0\r\n" + annotation + "1,1100,0\r\n", 0},
+		{"missed scan only", ",Scan missed before this row", "0,1000,0\r\n" + annotation + "1,1100,1\r\n", 0},
+		{"no link column", "", "0,1000\r\n" + annotation + "1,1100\r\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := "# gc8tune recording source: SSM2\r\n" + elapsedAndRPM + tc.headers + "\r\n" + tc.body
+			for _, start := range []int64{1, 0} {
+				page, err := readRecordingPage(context.Background(), strings.NewReader(original), start)
+				if err != nil || len(page.Rows) != 2 || page.Rows[0][1] != "1000" || page.Rows[1][1] != "1100" {
+					t.Fatalf("start %d: readings %+v, err %v", start, page.Rows, err)
+				}
+				var want []rowPorts
+				if tc.wantRow != 0 {
+					want = []rowPorts{{Row: tc.wantRow, PortChange: logdata.PortChange{LostOn: "COM7", BackOn: "COM15"}}}
+				}
+				if !reflect.DeepEqual(page.Ports, want) {
+					t.Errorf("start %d: got %+v, want %+v", start, page.Ports, want)
+				}
+			}
+		})
+	}
+}

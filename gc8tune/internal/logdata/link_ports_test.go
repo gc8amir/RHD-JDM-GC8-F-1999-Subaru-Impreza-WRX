@@ -185,3 +185,28 @@ func TestRowsLeftOutKeepThePortsOfTheLinksLostAmongThem(t *testing.T) {
 		t.Errorf("the log itself: %v", lg.PortChanges)
 	}
 }
+
+func TestPortNamesRequireTheRecordedLinkFlag(t *testing.T) {
+	for _, flag := range []string{"1", "0", "2", "-1", "0.5", "1.0", "+1"} {
+		t.Run(flag, func(t *testing.T) {
+			note := portsLine("COM7", "COM15")
+			text := portsHeading + "0,1000,0\r\n" + note + "1,1100," + flag + "\r\n2,1200,1\r\n"
+			lg, err := ParseCSV("drive.csv", []byte(text), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantNote := flag == "1"
+			var out bytes.Buffer
+			if err := WriteCSV(&out, lg); err != nil {
+				t.Fatal(err)
+			}
+			_, attached := lg.PortChanges[1]
+			if attached != wantNote || strings.Contains(out.String(), note) != wantNote || lg.PortChanges[2].Changed() {
+				t.Fatalf("flag %q: imported port changes %v, exported %q", flag, lg.PortChanges, out.String())
+			}
+			if lg.LinkLosses[1] != (flag != "0") || !lg.LinkLosses[2] || lg.Len() != 3 {
+				t.Fatalf("flag %q: boundaries %v across %d rows", flag, lg.LinkLosses, lg.Len())
+			}
+		})
+	}
+}

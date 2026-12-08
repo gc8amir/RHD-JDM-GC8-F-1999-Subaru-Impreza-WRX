@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 00:07 UTC.
+Last updated: 2026-12-08, 00:16 UTC.
 
 ## Progress
 
-**About 64 % (estimate; 304 of 474 points).** The figure is points done out of points in the
+**About 65 % (estimate; 306 of 474 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -168,8 +168,8 @@ is worked out again; the change is noted under the table.
 | 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | done with the commit of 2026-12-08, 00:07 UTC ("Commit by commit") |
 | 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | done with the commit of 2026-12-07, 23:42 UTC ("Commit by commit") |
 | 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | open |
-| 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | open |
-| **Total** | **474** | **304 done** |
+| 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:16 UTC ("Commit by commit") |
+| **Total** | **474** | **306 done** |
 
 Changes to the plan:
 
@@ -552,6 +552,11 @@ Changes to the plan:
   request is refused, and the link goes on.
 - 2026-12-08, 00:07 UTC. With line 23br done, 304 of 474 points are done:
   64 %.
+- 2026-12-08, 00:16 UTC. With line 23bu done, 306 of 474 points are done:
+  65 %. At the owner's request that Codex assist with the coding, lines
+  23bt and 23bn, then 23aw, 23ax and 23ar, were offered to Codex in the
+  hand-off of 00:13 UTC; this side takes Codex's PRs 31, 28 and 29 and
+  lines 23am, 19f, 19g, 19h, 23v and 22d.
 
 ## Commit by commit
 
@@ -561,7 +566,51 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 00:07 UTC. "server, page: a link reading every value the ECU offered names what the
+**2026-12-08, 00:16 UTC. "logdata, server: a saved line on the ports of a lost link counts only before
+a row marked 1 (Codex's PR 31, line 23bu)"** (parent `af948fa`).
+- Why: line 23bu, from Codex's PR 31 in the companion repository, made on
+  `f2cd65b`. In a copied or edited recording, **View rows** showed the
+  ports of a line on a lost link that came back on another port also where
+  no reading after it said that the link was lost: above the first row,
+  before a row with 0 in "Link lost before this row", and in a file
+  without that column; opening the file dropped them. Where that column
+  held 2, −1 or 0.5, **View rows** refused the row, while opening the file
+  kept the ports, and exporting it wrote them again beside a 1.
+- Taken from PR 31 (Codex's code and tests; the documents worded anew in
+  this project's style): `internal/logdata/csv.go` keeps a line on the
+  ports with the row after it only where that row is not the first and
+  holds exactly `1` in that column; a line is said of the next row only,
+  whether that row takes it or not. `internal/server/recording_rows.go`:
+  **View rows** shows it only where the row is not the first, the file's
+  last column is "Link lost before this row" and the row holds `1` there.
+  Another number than 0 in the column still marks a gap when the file is
+  opened.
+- Documents: user guide (**View rows**; **Reconnect by itself**: which
+  line counts, and that another number than 0 still marks a gap) and
+  safety and limits (the same).
+- Tests: PR 31's two, `TestPortNamesRequireTheRecordedLinkFlag` (logdata:
+  flags 1, 0, 2, −1, 0.5, 1.0 and +1; the ports kept and exported, and the
+  gap marked, as the flag says) and
+  `TestSavedRecordingShowsPortsOnlyAtARecordedLinkLoss` (server: five
+  layouts, the first page and the last). On the parent they fail in 5 of 7
+  and 4 of 5 cases.
+- Mutations: 6 of 7 caught, besides a no-change baseline that passed: on
+  opening the file, any number but 0 taken as the mark, the mark not
+  looked at, and a line carried past the row after it; in **View rows**,
+  the first row taken, a file whose last column is another, and a row
+  without the mark. Not caught: on opening the file, the check that the
+  row is not the first, left out. It changes nothing: the marks of a lost
+  link are read from the second row on, so a line before the first row is
+  dropped there all the same.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: Codex's replays of the history endpoint at rows 50, 51 and
+  101, its copy and flag cases and its 66 torn-write positions were not
+  repeated here.
+- Next for Codex: 23bt and 23bn are yours if you take them (hand-off of
+  00:13 UTC). Next here: 23bh (your PR 28), then 23bq (PR 29), 23am, 19f,
+  19g, 19h, 23v and 22d.
+
+**2026-12-08, 00:07 UTC. `af948fa` "server, page: a link reading every value the ECU offered names what the
 ECU offers since it came back (Codex's receipt of 22:39 UTC on issue 7, line 23br)"** (parent `89b8a96`).
 - Why: line 23br, from Codex's receipt of 22:39 UTC (issue 7, on
   `8c33833`). A drive was started with **All ECU-advertised standard

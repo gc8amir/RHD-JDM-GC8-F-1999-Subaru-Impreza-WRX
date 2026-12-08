@@ -326,13 +326,14 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		if i != rows+1 {
 			aligned = false
 		}
-		if pending.Changed() {
+		// Only a recorded link marker can support the attached port names.
+		if pending.Changed() && rows > 0 && gcol >= 0 && f[gcol] == "1" {
 			if ports == nil {
 				ports = make(map[int]PortChange)
 			}
 			ports[rows] = pending
-			pending = PortChange{}
 		}
+		pending = PortChange{}
 		rows++
 	}
 	if rows == 0 {
