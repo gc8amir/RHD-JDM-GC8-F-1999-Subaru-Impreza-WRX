@@ -259,9 +259,6 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 			continue
 		}
 		for k := e.FirstRow; k <= e.LastRow; k++ {
-			if partialUnlogged(k) {
-				events[j].Conflict = true // the instantaneous global bound cannot establish local dwell
-			}
 			rows[k].conflict = rows[k].conflict || e.Conflict || !logdata.ValidLambda(e.Lo) || !logdata.ValidLambda(e.Hi)
 			rows[k].assumed = rows[k].assumed || e.Assumed
 		}
