@@ -184,6 +184,28 @@ type mark struct {
 	// sensor read the mixture as a narrowband. high: the cell the row is
 	// counted on is one the ECU reads at wideOnlyRPM or above (forCell).
 	nb, high bool
+	// also: the other places the engine can have been at the moment of
+	// the mark. A wideband reading between two ECU polls is quoted with
+	// the poll it was judged against (rpm, load, tps) and holds as well
+	// what it would hold at the other poll and at each row between the
+	// two (fuel_observations.go): which of them the engine was nearer at
+	// its moment is not known (line 23by).
+	also []engineAt
+	// unjudged: a lean wideband reading that the fuelling check counts but
+	// cannot judge against one poll (one judged against no poll, or one at
+	// a change of operating state): how lean it was, and for how long, is
+	// not known, so by and dt are 0 (line 23cb).
+	unjudged bool
+}
+
+// engineAt is a place the engine can have been at: engine speed, load and
+// throttle, NaN where the row does not say.
+type engineAt struct{ rpm, load, tps float64 }
+
+// places returns where the engine can have been at the moment of the mark:
+// where its row says, then the places in also.
+func (m mark) places() []engineAt {
+	return append([]engineAt{{m.rpm, m.load, m.tps}}, m.also...)
 }
 
 // worse reports whether m shows more of its sign than o.
@@ -198,6 +220,9 @@ func (m mark) worse(o mark) bool {
 		if m.front {
 			return m.by < o.by
 		}
+		// Of two wideband readings, the leaner (below): one that the
+		// fuelling check could not judge against one poll has no figure
+		// (unjudged, by 0) and comes after one that has.
 	case sNoMix:
 		return !m.nb && o.nb // a row with no reading at all is quoted first
 	}
@@ -212,6 +237,9 @@ func (m mark) what() string {
 	case sLean:
 		if m.front {
 			return fmt.Sprintf("the front oxygen sensor read lean in power mode (down to %.2f V)", m.by)
+		}
+		if m.unjudged {
+			return "the mixture read more than 4 % leaner than the command of a poll nearest it, and cannot be judged against one poll"
 		}
 		return fmt.Sprintf("the mixture read up to %.0f %% leaner than commanded", m.by)
 	case sOver:
@@ -523,9 +551,10 @@ func (x *ground) against() Against {
 // (rows) and throttle (columns). A reading that shows the engine at a limit
 // holds every cell of the engine speed rows it has a share in, whatever the
 // throttle: boost above its target, knock or a lean mixture at an engine
-// speed holds the duty of that engine speed. A reading that is missing holds
-// the cells the row has a share in, or the whole of its engine speed rows
-// where the throttle is not known.
+// speed holds the duty of that engine speed; one with places of its own
+// (mark.also) holds those of the engine speed of each. A reading that is
+// missing holds the cells the row has a share in, or the whole of its engine
+// speed rows where the throttle is not known.
 func (a *against) onDuty(ys, xs []float64) [][]grounds {
 	out := make([][]grounds, len(ys))
 	for r := range out {
@@ -544,18 +573,26 @@ func (a *against) onDuty(ys, xs []float64) [][]grounds {
 				continue
 			}
 		}
-		pos, err := grid.Locate(ys, m.rpm)
-		if err != nil {
-			continue
+		rows := make([]bool, len(ys))
+		for _, at := range m.places() {
+			if nan(at.rpm) {
+				continue
+			}
+			pos, err := grid.Locate(ys, at.rpm)
+			if err != nil {
+				continue
+			}
+			if pos.Frac < 1-1e-9 || len(ys) == 1 {
+				rows[pos.Index] = true
+			}
+			if pos.Frac > 1e-9 && pos.Index+1 < len(ys) {
+				rows[pos.Index+1] = true
+			}
 		}
-		var rows []int
-		if pos.Frac < 1-1e-9 || len(ys) == 1 {
-			rows = append(rows, pos.Index)
-		}
-		if pos.Frac > 1e-9 && pos.Index+1 < len(ys) {
-			rows = append(rows, pos.Index+1)
-		}
-		for _, r := range rows {
+		for r, on := range rows {
+			if !on {
+				continue
+			}
 			for c := range xs {
 				out[r][c].note(a.forCell(m, high[r]), 1)
 			}
@@ -565,7 +602,10 @@ func (a *against) onDuty(ys, xs []float64) [][]grounds {
 }
 
 // onCells places what was noted on the cells of a map of engine speed (rows)
-// and load (columns): a cell is told of every mark it has a share in.
+// and load (columns): a cell is told of every mark it has a share in. A mark
+// with places of its own (mark.also) is shared out equally among the places
+// that hold an engine speed and a load, and at each of them among the cells
+// that place has a share in.
 func (a *against) onCells(ys, xs []float64) [][]grounds {
 	out := make([][]grounds, len(ys))
 	for r := range out {
@@ -573,15 +613,29 @@ func (a *against) onCells(ys, xs []float64) [][]grounds {
 	}
 	high := reachesHigh(ys)
 	for _, m := range a.marks {
-		if nan(m.rpm, m.load) {
-			continue
+		var places []engineAt
+		for _, at := range m.places() {
+			if !nan(at.rpm, at.load) {
+				places = append(places, at)
+			}
 		}
-		cells, _, _, err := grid.Weights2(ys, xs, m.rpm, m.load)
-		if err != nil {
-			continue
+		share := map[[2]int]float64{}
+		var order [][2]int
+		for _, at := range places {
+			cells, _, _, err := grid.Weights2(ys, xs, at.rpm, at.load)
+			if err != nil {
+				continue
+			}
+			for _, c := range cells {
+				k := [2]int{c.Row, c.Col}
+				if _, ok := share[k]; !ok {
+					order = append(order, k)
+				}
+				share[k] += c.Weight / float64(len(places))
+			}
 		}
-		for _, c := range cells {
-			out[c.Row][c.Col].note(a.forCell(m, high[c.Row]), c.Weight)
+		for _, k := range order {
+			out[k[0]][k[1]].note(a.forCell(m, high[k[0]]), share[k])
 		}
 	}
 	return out

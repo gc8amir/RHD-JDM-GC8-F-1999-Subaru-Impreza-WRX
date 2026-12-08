@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 06:42 UTC.
+Last updated: 2026-12-08, 07:12 UTC.
 
 ## Progress
 
-**About 65 % (estimate; 320 of 491 points).** The figure is points done out of points in the
+**About 66 % (estimate; 324 of 491 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -171,12 +171,12 @@ is worked out again; the change is noted under the table.
 | 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:16 UTC ("Commit by commit") |
 | 23bv. Codex's PR 32 in the companion repository (on `9ee9e6e`): the fuelling check and the MAF calibration judge each reading of a verified wideband at the time it was recorded, also one between two ECU polls, which holds the cells or points of both polls where it cannot be judged against one; how long lean readings lasted is counted by the controller's times (line 23bt); a file in this program's own layout can mark a row whose time was placed between two written ones (`I`). Wanted: review PR 32, and take it or say why not | 3 | done with `193717e` ("Commit by commit") |
 | 23bw. Found by the review of PR 32 in the code before it as well (SAFE-1): with a long-term trim of +3 to +6 %, a poll near its command already reads more than 4 % lean once the trim is taken out, so a lean controller reading between two such polls does not take their place, and the MAF points of the polls lose 3.8 to 6.2 % of their airflow where the controller read 10 to 12.5 % lean; the fuelling check holds the cell. Wanted: such a reading holds the points it lies on, with a test that fails without it | 2 | open |
-| 23bx. Found by the same review in the code before PR 32 as well (SAFE-2): a controller reading that lies, after the delay, after the last ECU row before a pause or the end of the log, or before the first row after a pause, is judged against no row. A wideband that read 12.5 % lean through a two-second break in the ECU link, or after the ECU log stopped, holds nothing, and fuel and airflow are taken out of the cell on both sides of the break (4.0 and 6.2 %) without a finding. Wanted: such readings hold the cells and points of the nearest rows and are reported, with tests | 3 | done with the commit of 2026-12-08, 06:42 UTC ("Commit by commit") |
-| 23by. Found by the same review (SAFE-3; PR 32 fixed half of it): a lean reading between two polls at different engine speeds passes the timing and duty holds the operating point of the nearer poll only. In a ramp at 800 rpm a second, the boost row that only the other poll touches still got 2.70 more wastegate duty next to a reading 12.5 % lean. Wanted: the mark covers the operating points of both polls, with a test | 2 | open |
+| 23bx. Found by the same review in the code before PR 32 as well (SAFE-2): a controller reading that lies, after the delay, after the last ECU row before a pause or the end of the log, or before the first row after a pause, is judged against no row. A wideband that read 12.5 % lean through a two-second break in the ECU link, or after the ECU log stopped, holds nothing, and fuel and airflow are taken out of the cell on both sides of the break (4.0 and 6.2 %) without a finding. Wanted: such readings hold the cells and points of the nearest rows and are reported, with tests | 3 | done with `8a57aa6` ("Commit by commit") |
+| 23by. Found by the same review (SAFE-3; PR 32 fixed half of it): a lean reading between two polls at different engine speeds passes the timing and duty holds the operating point of the nearer poll only. In a ramp at 800 rpm a second, the boost row that only the other poll touches still got 2.70 more wastegate duty next to a reading 12.5 % lean. Wanted: the mark covers the operating points of both polls, with a test | 2 | done with the commit of 2026-12-08, 07:12 UTC ("Commit by commit") |
 | 23bz. From the mutations of line 23bv: of the first 39 mutations run on PR 32 with its changes, on the code before the last of them, 19 were not caught, nearly all of them holds and exclusions that the fuelling check takes from the controller's readings. Wanted: the whole run on the committed code, and a test for each that is still not caught, or the reason none can catch it | 3 | open |
 | 23ca. Found while writing the tests of line 23bx (in the code before it as well): a log merged by time whose first two rows under the header hold only the controller's reading, as where the ECU is polled on every fourth row, is read with no time column and none of its columns recognised: the header is taken only where a mostly numeric row follows it within two lines, and empty fields count against that. Where only the first row under the header holds only the controller's reading, it is taken for a row of units and dropped, with a warning that says it was not read as one. Wanted: such rows read as rows, with tests | 2 | open |
-| 23cb. Found by the review of line 23bx before its commit (finding 1; in the code before it as well): a lean reading that the fuelling check counts but cannot judge against one poll (one judged against no poll, or one between two polls that is lean against one of them only) holds the fuel cells of its polls, but no timing or wastegate duty: next to a reading 12.5 % lean judged against no poll, the ignition analysis gave timing back on the cells of both polls, and the boost analysis added 2.70 more wastegate duty. Line 23by is to make a lean reading between two polls hold what it would hold on each of them. Wanted: these readings too, with tests | 2 | open |
-| **Total** | **491** | **320 done** |
+| 23cb. Found by the review of line 23bx before its commit (finding 1; in the code before it as well): a lean reading that the fuelling check counts but cannot judge against one poll (one judged against no poll, or one between two polls that is lean against one of them only) holds the fuel cells of its polls, but no timing or wastegate duty: next to a reading 12.5 % lean judged against no poll, the ignition analysis gave timing back on the cells of both polls, and the boost analysis added 2.70 more wastegate duty. Line 23by is to make a lean reading between two polls hold what it would hold on each of them. Wanted: these readings too, with tests | 2 | done with the commit of 2026-12-08, 07:12 UTC ("Commit by commit") |
+| **Total** | **491** | **324 done** |
 
 Changes to the plan:
 
@@ -582,6 +582,8 @@ Changes to the plan:
   of 491 points are done: 65 %. The order changed: lines 23by (with
   23cb) and 23bw come next, as they are ready, then 23bz, whose tests are
   still being written, then 23ca.
+- 2026-12-08, 07:12 UTC. With lines 23by and 23cb done, 324 of 491 points
+  are done: 66 %.
 
 ## Flagged for a deeper review
 
@@ -602,7 +604,8 @@ First: the safety of a suggestion, or what is sent to the ECU.
 | `d75be25`, `e4c851a` | reads lengthened with other values; the line checked first; another ECU ends the link; an answer told from a late one by its size | `ssm/ssm.go`, `ssm/continuous.go` | the code that sends to the ECU, and that ties each answer to its request |
 | `ba458cb` | Codex's continuous read with the serial break, and recordings on disk | `ssm/continuous.go`; `server/live.go`, `live_spool.go`, `recording_history.go` | the one exception to "identify and read" (the break), and the recorder |
 | `193717e` (line 23bv, Codex's PR 32) | each reading of a verified wideband judged at its own time, also between the ECU's polls | `autotune/fuel_observations.go`, `maf.go`, `source_lean_time.go`; `logdata/wideband_observations.go`, `csv.go` (the header lines) | changes which lean readings hold fuel and airflow reductions; 19 of its first 39 mutations were not caught (line 23bz) |
-| the commit of 2026-12-08, 06:42 UTC (line 23bx) | a lean wideband reading judged against no ECU poll holds the polls on either side of it, and is reported | `logdata/wideband_observations.go` (`outside`, the stretch without a poll, the readings next to a pause); `autotune/fuel_observations.go` (`adverse`), `fuel.go` (the closed-loop branch), `maf.go` (the loop over the controller's readings, the closed-loop branch) | decides which lean readings hold fuel and airflow reductions where the log has no ECU poll to judge them by |
+| `8a57aa6` (line 23bx) | a lean wideband reading judged against no ECU poll holds the polls on either side of it, and is reported | `logdata/wideband_observations.go` (`outside`, the stretch without a poll, the readings next to a pause); `autotune/fuel_observations.go` (`adverse`), `fuel.go` (the closed-loop branch), `maf.go` (the loop over the controller's readings, the closed-loop branch) | decides which lean readings hold fuel and airflow reductions where the log has no ECU poll to judge them by |
+| the commit of 2026-12-08, 07:12 UTC (lines 23by, 23cb) | a lean reading between two ECU polls, or one the fuelling check counts but cannot judge against one poll, holds timing and duty at the place of each poll it can belong to | `autotune/against.go` (`places`, `onDuty`, `onCells`, `what`), `fuel_observations.go` (the two marks, `unjudged`) | decides when advance or wastegate duty may be added next to a lean reading |
 
 Second: getting a lost link back, and which times count as measured.
 
@@ -625,7 +628,97 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 06:42 UTC. "autotune, logdata: a lean wideband reading judged against no ECU poll holds the polls
+**2026-12-08, 07:12 UTC. "autotune: a lean reading between two ECU polls, or one the fuelling check cannot judge
+against one poll, holds timing and duty at the place of each poll it can belong to (lines 23by, 23cb)"**
+(parent `8a57aa6`).
+- Why: line 23by (SAFE-3 of the review of PR 32; PR 32 fixed half of it).
+  A lean wideband reading between two polls was placed, for the rules that
+  hold more timing and more wastegate duty, at the poll it was judged
+  against only. Which of the two the engine was nearer at its moment is
+  not known: in a ramp at 800 rpm a second, the engine speed row that only
+  the other poll touches still got 2.70 % more wastegate duty next to a
+  reading 12.5 % lean. Line 23cb (finding 1 of the independent review of
+  line 23bx; in the code before it as well): a lean reading that the
+  fuelling check counts but cannot judge against one poll, under
+  "Wideband reading at a change of operating state" or "Wideband reading
+  judged against no ECU poll", held the fuel cells of its polls, but no
+  timing or wastegate duty at all.
+- What changed: `internal/autotune/against.go`: a lean mark carries, after
+  the place of its row, the other places the engine can have been at its
+  moment (engine speed, load, throttle). On the wastegate duty map it
+  holds every cell of the engine speed rows each of them has a share in
+  (`onDuty`); on the spark maps its time is shared out equally among the
+  places that hold an engine speed and a load, and at each among the
+  cells that place has a share in (`onCells`). A lean mark can now be one
+  without a figure (`unjudged`): how lean the reading was and for how long
+  are not known, so a held change that quotes it says "the mixture read
+  more than 4 % leaner than the command of a poll nearest it, and cannot
+  be judged against one poll" and counts no time for it; of two lean
+  readings on one cell, one with a figure is quoted first.
+  `fuel_observations.go`: the mark of a lean reading between two polls
+  names the place of the other poll and of each row between the two; a
+  reading counted under either of the two warnings above now gives a mark
+  too, with the places of each poll nearest it and of each row between
+  them. User guide (the holds of timing and duty) and safety and limits
+  say so.
+- Left as it is: where the two polls are more than one breakpoint apart,
+  the breakpoints between them that neither poll has a share in are not
+  held, as for any two rows of a log. Checked and left: the poll a reading
+  is judged against always holds an engine speed and a load, as the
+  fuelling check pairs readings only with such polls, so no mark's own
+  place lacks one.
+- Tests: `autotune/between_polls_hold_test.go` (new): a minute at 4000 rpm
+  and full throttle on boost, then a minute at 4800 rpm, both asked to gain
+  duty; and a minute on spark cell [9 9], then one on [5 12], both asked to
+  get timing back. Line 23by: a lean reading on the last poll before the
+  change, a tick after it, a tick before the first poll after it, on that
+  poll, and two in a row between the two: each holds the duty and the
+  timing of each poll it can belong to, quoting its log and time; two in a
+  row show 2/32 s on the duty rows and 1/32 s on each spark cell. Line
+  23cb, on the same two drives: a reading 1.25 s from both polls around it
+  where the ECU stalls for 2.4 s at the change, the same with the wideband
+  0.25 s behind the engine, one after the last poll before a pause at the
+  change, one before the first poll after it, and one between the polls
+  that is lean against the first place's 0.80 only, the second commanding
+  0.88. Each holds the duty and the timing of both places, quoting its log
+  and its time on the engine's clock, without a duration; each has a
+  control without the lean reading, in which both places change. Of two
+  lean readings two ticks apart before the change, the first 12.5 % lean
+  against its poll and the second one that cannot be judged against one
+  poll, 4000 rpm quotes the first and 4800 rpm, held by the second only,
+  quotes the second. On the
+  code before this change, 4800 rpm gains 2.70 % duty and cell [5 12]
+  gets timing back next to a lean reading between two polls; with line
+  23by but not 23cb, every 23cb case with a lean reading fails (2.70 %
+  more duty at both engine speeds, 1.00° of timing back on both cells),
+  and every control passes.
+- Mutations, on the whole autotune package: line 23by, 8 of 8 caught (no
+  other places named; the own place named again; duty, and timing, held
+  at the own place only; the time on the cells not shared out; `places`
+  without the other places; the upper or the lower engine speed row of a
+  place not held, the upper one caught only by the random drives of the
+  promise test, as these tests put each place on a breakpoint). Line
+  23cb, 8 of 9 caught (no mark for a reading judged against no poll, or
+  for one at a change of operating state; the other polls not held; the
+  reason given as a measured figure; no early return where no marks are
+  collected, caught by an older fuel test; the time without the
+  wideband's delay taken off; the mark not lean; the mark given a figure
+  of 50 %, caught by the new quote test and two older ones). The mark
+  given a figure of 4 % is not caught and cannot be: a lean mark with a
+  figure is always more than 4 % lean, so it is still quoted first.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: no wideband log of this car exists; the readings were made
+  in tests.
+- Deeper review: flagged (first tier): it decides when advance or
+  wastegate duty may be added next to a lean reading (`autotune/against.go`:
+  `places`, `onDuty`, `onCells`, `what`; `fuel_observations.go`: the two
+  marks and `unjudged`).
+- Next for Codex: please replay your PR 32 cases on this commit for the
+  timing and boost results, and those of line 23bx: a lean reading judged
+  against no poll, or at a change of operating state, now holds timing
+  and duty as well. Next here: line 23bw, then 23bz, then 23ca.
+
+**2026-12-08, 06:42 UTC. `8a57aa6` "autotune, logdata: a lean wideband reading judged against no ECU poll holds the polls
 on either side of it and is reported (line 23bx)"** (parent `193717e`).
 - Why: line 23bx (SAFE-2 of the review of PR 32, in the code before it as
   well). A verified controller reading that lay, after the wideband's

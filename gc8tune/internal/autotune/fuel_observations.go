@@ -216,6 +216,24 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 		}
 		return false
 	}
+	// unjudged notes a lean reading that the check counts but cannot judge
+	// against one poll: like a lean reading between two polls, it holds
+	// timing and duty at the place of each poll it can belong to, as it
+	// holds their fuel cells. How lean it was, and for how long, is not
+	// known (line 23cb).
+	unjudged := func(e logdata.WidebandObservation) {
+		if seen == nil {
+			return
+		}
+		i := e.Row
+		m := mark{sign: sLean, unjudged: true, log: l.Name, logN: logN, time: e.Time - delay, rpm: at(rpm, i), load: at(load, i), tps: at(tps, i), volts: at(volts, i), air: at(air, i)}
+		for k := e.FirstRow; k <= e.LastRow; k++ {
+			if k != i {
+				m.also = append(m.also, engineAt{rpm: at(rpm, k), load: at(load, k), tps: at(tps, k)})
+			}
+		}
+		seen(m)
+	}
 	for j, e := range events {
 		i := e.Row
 		if e.Outside {
@@ -236,6 +254,7 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 				for k := e.FirstRow; k <= e.LastRow; k++ {
 					rows[k].outside = true
 				}
+				unjudged(e)
 			}
 			continue
 		}
@@ -265,6 +284,7 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 				for k := e.FirstRow; k <= e.LastRow; k++ {
 					rows[k].unknownContext = true
 				}
+				unjudged(e)
 			}
 			continue
 		}
@@ -334,7 +354,17 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 			if warnMild {
 				seconds = mt.Seconds
 			}
-			seen(mark{sign: sLean, log: l.Name, logN: logN, time: e.Time - delay, dt: seconds, rpm: peak.rpm, load: peak.load, tps: at(tps, i), volts: at(volts, i), air: at(air, i), by: peak.err})
+			m := mark{sign: sLean, log: l.Name, logN: logN, time: e.Time - delay, dt: seconds, rpm: peak.rpm, load: peak.load, tps: at(tps, i), volts: at(volts, i), air: at(air, i), by: peak.err}
+			// Between two ECU polls the reading can belong to either: it
+			// holds timing and duty at the place of each, and of each row
+			// between them, as it holds the fuel cells of all of them
+			// (above; line 23by).
+			for k := e.FirstRow; k <= e.LastRow; k++ {
+				if k != i {
+					m.also = append(m.also, engineAt{rpm: at(rpm, k), load: at(load, k), tps: at(tps, k)})
+				}
+			}
+			seen(m)
 		}
 	}
 	return rows

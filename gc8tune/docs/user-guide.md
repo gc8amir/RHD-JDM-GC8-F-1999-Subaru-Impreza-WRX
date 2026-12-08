@@ -219,6 +219,8 @@ Where a reading holds a change:
 
 - On the wastegate duty map, a row that shows the engine at a limit holds the cells of every throttle at its engine speed (the one or two rows of the map it has a share in). A row that lacks a reading holds the cells it has a share in, or every cell of its engine speed if it holds no throttle reading.
 - On the spark maps, a row of either kind holds the cells it has a share in.
+- A wideband reading between two ECU polls that the fuelling check counts as lean (see "Fuelling check") holds what it would hold on each of the two polls and on each row between them with a reading of the ECU: which of them the engine was nearer when it was read is not known. On the spark maps its time is split equally among those that can be placed there.
+- A wideband reading that the fuelling check counts under "Wideband reading at a change of operating state" or "Wideband reading judged against no ECU poll" (see "Fuelling check") holds, in the same way, what it would hold on each poll nearest it and on each row between them with a reading of the ECU. How lean it was and for how long are not known: a held change that quotes it gives it as more than 4 % leaner than the command of a poll nearest it, and counts no time for it.
 - A row without engine speed is placed nowhere; what it holds is in the next list and under "Ignition timing".
 
 These hold every cell:
