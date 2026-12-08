@@ -51,7 +51,12 @@ import (
 // attempt, also in the middle of an identification.
 //
 // An ECU that stops answering on a port that works (the ignition switched
-// off) is a different matter and is waited for as before, on the same port.
+// off) cannot be told from a Bluetooth link that went quiet without the
+// port reporting an error. Without Reconnect it is waited for on the same
+// port. With Reconnect it is waited for only until a reading fails once
+// no reading has come back from the ECU for quietFor: the link is then lost
+// as above, and is given up when the hold runs out, also where only the
+// ignition was off.
 
 // defaultRetryDelays are the waits before each attempt to bring a lost link
 // back; the last one is repeated. The first is short, for a link that only
@@ -60,6 +65,12 @@ var defaultRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 10 * 
 
 // defaultHoldFor is how long a lost link is tried before it is given up.
 const defaultHoldFor = 5 * time.Minute
+
+// defaultQuietFor is how long no reading may come back from the ECU on a
+// link with Reconnect before a reading that fails has the link taken as
+// lost. A reading that gets no answer takes about 4 s, so this is about the
+// third of them in a row.
+const defaultQuietFor = 10 * time.Second
 
 // linkInfo is what the link that is up was asked for and found.
 type linkInfo struct {
@@ -214,6 +225,17 @@ func (sv *Server) holdFor() time.Duration {
 		return sv.cfg.HoldFor
 	}
 	return defaultHoldFor
+}
+
+// quietFor is how long no reading may come back from the ECU on a link
+// with Reconnect, counted from the last one that did or from when the link
+// came up, before a reading that fails has the link taken as lost, as one
+// whose port failed is: its port is closed and the link brought back.
+func (sv *Server) quietFor() time.Duration {
+	if sv.cfg.QuietFor > 0 {
+		return sv.cfg.QuietFor
+	}
+	return defaultQuietFor
 }
 
 // status is the status of a link being brought back.

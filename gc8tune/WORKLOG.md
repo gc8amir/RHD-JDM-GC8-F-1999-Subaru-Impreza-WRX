@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 11:51 UTC.
+Last updated: 2026-12-08, 12:25 UTC.
 
 ## Progress
 
-**About 67 % (estimate; 352 of 525 points).** The figure is points done out of points in the
+**About 67 % (estimate; 354 of 525 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -76,7 +76,7 @@ is worked out again; the change is noted under the table.
 | 19c. Line 19, the check: every Bluetooth and logging row of Codex's parity matrix (issue 7) and of the Logging table of the capability map, looked at against the code and its tests by two agents that only read and ran tests (2026-12-07, 17:03 to 17:20 UTC). Result in "Open", item 20 | 1 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit") |
 | 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | done with the commit of 2026-12-07, 17:55 UTC ("Commit by commit") |
 | 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
-| 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | open |
+| 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with the commit of 2026-12-08, 12:25 UTC ("Commit by commit") |
 | 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | open |
 | 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | open |
 | 19i. Line 19 (from the check): four sentences of the capability map that the code does not keep: "tested with ... a virtual serial link" (that replay was Codex's, outside this repository), "the standard diagnostic values only" (an unconfirmed advance-multiplier address can be ticked), a wideband column "recognised and used" (used only once it is confirmed), and the 58 archived originals (Codex's replay) | 1 | open |
@@ -176,7 +176,7 @@ is worked out again; the change is noted under the table.
 | 23bz. From the mutations of line 23bv: of the first 39 mutations run on PR 32 with its changes, on the code before the last of them, 19 were not caught, nearly all of them holds and exclusions that the fuelling check takes from the controller's readings. Wanted: the whole run on the committed code, and a test for each that is still not caught, or the reason none can catch it | 3 | done with `b03230a` ("Commit by commit") |
 | 23ca. Found while writing the tests of line 23bx (in the code before it as well): a log merged by time whose first two rows under the header hold only the controller's reading, as where the ECU is polled on every fourth row, is read with no time column and none of its columns recognised: the header is taken only where a mostly numeric row follows it within two lines, and empty fields count against that. Where only the first row under the header holds only the controller's reading, it is taken for a row of units and dropped, with a warning that says it was not read as one. Wanted: such rows read as rows, with tests | 2 | done with `c2d22af` ("Commit by commit") |
 | 23cb. Found by the review of line 23bx before its commit (finding 1; in the code before it as well): a lean reading that the fuelling check counts but cannot judge against one poll (one judged against no poll, or one between two polls that is lean against one of them only) holds the fuel cells of its polls, but no timing or wastegate duty: next to a reading 12.5 % lean judged against no poll, the ignition analysis gave timing back on the cells of both polls, and the boost analysis added 2.70 more wastegate duty. Line 23by is to make a lean reading between two polls hold what it would hold on each of them. Wanted: these readings too, with tests | 2 | done with `02d971e` ("Commit by commit") |
-| 23cc. Found while writing the tests of line 23ca (in the code before it as well): a line above the heading with as many fields as the heading once a delimiter at the end of the line is dropped (a title followed by delimiters, a line of group names over the columns) is taken for the heading where a row with a number or a clock time in at least half of its fields lies within two lines of it; since line 23ca, also where a row of readings of one source lies there whose readings all sit under filled fields of that line. The columns are then named from that line, and the real heading, directly under it, is set aside, or read as a row of units where it holds a unit the program knows. A file with a line of group names, the heading, then one row of the controller's and a row of the ECU's lost that row before line 23ca and loses every channel since. The user guide asks for such a line to be deleted. Wanted: the heading found under such a line, with tests | 2 | done with the commit of 2026-12-08, 11:51 UTC ("Commit by commit") |
+| 23cc. Found while writing the tests of line 23ca (in the code before it as well): a line above the heading with as many fields as the heading once a delimiter at the end of the line is dropped (a title followed by delimiters, a line of group names over the columns) is taken for the heading where a row with a number or a clock time in at least half of its fields lies within two lines of it; since line 23ca, also where a row of readings of one source lies there whose readings all sit under filled fields of that line. The columns are then named from that line, and the real heading, directly under it, is set aside, or read as a row of units where it holds a unit the program knows. A file with a line of group names, the heading, then one row of the controller's and a row of the ECU's lost that row before line 23ca and loses every channel since. The user guide asks for such a line to be deleted. Wanted: the heading found under such a line, with tests | 2 | done with `ee64d06` |
 | 23cd. Found by the tests of line 23bz (in the code of PR 32 and since; a P0: a missing warning, and timing and duty given back): in a log without the commanded mixture, a controller reading that can belong to an ECU poll without engine speed or load is marked as a reading of a moment that says two things, and counts no time in a lean stretch. A stretch of 16 readings of 1.10 at 32 a second, where the ECU can have commanded nothing leaner than 1.00, with such a poll in it, counts 15/32 s instead of half a second: where the throttle is moving it gives no warning, while the same stretch with that poll complete, or without it, gives "Lean under load, commanded mixture not logged" for 0.5 s. In steady running a stretch of 100 such readings is reported as 2.7 s instead of 3.1 s, with 15 readings of unknown dwell. With the setting "Count the front oxygen sensor below 5000 rpm" on, the front oxygen sensor reading rich on boost and no knock read, the timing and duty that the half-second stretch holds with that poll complete are given back and raised: +1.0° on one cell of the spark map and +2.7 to +3.0 % duty on three cells of the wastegate map of the simulated tune. Wanted: such a reading keeps its time in the stretch, with tests | 3 | done with `69c2016` ("Commit by commit") |
 | 23ce. Found by the tests of line 23bz (in the code of PR 32 and since; on the safe side): a controller reading between two ECU polls that each have a reading of their own at their moment changes what the polls are judged by, although neither is judged by it. In the fuelling check, one on a row whose time is an assumption holds the cell ("qualified wideband or logged commanded lambda is missing or implausible") and leaves both polls out as "time of the row assumed, not read from the log": in the test the cell changes +0.00 %, and -3.96 % where that reading's time is read from the log. In the MAF calibration, one whose time is an assumption, two written with the same time that differ, and one of 0 or below each hold the point for the same reason (+0.00 %, and -4.19 % without that reading) and leave both polls out as "power mode, no second wideband reading close by". One that says different things against the two polls (with "Ignore trims beyond" at 10 % and a long-term trim of +8 % at one of them) leaves both polls out for that reason as well. The user guide ("Which logs work") says that such a reading changes nothing for those rows. Wanted: the polls judged by their own readings, with tests | 2 | done with `6c8bc15` |
 | 23cf. Found by the checks of line 23bz (in the code of PR 32 and since; a weaker warning): in a log without the commanded mixture, a reading next to an ECU row without engine speed is compared with the leanest target of the whole tune, also one at another load than the row's. With a tune whose power-mode targets are all richer than stoichiometric but one, 1.10 at 800 rpm and 0.10 g/rev, a reading of 1.06 next to such a row at 2.19 g/rev gives only "Wideband reading at a change of operating state", not "Lean under load, commanded mixture not logged", although no target at that load is leaner than 1.00. The fuel is held either way. Wanted: the bound at the row's load where the log has it, or the documents saying which bound is meant, with tests | 2 | done with `65ff462` |
@@ -190,7 +190,7 @@ is worked out again; the change is noted under the table.
 | 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
-| **Total** | **525** | **352 done** |
+| **Total** | **525** | **354 done** |
 
 Changes to the plan:
 
@@ -647,6 +647,11 @@ Changes to the plan:
 - 2026-12-08, 11:51 UTC. Line 23cc (2 points) is done with this commit: a
   title or a line of group names above the heading of a log is passed
   over. 352 of 525 points are done: 67 %. Next: line 23cm.
+- 2026-12-08, 12:25 UTC. Line 19f (2 points) is done with this commit: with
+  "Reconnect by itself" ticked, a link on which no reading has come back
+  for 10 s is brought back like one whose port failed. 354 of 525 points
+  are done: 67 %. Next: lines 19g, 19h and 23f, ahead of 23cm, because
+  the owner's goal puts the Bluetooth link and the data output first.
 
 ## Flagged for a deeper review
 
@@ -686,10 +691,11 @@ Second: getting a lost link back, and which times count as measured.
 | `867ad51` | dates in the time column of a log; what is remembered for an ECU | `logdata/csv.go`, `log.go`; `server/live_settings.go` | a date read wrongly changes the spacing of the rows |
 | `848f23a` | no intake temperature reading is taken as the temperature of the air | `logdata/intake.go`; `autotune/project.go`, `knock.go`, `boost.go`, `fuel.go` | changes what the knock and boost findings say |
 | `84e9be7` (line 23am) | a saved drive says why it ended | `server/live_spool.go` (`finishCapture`, `writeEnd`, `inspect`), `live.go` (the ways a recording stops); `logdata/drive_end.go` | changes how the recorder finishes a file and what recovery after an unexpected exit accepts |
+| the commit of 2026-12-08, 12:25 UTC (line 19f) | with "Reconnect by itself", a link on which no reading has come back for 10 s is brought back like one whose port failed | `server/live.go` (the reading loop: `answered`, `quiet`), `live_hold.go` (`quietFor`) | changes what happens with the ignition switched off on the default setting (the link ends if the ignition stays off for the 5 minutes of trying); tested with simulated ports only, never on the owner's adapter |
 
-Not flagged so far: `861f74d` (the watched folder), the commit of line
-23cc (a line above the heading), commits that change only the page, and
-commits of documents or of this log.
+Not flagged so far: `861f74d` (the watched folder), `ee64d06` (a line
+above the heading), commits that change only the page, and commits of
+documents or of this log.
 
 ## Commit by commit
 
@@ -699,7 +705,96 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 11:51 UTC. "logdata: a title or a line of group names above the heading is passed over
+**2026-12-08, 12:25 UTC. "server: with Reconnect, a link on which no reading comes back is brought back
+like a lost one (line 19f)"** (parent `ee64d06`).
+- Why: line 19f (from the check of line 19). How the tuner's Bluetooth
+  port behaves when its connection drops was not checked on hardware: the
+  port can report an error, leave a request hanging, or go quiet. The
+  first two were brought back by themselves with "Reconnect by itself"
+  ticked; a port that went quiet looked like an ECU that does not answer
+  and was waited for on the same port until Disconnect, or for about 24
+  hours, with a running recording left open.
+- What changed:
+  - `internal/server/live.go` (the reading loop): `answered` notes when
+    the last reading came back (before the first, when the link came up).
+    With Reconnect, a reading that fails once no reading has come back for
+    `quietFor` has the link taken as lost as a port that failed does:
+    `markLost`, the port closed, `holdLink`. The status gives how long no
+    reading came back and how many failed in a row, and says that the
+    ignition may be off or the Bluetooth connection dropped without an
+    error. The status of an ECU that is not answering says, with
+    Reconnect, when the link will be brought back. Without Reconnect
+    nothing changed.
+  - `internal/server/live_hold.go`: `quietFor`, 10 s unless
+    `Config.QuietFor` sets another time (`internal/server/server.go`); the
+    comment at the top says what becomes of an ECU that stops answering.
+  - `docs/user-guide.md` ("When the readings stop": the first point and
+    the sentence on what a Bluetooth port does; "When the link ends by
+    itself": the third point no longer happens with the tick),
+    `docs/safety-and-limits.md` (the item on an ECU that does not answer),
+    `docs/capabilities.md` (reconnecting by itself).
+- What changes for the owner: with the tick, which is the default, the
+  ignition switched off for longer than about 12 s is handled as a lost
+  link: the program tries to bring it back, which it does once the
+  ignition is on again within the 5 minutes of trying; if it stays off,
+  the link ends after them, a running recording is saved, and the card
+  says why. Connect again once the ignition is on. Before, the link
+  waited on the same port for as long as it took, and the readings came
+  back by themselves when the ignition was switched on again. A Bluetooth
+  connection that drops without an error is now brought back by itself
+  instead of being waited for.
+- Rests on: the program's own waits. A reading that gets no answer takes
+  about 4 s (three tries of 1.2 s, then a pause of 0.25 s); with the
+  simulated ECU the third failed reading came 11.7 s after the last
+  reading and the fourth 15.7 s after it, so with 10 s the link is taken
+  as lost at about the third.
+- Tests: `server/live_quiet_link_test.go` (new). (1) A link with the tick
+  and 14 s set, up for 5 s, then a port that takes every request and
+  answers none: at the third failed reading the status says that the ECU
+  is not answering and when the link will be brought back, the recording
+  runs and the one port is open; at the fourth the link is lost, with the
+  reason; the port is closed once; attempts fail while the tuner cannot be
+  reached; once it can, the link is back (restored 1), the recording goes
+  on, and the saved file has one gap, with a note that the link was lost
+  once and came back. On the code before the change this test fails: the
+  link stays "not answering". (2) With 0.1 s set, the first failed reading
+  ends the wait, and the link is shown as lost while the driver has not
+  come back from closing the quiet port; when the time shown has passed
+  the link is given up and the recording saved, without waiting for the
+  driver, and nothing is opened after it. (3) The default of 10 s, and a
+  time set in Config. (4) A port that answers the identification and
+  then no reading, with 6 s set: the link is taken as lost at the second
+  failed reading, 8 s after Connect, not at the first; before the first
+  reading the time counts from when the link came up.
+  `TestAnECUThatStopsAnsweringIsWaitedFor` (without the tick) is
+  unchanged and passes.
+- Mutations: 11 of 12 caught over three runs, two of them by tests
+  added for them ((2) and (4) above). (2) The quiet check also without
+  the tick (caught by `TestAnECUThatStopsAnsweringIsWaitedFor`); (3) any
+  failed reading quiet enough; (4) the time of the last reading never
+  moved on; (5) the time counted from no time instead of from when the
+  link came up; (6) the quiet time not handed on; (7) the status of an
+  ECU not answering without the sentence on bringing the link back; (8)
+  the link not marked lost before its port is closed; (9) the quiet port
+  not closed; (10) the link not brought back; (11) a default of 20 s;
+  (12) the time set in Config ignored. Not caught: (1) the identity, a
+  check of the runner. A change that counted from Connect could not be
+  built (it leaves a variable unused) and is not counted.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: on the owner's adapter, whether its port reports an error,
+  leaves a request hanging or goes quiet when the Bluetooth connection
+  drops, and how long a failed reading takes there. That needs the car.
+- Deeper review: flagged (second table): it changes what happens with the
+  ignition off on the default setting, and rests on timing tested with
+  simulated ports only.
+- Next for Codex: please replay `8162651`, `ee64d06` and this commit. On
+  the parked-car comparison, if you get to it: with the tick, switch the
+  ignition off for 30 s and on again, and note what the card shows. Next
+  here: lines 19g, 19h and 23f (the Bluetooth link and the data output
+  first, as the owner's goal asks), then 23cm, 23ck, 23cg, 23ch, 23v and
+  22d.
+
+**2026-12-08, 11:51 UTC. `ee64d06` "logdata: a title or a line of group names above the heading is passed over
 (line 23cc)"** (parent `8162651`).
 - Why: line 23cc (found while writing the tests of line 23ca; in the code
   before it as well). A line above the heading with a field for each

@@ -59,6 +59,7 @@ type Config struct {
 	ProbeCloseWait time.Duration                       // how long it waits for a port it opened to be closed again; 0 for 5 s
 	RetryDelays    []time.Duration                     // waits before each attempt to bring a lost link back, the last one repeated; nil for 2, 5, 10, 20 s
 	HoldFor        time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
+	QuietFor       time.Duration                       // with Reconnect, how long no reading may come back from the ECU before a reading that fails has the link taken as lost; 0 for 10 s
 
 	// btInventory stands in tests for Windows' device records of the
 	// serial ports (see systemBluetoothPorts). Nil reads the machine's own

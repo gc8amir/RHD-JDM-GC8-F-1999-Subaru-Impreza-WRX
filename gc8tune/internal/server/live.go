@@ -1141,6 +1141,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		// Readings in a row that failed on the port itself (see
 		// portFaultLimit).
 		portFaults := 0
+		// When a reading last came back on this link; until one has, when
+		// the link came up (see quietFor).
+		answered := start
 		// closePort closes the port once no request is on the wire.
 		closePort := func() {
 			wire.lock()
@@ -1264,6 +1267,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			// happens inside.
 			var sample map[string]any
 			var gone *ssm.PortError // set when the port is given up
+			var quiet time.Duration // set when no reading has come back on a link with Reconnect for too long
 			mine, changed := func() (bool, bool) {
 				l.mu.Lock()
 				defer l.mu.Unlock()
@@ -1292,15 +1296,31 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					} else {
 						portFaults = 0
 					}
+					// A port that goes quiet without reporting an error
+					// (a Bluetooth link that dropped, it may be) cannot be
+					// told from an ECU that does not answer. With
+					// Reconnect it is waited for no longer than quietFor:
+					// the link is then taken as lost, as one whose port
+					// failed is.
+					if req.Reconnect {
+						if q := time.Since(answered); q >= sv.quietFor() {
+							quiet = q
+							return true, false
+						}
+					}
 					if misses >= 3 && l.st.State == "on" {
 						l.st.State = "silent"
 						l.st.Error = "The ECU stopped answering (ignition off, or the link dropped). Still trying. If the readings do not come back with the ignition on, disconnect and connect again."
+						if req.Reconnect {
+							l.st.Error = fmt.Sprintf("The ECU stopped answering (ignition off, or the link dropped). Still trying. Once no reading has come back for %.0f s, the port is closed and the link is brought back by itself.", sv.quietFor().Seconds())
+						}
 						return true, true
 					}
 					return true, modeChanged
 				}
 				recovered := l.st.State == "silent" || modeChanged
 				misses, portFaults = 0, 0
+				answered = time.Now()
 				l.st.State, l.st.Error = "on", ""
 				l.st.Polls++
 				l.st.LastPollMS = readDuration.Seconds() * 1000
@@ -1330,6 +1350,13 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			}()
 			if !mine {
 				closePort()
+				return
+			}
+			if quiet > 0 {
+				why := fmt.Sprintf("no reading came back from the ECU on %s for %.0f s, %d in a row failed; the ignition may be off, or the Bluetooth connection dropped without the port reporting an error", req.Port, quiet.Seconds(), misses)
+				sv.markLost(stop, why)
+				closePort()
+				go sv.holdLink(stop, why)
 				return
 			}
 			if gone != nil {
