@@ -102,9 +102,7 @@ func TestAMergedLogThatBeginsWithRowsOfTheControllerIsRead(t *testing.T) {
 				}
 			}
 			// The notes are those of the same log polled from its first row,
-			// without a title: a title above the heading is taken for the
-			// heading where a row with a number in at least half of its
-			// fields lies within two lines of it (line 23cc).
+			// without a title.
 			c := tc.m
 			c.first, c.pre = 0, ""
 			control, err := ParseCSV("merged.csv", []byte(c.csv()), Options{})

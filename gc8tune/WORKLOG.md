@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 11:37 UTC.
+Last updated: 2026-12-08, 11:51 UTC.
 
 ## Progress
 
-**About 67 % (estimate; 350 of 525 points).** The figure is points done out of points in the
+**About 67 % (estimate; 352 of 525 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -176,7 +176,7 @@ is worked out again; the change is noted under the table.
 | 23bz. From the mutations of line 23bv: of the first 39 mutations run on PR 32 with its changes, on the code before the last of them, 19 were not caught, nearly all of them holds and exclusions that the fuelling check takes from the controller's readings. Wanted: the whole run on the committed code, and a test for each that is still not caught, or the reason none can catch it | 3 | done with `b03230a` ("Commit by commit") |
 | 23ca. Found while writing the tests of line 23bx (in the code before it as well): a log merged by time whose first two rows under the header hold only the controller's reading, as where the ECU is polled on every fourth row, is read with no time column and none of its columns recognised: the header is taken only where a mostly numeric row follows it within two lines, and empty fields count against that. Where only the first row under the header holds only the controller's reading, it is taken for a row of units and dropped, with a warning that says it was not read as one. Wanted: such rows read as rows, with tests | 2 | done with `c2d22af` ("Commit by commit") |
 | 23cb. Found by the review of line 23bx before its commit (finding 1; in the code before it as well): a lean reading that the fuelling check counts but cannot judge against one poll (one judged against no poll, or one between two polls that is lean against one of them only) holds the fuel cells of its polls, but no timing or wastegate duty: next to a reading 12.5 % lean judged against no poll, the ignition analysis gave timing back on the cells of both polls, and the boost analysis added 2.70 more wastegate duty. Line 23by is to make a lean reading between two polls hold what it would hold on each of them. Wanted: these readings too, with tests | 2 | done with `02d971e` ("Commit by commit") |
-| 23cc. Found while writing the tests of line 23ca (in the code before it as well): a line above the heading with as many fields as the heading once a delimiter at the end of the line is dropped (a title followed by delimiters, a line of group names over the columns) is taken for the heading where a row with a number or a clock time in at least half of its fields lies within two lines of it; since line 23ca, also where a row of readings of one source lies there whose readings all sit under filled fields of that line. The columns are then named from that line, and the real heading, directly under it, is set aside, or read as a row of units where it holds a unit the program knows. A file with a line of group names, the heading, then one row of the controller's and a row of the ECU's lost that row before line 23ca and loses every channel since. The user guide asks for such a line to be deleted. Wanted: the heading found under such a line, with tests | 2 | open |
+| 23cc. Found while writing the tests of line 23ca (in the code before it as well): a line above the heading with as many fields as the heading once a delimiter at the end of the line is dropped (a title followed by delimiters, a line of group names over the columns) is taken for the heading where a row with a number or a clock time in at least half of its fields lies within two lines of it; since line 23ca, also where a row of readings of one source lies there whose readings all sit under filled fields of that line. The columns are then named from that line, and the real heading, directly under it, is set aside, or read as a row of units where it holds a unit the program knows. A file with a line of group names, the heading, then one row of the controller's and a row of the ECU's lost that row before line 23ca and loses every channel since. The user guide asks for such a line to be deleted. Wanted: the heading found under such a line, with tests | 2 | done with the commit of 2026-12-08, 11:51 UTC ("Commit by commit") |
 | 23cd. Found by the tests of line 23bz (in the code of PR 32 and since; a P0: a missing warning, and timing and duty given back): in a log without the commanded mixture, a controller reading that can belong to an ECU poll without engine speed or load is marked as a reading of a moment that says two things, and counts no time in a lean stretch. A stretch of 16 readings of 1.10 at 32 a second, where the ECU can have commanded nothing leaner than 1.00, with such a poll in it, counts 15/32 s instead of half a second: where the throttle is moving it gives no warning, while the same stretch with that poll complete, or without it, gives "Lean under load, commanded mixture not logged" for 0.5 s. In steady running a stretch of 100 such readings is reported as 2.7 s instead of 3.1 s, with 15 readings of unknown dwell. With the setting "Count the front oxygen sensor below 5000 rpm" on, the front oxygen sensor reading rich on boost and no knock read, the timing and duty that the half-second stretch holds with that poll complete are given back and raised: +1.0° on one cell of the spark map and +2.7 to +3.0 % duty on three cells of the wastegate map of the simulated tune. Wanted: such a reading keeps its time in the stretch, with tests | 3 | done with `69c2016` ("Commit by commit") |
 | 23ce. Found by the tests of line 23bz (in the code of PR 32 and since; on the safe side): a controller reading between two ECU polls that each have a reading of their own at their moment changes what the polls are judged by, although neither is judged by it. In the fuelling check, one on a row whose time is an assumption holds the cell ("qualified wideband or logged commanded lambda is missing or implausible") and leaves both polls out as "time of the row assumed, not read from the log": in the test the cell changes +0.00 %, and -3.96 % where that reading's time is read from the log. In the MAF calibration, one whose time is an assumption, two written with the same time that differ, and one of 0 or below each hold the point for the same reason (+0.00 %, and -4.19 % without that reading) and leave both polls out as "power mode, no second wideband reading close by". One that says different things against the two polls (with "Ignore trims beyond" at 10 % and a long-term trim of +8 % at one of them) leaves both polls out for that reason as well. The user guide ("Which logs work") says that such a reading changes nothing for those rows. Wanted: the polls judged by their own readings, with tests | 2 | done with `6c8bc15` |
 | 23cf. Found by the checks of line 23bz (in the code of PR 32 and since; a weaker warning): in a log without the commanded mixture, a reading next to an ECU row without engine speed is compared with the leanest target of the whole tune, also one at another load than the row's. With a tune whose power-mode targets are all richer than stoichiometric but one, 1.10 at 800 rpm and 0.10 g/rev, a reading of 1.06 next to such a row at 2.19 g/rev gives only "Wideband reading at a change of operating state", not "Lean under load, commanded mixture not logged", although no target at that load is leaner than 1.00. The fuel is held either way. Wanted: the bound at the row's load where the log has it, or the documents saying which bound is meant, with tests | 2 | done with `65ff462` |
@@ -187,10 +187,10 @@ is worked out again; the change is noted under the table.
 | 23ck. Found with the tests of line 23cj (a missing warning, where the documents say what the program leaves out): the narrowband check does not read the front oxygen sensor voltage of a poll without its engine speed or its load. Two lean polls in a pull, the first of them without its engine speed or load, give no "Front oxygen sensor not rich under load", which the same polls complete give; and one lean poll before such a poll stands for the time of both, which gives the warning where that poll, complete, would show the sensor rich again. Safety and limits: a file in which the engine channels themselves are written at different rates is not handled. The program's own recording would write such files once it reads some values less often than others (a fast and a slow group, line 23f). Wanted: decided with Codex: the check reading such a poll's voltage, or the documents saying that it does not, with tests | 2 | open |
 | 23cl. Found with the check of the other analyses that the entry of line 23cj asked for (a P0): a run of lean samples counted the time of samples that said nothing between two lean samples, but lost it where they were the last before the sample that ended the run (closed loop, a reading that is not lean, a stopped engine). On a drive logged 8 times a second, half a second of readings 8 % lean at the start of power mode whose last poll lacks its commanded mixture or its long-term trim counted 0.375 s, and the airflow analysis took 3.37 % out of the MAF point the stretch lay on, which the same drive with that poll complete or left out keeps. In the fuelling check, with corrections and leaner suggestions switched on (both off by default), a reading on a poll without the commanded mixture that is not more than 4 % leaner than the leanest mixture the ECU can have commanded there ended the stretch as a reading that is not lean: 3.96 % of fuel came out of the cell. Safety and limits: rows that say nothing do not end a stretch, and a reading that could not be judged says nothing either way. Wanted: the time of such rows counted, as in the drive without them, with tests | 2 | done with `d2bd90f` ("Commit by commit") |
 | 23cm. Found with the same check (P1s: missing warnings, a learned retard not passed on, and durations that are not true): the boost and ignition analyses, the holds on timing and duty, and the closed-loop evidence of the airflow analysis lose the time of a row they cannot read. Boost: four rows of creep (duty 0, 8 kPa over target) give "Boost above target with the wastegate fully open" for 0.5 s with every row complete or with one left out, and nothing where that row lacks its engine speed, throttle, manifold pressure or duty; "Target not reached at maximum duty" likewise without engine speed. The duty raise there is held in every case. Ignition: 1.0 s of fine learning at -1 degree gives the learned retard (1.0 degree out of the cell) with every row complete or with one left out, and no change and no warning where one row lacks its fine learning (0.875 s). The clean time after which timing is given back is not counted over a row without coolant temperature or IAM (on the safe side, but not what the documents say). Holds: "0.375 s on this cell" for 0.5 s where a row lacks engine speed, throttle or manifold pressure; what is held does not change. Airflow: closed-loop seconds of a point 15.125 s for 15.25 s. Merged log (a controller read 32 times a second): the point keeps its airflow (line 23cl), but "Wideband read lean in power mode for a while" is not given where the last poll of the stretch lacks its commanded mixture or its long-term trim, though the log without that poll gives it (the case without the trim was fixed with line 23cn). Found with the tests of lines 23cn to 23cp: the same where the first or the last poll of the stretch has no wideband reading of its own and is judged by the readings around it. The point keeps its airflow and no warning is given, also with every other field of that poll in the log. Safety and limits (MAF calibration) and the user guide say that such a stretch is named in the result, as a warning where it kept a point from losing airflow. Wanted: the durations of the drive with such rows left out, and the warning wherever a lean stretch keeps a point, with tests | 4 | open |
-| 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with the commit of 2026-12-08, 11:37 UTC ("Commit by commit") |
-| 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with the commit of 2026-12-08, 11:37 UTC ("Commit by commit") |
-| 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with the commit of 2026-12-08, 11:37 UTC ("Commit by commit") |
-| **Total** | **525** | **350 done** |
+| 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
+| 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
+| 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
+| **Total** | **525** | **352 done** |
 
 Changes to the plan:
 
@@ -644,6 +644,9 @@ Changes to the plan:
   no warning is given), from 3 points to 4. The total went from 522 to
   525. With the three lines done, 350 of 525 points are done: 67 %. Next:
   line 23cc.
+- 2026-12-08, 11:51 UTC. Line 23cc (2 points) is done with this commit: a
+  title or a line of group names above the heading of a log is passed
+  over. 352 of 525 points are done: 67 %. Next: line 23cm.
 
 ## Flagged for a deeper review
 
@@ -672,7 +675,7 @@ First: the safety of a suggestion, or what is sent to the ECU.
 | `5239519` (line 23ci) | a lean reading that cannot be judged against one poll is compared with the leanest command at a poll without the command and without its engine speed or load | `autotune/fuel_observations.go` (`adverse`, `reference`) | decides when advance or wastegate duty may be added next to a lean reading that cannot be judged against one poll |
 | `c9ad98b` (line 23cj) | a poll without engine speed or load keeps its time in the fuelling check | `autotune/fuel.go` (the durations of `Fuel`), `autotune/types.go` (`standFor`) | changes every duration of the fuelling check, among them those that decide whether a lean warning is given and how long a lean mark that holds timing and duty stands for |
 | `d2bd90f` (line 23cl) | a lean stretch keeps the time of the samples that say nothing before the one that ends it | `autotune/types.go` (`spell.endAt`); `maf.go` and `fuel.go` (each place where a run of lean samples ends) | decides how long a lean stretch lasted in the airflow analysis and the fuelling check, and with it whether airflow or fuel may be taken out next to it |
-| the commit of 2026-12-08, 11:37 UTC (lines 23cn, 23co, 23cp) | a lean stretch in the airflow analysis is judged as in the fuelling check: by the leaner of the readings around a moment, with or without the long-term trim, and against the leanest command where the log does not hold the commanded mixture | `autotune/maf.go` (the run of lean samples `lean4` in the pass over the ECU's polls; `moderate`, `severe` and `slowUnsized` in the pass over the controller's readings) | decides how long a lean stretch lasted in the airflow analysis, and with it whether airflow may be taken out next to it and whether a lean warning is given |
+| `8162651` (lines 23cn, 23co, 23cp) | a lean stretch in the airflow analysis is judged as in the fuelling check: by the leaner of the readings around a moment, with or without the long-term trim, and against the leanest command where the log does not hold the commanded mixture | `autotune/maf.go` (the run of lean samples `lean4` in the pass over the ECU's polls; `moderate`, `severe` and `slowUnsized` in the pass over the controller's readings) | decides how long a lean stretch lasted in the airflow analysis, and with it whether airflow may be taken out next to it and whether a lean warning is given |
 
 Second: getting a lost link back, and which times count as measured.
 
@@ -684,8 +687,9 @@ Second: getting a lost link back, and which times count as measured.
 | `848f23a` | no intake temperature reading is taken as the temperature of the air | `logdata/intake.go`; `autotune/project.go`, `knock.go`, `boost.go`, `fuel.go` | changes what the knock and boost findings say |
 | `84e9be7` (line 23am) | a saved drive says why it ended | `server/live_spool.go` (`finishCapture`, `writeEnd`, `inspect`), `live.go` (the ways a recording stops); `logdata/drive_end.go` | changes how the recorder finishes a file and what recovery after an unexpected exit accepts |
 
-Not flagged so far: `861f74d` (the watched folder), commits that change
-only the page, and commits of documents or of this log.
+Not flagged so far: `861f74d` (the watched folder), the commit of line
+23cc (a line above the heading), commits that change only the page, and
+commits of documents or of this log.
 
 ## Commit by commit
 
@@ -695,7 +699,76 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 11:37 UTC. "autotune: the airflow analysis judges a lean stretch as the fuelling check does
+**2026-12-08, 11:51 UTC. "logdata: a title or a line of group names above the heading is passed over
+(line 23cc)"** (parent `8162651`).
+- Why: line 23cc (found while writing the tests of line 23ca; in the code
+  before it as well). A line above the heading with a field for each
+  column, as a title followed by a delimiter for each column or a line of
+  group names over the columns, was taken for the heading where a row of
+  readings lay within two lines of it. The columns were then named from
+  that line, and the real heading under it was set aside, or read as a
+  row of units where it held a unit the program knows. A file with a line
+  of group names over a merged log whose first row is the controller's
+  lost every channel; a title over a line of group names over an ECU log
+  lost every engine channel. The user guide asked for such a line to be
+  deleted.
+- What changed:
+  - `internal/logdata/csv.go` (`ParseCSV`, the search for the heading):
+    where the row of readings that settles a line as the heading is the
+    second line under it, the line between is taken for the heading
+    instead where the row has a field for each of its columns and it is
+    more of a heading (`headsBetter`, new): it names more columns than
+    the line above (`named`, new), and no more than half of its names are
+    units this program knows (`unitsIn`, new). A row of units names no
+    more columns than the heading above it, or is mostly units, so it is
+    still read as one.
+  - `docs/user-guide.md` ("Rows of a second source"): when such a line is
+    passed over, and that otherwise it is still taken for the heading and
+    has to be deleted.
+    `internal/logdata/rows_of_a_second_source_test.go`: a comment that
+    explained the old behaviour is cut back.
+- Tests: `logdata/line_above_heading_test.go` (new). Where a line is
+  passed over, the file reads as the same file without it: the same
+  channels, rows, times, values and warnings. A title followed by a
+  delimiter for each column, with empty fields and with fields of spaces,
+  with and without a delimiter at the end of each line, over an ECU log;
+  a line of group names over a merged log whose first row is the ECU's,
+  the controller's or the third; a title over a line of group names; a
+  title over a heading of short names, half of them units. What stays as
+  it was: a row of units under a heading with an empty name is read as a
+  row of units (it names more columns, but is mostly units); a row of
+  units that names every column, and a second line of names under the
+  heading, are no heading; a heading with an empty name directly over its
+  readings is the heading (its first row of readings names every column,
+  but is the row itself); where the readings have a field more than the
+  heading names, the line above is taken for the heading, as the user
+  guide says. With the code before this change put back (mutation 2), the
+  four tests of lines that are passed over fail.
+- Mutations: 9 of 10 caught, three of them by tests added for them (the
+  space-padded title; the readings with a field more than the heading).
+  (2) The line between never taken; (3) taken also where the row of
+  readings lies directly under the first line; (4) no check that the
+  readings fit the line between; (5) the readings checked against the
+  first line instead; (6) as many names as the line above suffice; (7)
+  exactly half units counts as too many; (8) no guard on units; (9) a
+  field of spaces names a column; (10) any word counted as a unit. Not
+  caught: (1) the identity, a check of the runner.
+- Left as it is: where the readings do not fit the line between (a file
+  whose readings have more fields than its heading names), the line above
+  is still taken for the heading and its names are used for the columns,
+  as before; the user guide says so. Such a file cannot be read as its
+  writer meant either way.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: the owner's logs were not looked at for such lines here:
+  no copy of them is in this session.
+- Deeper review: not flagged: it changes only which of two lines names
+  the columns, and only where the lower one names more columns, is not
+  mostly units and fits the readings; the tests compare every channel and
+  value with the file without the line above.
+- Next for Codex: please replay `8162651` and this commit. Next here:
+  line 23cm, then 23ck, 23cg, 23ch, 19f, 19g, 19h, 23v and 22d.
+
+**2026-12-08, 11:37 UTC. `8162651` "autotune: the airflow analysis judges a lean stretch as the fuelling check does
 (lines 23cn, 23co, 23cp)"** (parent `d2bd90f`).
 - Why: lines 23cn and 23co (found with the tests of line 23cl) and line
   23cp (found while fixing them), all three P0s. Safety and limits says

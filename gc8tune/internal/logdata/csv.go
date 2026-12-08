@@ -179,7 +179,11 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 	// Locate the header: the first line that splits into at least two fields
 	// and is followed, within two lines, by a row of readings (dataRow) with
-	// the same number of fields.
+	// the same number of fields. Where that row is the second line under it,
+	// the line between is the heading instead where the row has a field for
+	// each of its columns and it is more of a heading (headsBetter): the
+	// first line is then a title or a line of group names above the heading
+	// (line 23cc).
 	hdr, delim := -1, byte(',')
 	estimatedMarkers, rowEstimatedMarkers, coarseMarkers := 0, 0, 0
 	for i := 0; i < len(lines) && i < 200 && hdr < 0; i++ {
@@ -214,6 +218,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			for k := i + 1; k < len(lines) && k <= i+2; k++ {
 				if g, ok := rowFields(lines[k], d, len(f)); ok && dataRow(f, g, d) {
 					hdr, delim = i, d
+					if k == i+2 {
+						h := headerFields(lines[i+1], d)
+						if _, ok := rowFields(lines[k], d, len(h)); ok && headsBetter(f, h) {
+							hdr = i + 1
+						}
+					}
 					break
 				}
 			}
@@ -2101,6 +2111,38 @@ func parseNumber(s string, delim byte) float64 {
 		return 0
 	}
 	return math.NaN()
+}
+
+// headsBetter says whether h, the line between a line f taken for the
+// heading and a row of readings under both, is the heading instead: it
+// names more columns than f, and no more than half of the names in it are
+// units this program knows. f is then a title or a line of group names
+// above the heading (line 23cc). A row of units names no more columns than
+// the heading above it, or is mostly units.
+func headsBetter(f, h []string) bool {
+	return named(h) > named(f) && 2*unitsIn(h) <= named(h)
+}
+
+// named counts the fields of f that hold a name.
+func named(f []string) int {
+	n := 0
+	for _, s := range f {
+		if strings.TrimSpace(strings.Trim(strings.TrimSpace(s), `"`)) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// unitsIn counts the fields of f that hold a unit this program knows.
+func unitsIn(f []string) int {
+	n := 0
+	for _, s := range f {
+		if u := normUnit(strings.Trim(strings.TrimSpace(s), `"`)); u != "" && isUnit(u) {
+			n++
+		}
+	}
+	return n
 }
 
 // dataRow says whether f, a line under the heading heads, is a row of
