@@ -178,8 +178,8 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		l.Warnings = append(l.Warnings, "The saved drive details could not be read: "+detailsErr.Error())
 	}
 	// Locate the header: the first line that splits into at least two fields
-	// and is followed, within two lines, by a mostly numeric row with the
-	// same number of fields.
+	// and is followed, within two lines, by a row of readings (dataRow) with
+	// the same number of fields.
 	hdr, delim := -1, byte(',')
 	estimatedMarkers, rowEstimatedMarkers, coarseMarkers := 0, 0, 0
 	for i := 0; i < len(lines) && i < 200 && hdr < 0; i++ {
@@ -212,7 +212,7 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 				continue
 			}
 			for k := i + 1; k < len(lines) && k <= i+2; k++ {
-				if g, ok := rowFields(lines[k], d, len(f)); ok && numericShare(g, d) >= 0.5 {
+				if g, ok := rowFields(lines[k], d, len(f)); ok && dataRow(f, g, d) {
 					hdr, delim = i, d
 					break
 				}
@@ -263,13 +263,16 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 	first := hdr + 1
 	// A units row, where there is one, sits directly under the header and
-	// has one field per column. Any other line there (blank, a comment, a
-	// stray word) is left to the row loop below, which skips it.
+	// has one field per column. Any other line there is left to the row
+	// loop below: a blank line, a comment or a stray word, which it skips,
+	// and a row of readings (dataRow), which it reads, such as the first
+	// row of a log merged by time that holds only the wideband
+	// controller's reading.
 	var unitRow []string
 	// The row-provenance format writes units in the heading and has a
 	// required flag on the first data row, even when its readings are blank.
 	if rowTimeCol < 0 && first < len(lines) {
-		if g, ok := rowFields(lines[first], delim, ncol); ok && numericShare(g, delim) < 0.5 {
+		if g, ok := rowFields(lines[first], delim, ncol); ok && !dataRow(heads, g, delim) {
 			unitRow = g
 			first++
 		}
@@ -334,11 +337,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 	}
 	if unitRow != nil && knownInRow == 0 {
-		// Not one unit in it: some other line of text, not a row of units.
+		// Not one unit in it: some other line, not a row of units, and not a
+		// row of readings either (dataRow): it is set aside.
 		for c := range strange {
 			strange[c] = ""
 		}
-		l.Warnings = append(l.Warnings, "the line under the header holds no unit this program knows; it was not read as a row of units, and every column is taken to be in its usual unit")
+		l.Warnings = append(l.Warnings, "the line under the header holds no unit this program knows and is not a row of readings; it was set aside, not read as a row of units, and every column is taken to be in its usual unit")
 	}
 
 	cols := make([][]float64, ncol)
@@ -2097,6 +2101,41 @@ func parseNumber(s string, delim byte) float64 {
 		return 0
 	}
 	return math.NaN()
+}
+
+// dataRow says whether f, a line under the heading heads, is a row of
+// readings: at least half of its fields hold a number or a clock time, or
+// it is a row of one source of a log merged by time (readingsRow).
+func dataRow(heads, f []string, delim byte) bool {
+	return numericShare(f, delim) >= 0.5 || readingsRow(heads, f, delim)
+}
+
+// readingsRow says whether f, a line under the heading heads, holds the
+// readings of one source of a log merged by time, as a row of a wideband
+// controller does that holds only the time and the controller's reading
+// (line 23ca): at least two of its fields are filled, every filled one
+// holds a number or a clock time, and each sits under a named column. A
+// field that holds only "N/A" or the like (noTimeMark) counts as empty. A
+// row of units is never all numbers, and a title above the heading is not
+// taken for the heading of such a row where one of its readings has no
+// name over it.
+func readingsRow(heads, f []string, delim byte) bool {
+	n := 0
+	for c, s := range f {
+		if strings.TrimSpace(s) == "" || noTimeMark(s) {
+			continue
+		}
+		if c >= len(heads) || strings.TrimSpace(strings.Trim(strings.TrimSpace(heads[c]), `"`)) == "" {
+			return false
+		}
+		if math.IsNaN(parseNumber(s, delim)) {
+			if _, ok := parseClock(strings.TrimSpace(s)); !ok {
+				return false
+			}
+		}
+		n++
+	}
+	return n >= 2
 }
 
 func numericShare(f []string, delim byte) float64 {
