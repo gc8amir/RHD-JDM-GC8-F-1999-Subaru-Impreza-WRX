@@ -23,13 +23,24 @@ function collect(app) {
     if (kind !== 'sample' || !st || !st.params) return;
     const sig = st.params.map((p) => p.id).join();
     if (sig !== histFor) { hist.clear(); histFor = sig; }
-    st.params.forEach((p, i) => {
-      let a = hist.get(p.id);
-      if (!a) { a = []; hist.set(p.id, a); }
-      const v = msg.v[i];
-      a.push(v === null || v === undefined ? NaN : v);
-      if (a.length > HISTORY) a.shift();
-    });
+    addSample(hist, st.params, msg, HISTORY);
+  });
+}
+
+// addSample adds the values of a live reading to the recent values of each
+// channel (hist), keeping limit places. A reading marked as following a
+// stretch without readings (gap: readings failed before it, or it is the
+// first after a lost link came back) gets an empty place before it, so that
+// a chart does not join the readings on either side; not where the chart
+// has no place yet, or the place before is empty already.
+export function addSample(hist, params, msg, limit) {
+  params.forEach((p, i) => {
+    let a = hist.get(p.id);
+    if (!a) { a = []; hist.set(p.id, a); }
+    if (msg.gap && a.length && !Number.isNaN(a[a.length - 1])) a.push(NaN);
+    const v = msg.v[i];
+    a.push(v === null || v === undefined ? NaN : v);
+    while (a.length > limit) a.shift();
   });
 }
 

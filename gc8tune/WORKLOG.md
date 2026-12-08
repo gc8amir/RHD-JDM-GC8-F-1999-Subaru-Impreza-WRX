@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 12:25 UTC.
+Last updated: 2026-12-08, 12:37 UTC.
 
 ## Progress
 
-**About 67 % (estimate; 354 of 525 points).** The figure is points done out of points in the
+**About 68 % (estimate; 355 of 525 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -76,8 +76,8 @@ is worked out again; the change is noted under the table.
 | 19c. Line 19, the check: every Bluetooth and logging row of Codex's parity matrix (issue 7) and of the Logging table of the capability map, looked at against the code and its tests by two agents that only read and ran tests (2026-12-07, 17:03 to 17:20 UTC). Result in "Open", item 20 | 1 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit") |
 | 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | done with the commit of 2026-12-07, 17:55 UTC ("Commit by commit") |
 | 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
-| 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with the commit of 2026-12-08, 12:25 UTC ("Commit by commit") |
-| 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | open |
+| 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with `4bfdd56` |
+| 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | done with the commit of 2026-12-08, 12:37 UTC ("Commit by commit") |
 | 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | open |
 | 19i. Line 19 (from the check): four sentences of the capability map that the code does not keep: "tested with ... a virtual serial link" (that replay was Codex's, outside this repository), "the standard diagnostic values only" (an unconfirmed advance-multiplier address can be ticked), a wideband column "recognised and used" (used only once it is confirmed), and the 58 archived originals (Codex's replay) | 1 | open |
 | 19j. Line 19: a direct Bluetooth socket connection as projectLAMBDA's own logs show it using, and the comparison against beta 1.7.3.6: not built or done here; said plainly in the capability map | 1 | open |
@@ -190,7 +190,7 @@ is worked out again; the change is noted under the table.
 | 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
-| **Total** | **525** | **354 done** |
+| **Total** | **525** | **355 done** |
 
 Changes to the plan:
 
@@ -652,6 +652,9 @@ Changes to the plan:
   for 10 s is brought back like one whose port failed. 354 of 525 points
   are done: 67 %. Next: lines 19g, 19h and 23f, ahead of 23cm, because
   the owner's goal puts the Bluetooth link and the data output first.
+- 2026-12-08, 12:37 UTC. Line 19g (1 point) is done with this commit: the
+  live charts leave a break where readings failed or the link was lost.
+  355 of 525 points are done: 68 %. Next: lines 19h and 23f.
 
 ## Flagged for a deeper review
 
@@ -691,11 +694,12 @@ Second: getting a lost link back, and which times count as measured.
 | `867ad51` | dates in the time column of a log; what is remembered for an ECU | `logdata/csv.go`, `log.go`; `server/live_settings.go` | a date read wrongly changes the spacing of the rows |
 | `848f23a` | no intake temperature reading is taken as the temperature of the air | `logdata/intake.go`; `autotune/project.go`, `knock.go`, `boost.go`, `fuel.go` | changes what the knock and boost findings say |
 | `84e9be7` (line 23am) | a saved drive says why it ended | `server/live_spool.go` (`finishCapture`, `writeEnd`, `inspect`), `live.go` (the ways a recording stops); `logdata/drive_end.go` | changes how the recorder finishes a file and what recovery after an unexpected exit accepts |
-| the commit of 2026-12-08, 12:25 UTC (line 19f) | with "Reconnect by itself", a link on which no reading has come back for 10 s is brought back like one whose port failed | `server/live.go` (the reading loop: `answered`, `quiet`), `live_hold.go` (`quietFor`) | changes what happens with the ignition switched off on the default setting (the link ends if the ignition stays off for the 5 minutes of trying); tested with simulated ports only, never on the owner's adapter |
+| `4bfdd56` (line 19f) | with "Reconnect by itself", a link on which no reading has come back for 10 s is brought back like one whose port failed | `server/live.go` (the reading loop: `answered`, `quiet`), `live_hold.go` (`quietFor`) | changes what happens with the ignition switched off on the default setting (the link ends if the ignition stays off for the 5 minutes of trying); tested with simulated ports only, never on the owner's adapter |
 
 Not flagged so far: `861f74d` (the watched folder), `ee64d06` (a line
-above the heading), commits that change only the page, and commits of
-documents or of this log.
+above the heading), the commit of line 19g (breaks in the live charts),
+commits that change only the page, and commits of documents or of this
+log.
 
 ## Commit by commit
 
@@ -705,7 +709,63 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 12:25 UTC. "server: with Reconnect, a link on which no reading comes back is brought back
+**2026-12-08, 12:37 UTC. "server, page: the live charts leave a break where readings failed or the link was lost
+(line 19g)"** (parent `4bfdd56`).
+- Why: line 19g (from the check of line 19). The small charts on Live
+  draw the latest readings one after the other. After a lost link came
+  back they joined the last reading before the loss to the first after
+  it, as if nothing had been missed; so after readings that failed. A
+  straight line across a stretch without readings looks like a change
+  that was read.
+- What changed:
+  - `internal/server/live.go` (the reading loop): a reading that follows
+    readings that failed (`misses > 0`), or the first one of a link
+    brought back (`resumed`, set when the hold dialled the link), carries
+    `"gap": true` in its sample. Nothing else in the sample changed; the
+    recording and the saved file are as before (a lost link already
+    leaves a marked gap there).
+  - `internal/server/web/js/views/live.js`: `addSample` (new, exported
+    for the test) adds a reading to the recent values of each channel;
+    before one marked as a gap it puts an empty place, unless the chart
+    has no place yet or the place before is empty already (a reading
+    without a value). A chart keeps 240 places, a break taking one;
+    `while` instead of `if` drops as many old places as were added.
+  - `docs/user-guide.md` (the sentence on the small charts).
+- What changes for the owner: on the Live screen a chart line stops
+  where readings were missed and starts again after them, instead of a
+  straight line across. The values shown, the recording and the saved
+  file are unchanged.
+- Rests on: the small chart lifting the pen at an empty place
+  (`charts.js`, `sparkline`, unchanged).
+- Tests: `server/live_gap_sample_test.go` (new): a link with the tick;
+  one reading fails on the port, and the sample after it is marked; the
+  link is lost and comes back, and the first sample after it is marked;
+  no other sample is (samples and statuses as the event stream sends
+  them). `server/page_live_gap_test.go` (new, needs node): the Live view
+  mounted with stand-ins; a break before a marked reading, one before
+  each marked reading in a row, no second break after a reading without
+  a value, 240 places with the latest last, and no break at the start of
+  a chart. Both fail on the code before the change.
+- Mutations: 12 of 14 caught. Not caught: the two identities, checks of
+  the runners. Server: (1) only failed readings mark a gap; (2) only a
+  link brought back does; (3) a single failed reading is no gap; (4)
+  every reading after a link came back marked; (5) the first link marked
+  instead; (6) the mark not sent. Page, changed in place in a scratch
+  tree, because node reads the file from disk: (7) a second break after
+  an empty place; (8) a break at the start of a chart; (9) no break;
+  (10) one old place dropped at most; (11) one place more; (12) the mark
+  lost between the event stream and the chart.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: in a browser. The page test runs the view in node, with
+  stand-ins for the page around it.
+- Deeper review: not flagged: it changes only what the charts draw and
+  adds a field to the live sample; nothing sent to the ECU and no
+  suggestion changes.
+- Next for Codex: please replay `4bfdd56` (flagged) and this commit.
+  Next here: lines 19h and 23f, then 23cm, 23ck, 23cg, 23ch, 23v and
+  22d.
+
+**2026-12-08, 12:25 UTC. `4bfdd56` "server: with Reconnect, a link on which no reading comes back is brought back
 like a lost one (line 19f)"** (parent `ee64d06`).
 - Why: line 19f (from the check of line 19). How the tuner's Bluetooth
   port behaves when its connection drops was not checked on hardware: the

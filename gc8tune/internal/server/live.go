@@ -1144,6 +1144,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 		// When a reading last came back on this link; until one has, when
 		// the link came up (see quietFor).
 		answered := start
+		// The first reading of a link brought back follows the time the
+		// link was lost (see gap below).
+		resumed := hold != nil
 		// closePort closes the port once no request is on the wire.
 		closePort := func() {
 			wire.lock()
@@ -1318,6 +1321,12 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					}
 					return true, modeChanged
 				}
+				// A reading after readings that failed, or the first one of
+				// a link brought back, follows a stretch without readings:
+				// its sample says so (gap), so that a chart does not join
+				// it to the readings before.
+				gap := misses > 0 || resumed
+				resumed = false
 				recovered := l.st.State == "silent" || modeChanged
 				misses, portFaults = 0, 0
 				answered = time.Now()
@@ -1346,6 +1355,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					recN = l.rec.samples()
 				}
 				sample = map[string]any{"t": now.Sub(start).Seconds(), "completedAtMs": now.UnixMilli(), "v": Floats(vals), "n": l.st.Polls, "rate": l.st.Rate, "lastPollMs": l.st.LastPollMS, "rec": recN}
+				if gap {
+					sample["gap"] = true
+				}
 				return true, recovered
 			}()
 			if !mine {
