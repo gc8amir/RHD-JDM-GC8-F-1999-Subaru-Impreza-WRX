@@ -304,6 +304,16 @@ func leanFor(where string, secs float64, untimed int) string {
 	}
 }
 
+// A controller reading judged against no ECU poll
+// (logdata.WidebandObservation.Outside): the title of the warning that
+// counts such readings, where they lie, and the hold they put on a cell
+// or point.
+const (
+	outsideTitle = "Wideband reading judged against no ECU poll"
+	outsideWhere = "before the first poll of the log or after a pause, after the last one before a pause or the end of the log, between two polls more than half a second from both, or in a part of the log without a poll"
+	outsideHold  = "controller reading judged against no ECU poll"
+)
+
 // leanSeconds writes a measured duration to a tenth of a second. Two
 // controller readings 1/64 s apart are 0.03 s of measured lean mixture,
 // which must not read as no time at all (PR 32 review).

@@ -77,13 +77,16 @@ func (r fuelLeanReadings) leanest() string {
 
 type fuelSourceFindings struct {
 	underLoad, limit, extreme, brief fuelLeanReadings
-	ambiguous                        int
-	ambiguousPeak                    fuelLeanPeak
+	ambiguous, outside               int
+	ambiguousPeak, outsidePeak       fuelLeanPeak
 }
 
+// fuelSourceRow is what the controller readings say about one ECU row.
+// outside: a lean reading judged against no ECU poll lies next to it
+// (logdata.WidebandObservation.Outside).
 type fuelSourceRow struct {
-	conflict, assumed, extreme, holdExtreme, holdSustained, unknownContext bool
-	peak                                                                   float64
+	conflict, assumed, extreme, holdExtreme, holdSustained, unknownContext, outside bool
+	peak                                                                            float64
 }
 
 // A controller record can land on a partial ECU poll. Locate it between the
@@ -200,8 +203,42 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 	// The first or last 0.3 s of power mode, where the wideband shows the
 	// mixture of the state next to it as much as that of the engine.
 	onEdgeRow := func(k int) bool { return edge[k] || !known[k] && loadEdges[k] }
+	// adverse: the reading is more than 4 % leaner than the command of one
+	// of the rows first..last at 400 rpm or more that the log shows in power
+	// mode, or does not show whether it is; with edges, one outside the first
+	// and last 0.3 s of power mode.
+	adverse := func(lam float64, first, last int, edges bool) bool {
+		for k := first; k <= last; k++ {
+			ref, _ := mixtureReference(cal, at(target, k), at(rpm, k), at(load, k))
+			if !(at(rpm, k) < 400) && (pe[k] || !known[k]) && !(edges && onEdgeRow(k)) && exceedsPercent((lam/ref-1)*100, leanMin) {
+				return true
+			}
+		}
+		return false
+	}
 	for j, e := range events {
 		i := e.Row
+		if e.Outside {
+			// Judged against no ECU poll: what the engine did at its
+			// moment is not known. Lean against a poll nearest it, as a
+			// reading that cannot be judged against one poll is (below),
+			// it holds those polls and is counted; it sizes nothing.
+			// Unlike that reading, it is not left out where those polls
+			// are in the first or last 0.3 s of power mode: as what the
+			// engine did at its moment is not known, a lean one is not
+			// put down to a wideband that lags behind the start or end
+			// of power mode (line 23bx).
+			if adverse(e.Hi, e.FirstRow, e.LastRow, false) {
+				f.outside++
+				if e.Hi > f.outsidePeak.lam {
+					f.outsidePeak = fuelLeanPeak{lam: e.Hi, stamp: e.Time, assumed: e.Assumed, log: l.Name}
+				}
+				for k := e.FirstRow; k <= e.LastRow; k++ {
+					rows[k].outside = true
+				}
+			}
+			continue
+		}
 		for k := e.FirstRow; k <= e.LastRow; k++ {
 			if partialUnlogged(k) {
 				events[j].Conflict = true // the instantaneous global bound cannot establish local dwell
@@ -220,14 +257,7 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 			// of power mode is left out, as a short lean moment there is
 			// (user guide, "Fuelling check"): at power-mode entry with a
 			// lagging wideband, one reading always still shows closed loop.
-			adverse := false
-			for k := e.FirstRow; k <= e.LastRow; k++ {
-				ref, _ := mixtureReference(cal, at(target, k), at(rpm, k), at(load, k))
-				if !(at(rpm, k) < 400) && (pe[k] || !known[k]) && !onEdgeRow(k) && exceedsPercent((e.Hi/ref-1)*100, leanMin) {
-					adverse = true
-				}
-			}
-			if adverse {
+			if adverse(e.Hi, e.FirstRow, e.LastRow, true) {
 				f.ambiguous++
 				if e.Hi > f.ambiguousPeak.lam {
 					f.ambiguousPeak = fuelLeanPeak{lam: e.Hi, stamp: e.Time, assumed: e.Assumed, log: l.Name}

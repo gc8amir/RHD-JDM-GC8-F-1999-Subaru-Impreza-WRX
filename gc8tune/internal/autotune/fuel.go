@@ -223,6 +223,9 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 				if source.unknownContext {
 					h.add(mixtureHold{reduction: "controller reading spans different ECU operating states"})
 				}
+				if source.outside {
+					h.add(mixtureHold{reduction: outsideHold})
+				}
 				if source.peak > 0 && !edge[i] {
 					h.add(mixtureHold{reduction: protect.adverse(i, source.peak)})
 				}
@@ -451,6 +454,10 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 					p.Samples.reject("controller reading spans different ECU operating states")
 					continue
 				}
+				if source.outside {
+					p.Samples.reject(outsideHold)
+					continue
+				}
 				if m > fuelMaxErr || source.extreme {
 					p.Samples.reject("power mode, leaner than can be used")
 					continue
@@ -507,6 +514,13 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 				e = ((1+stft[i]/100)*(1+lt/100) - 1) * 100
 				dst = closed
 				trim.Add(e, dt)
+				if source.outside {
+					// A lean reading judged against no ECU poll lies next
+					// to this poll: the polls nearest it size nothing, in
+					// closed loop as in power mode (line 23bx).
+					p.Samples.reject(outsideHold)
+					continue
+				}
 			default:
 				p.Samples.reject("closed loop not settled")
 				continue
@@ -666,6 +680,14 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			stamp = "with assumed timing"
 		}
 		p.find(Warn, "Wideband reading at a change of operating state", "%d controller reading(s) could be lean under one of the recorded ECU states. The largest was lambda %.2f in %s %s. The applicable command and dwell are unknown. These readings hold fuel reductions at the possible operating points.", controller.ambiguous, w.lam, w.log, stamp)
+	}
+	if controller.outside > 0 {
+		w := controller.outsidePeak
+		stamp := fmt.Sprintf("at controller time %.7g s", w.stamp)
+		if w.assumed {
+			stamp = "with assumed timing"
+		}
+		p.find(Warn, outsideTitle, "%d controller reading(s) lie, after the wideband's delay, where the log has no ECU poll to judge them by (%s), and each is more than 4 %% leaner than the command of a poll nearest it at 400 rpm or more that is in power mode or does not show whether it is. The leanest was lambda %.2f in %s %s. What the engine did at that moment is not known, and the readings size nothing by themselves. They hold fuel reductions at the polls nearest them, and those polls size nothing.", controller.outside, outsideWhere, w.lam, w.log, stamp)
 	}
 	if r := controller.extreme; r.count > 0 {
 		held := ""

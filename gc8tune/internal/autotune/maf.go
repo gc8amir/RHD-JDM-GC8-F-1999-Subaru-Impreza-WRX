@@ -105,8 +105,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		}
 		return w.edge, true
 	}
-	isolatedSevere, ambiguous := 0, 0
-	var ambiguousPeak leanest
+	isolatedSevere, ambiguous, outside := 0, 0, 0
+	var ambiguousPeak, outsidePeak leanest
 	// Moderately lean controller readings without a measured duration, with
 	// the breakpoints each one lies on: isolated readings, and readings whose
 	// time is an assumption, however many of those there are in a row.
@@ -293,13 +293,15 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		// each source instant once, at the operating point reached after
 		// applying sensor delay. These observations can veto an optimistic
 		// row, but never provide an interpolated value for correction sizing.
-		var severeRow, sparse []bool
+		// outsideRow: a lean reading judged against no ECU poll lies next
+		// to the row, which sizes nothing (below).
+		var severeRow, sparse, outsideRow []bool
 		var events []logdata.WidebandObservation
 		var severe, moderate []sourceLeanState
 		if hasWB {
 			events = full.WidebandObservations(delay, rows)
 			severe, moderate = make([]sourceLeanState, len(events)), make([]sourceLeanState, len(events))
-			severeRow = make([]bool, l.Len())
+			severeRow, outsideRow = make([]bool, l.Len()), make([]bool, l.Len())
 			sparse = make([]bool, len(events))
 			for j := range events {
 				sparse[j] = sparseSource(events, j)
@@ -321,6 +323,39 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				// the long-term trim can take one row beyond it.
 				eligible := func(k int) bool {
 					return !(at(rpm, k) < 400) && pe[k] && modeKnown[k]
+				}
+				if e.Outside {
+					// Judged against no ECU poll: what the engine did at
+					// its moment is not known. Lean against a poll nearest
+					// it, as below, or beyond the outlier limit against
+					// one, it holds the points of those polls, and they
+					// size nothing. Unlike a reading below, it is not left
+					// out where those polls are in the first or last 0.3 s
+					// of power mode: as what the engine did at its moment
+					// is not known, a lean one is not put down to a
+					// wideband that lags behind the start or end of power
+					// mode (line 23bx).
+					lean := false
+					for k := e.FirstRow; k <= e.LastRow; k++ {
+						ref, byMap := reference(k)
+						if eligible(k) && (exceedsPercent((e.Hi/ref-1)*100, leanMin) || leanError(k, e.Hi, ref, byMap) > opt.MaxTrim) {
+							lean = true
+						}
+					}
+					if lean {
+						if opt.OpenLoop {
+							outside++
+							if e.Hi > outsidePeak.lam {
+								outsidePeak = leanest{lam: e.Hi, stamp: e.Time, assumed: e.Assumed, log: l.Name}
+							}
+						}
+						for k := e.FirstRow; k <= e.LastRow; k++ {
+							qualified[k], lamW[k], outsideRow[k] = math.NaN(), math.NaN(), true
+							pos, ok := place(k)
+							holdAt(pos, ok, mixtureHold{reduction: outsideHold})
+						}
+					}
+					continue
 				}
 				for k := e.FirstRow; k <= e.LastRow; k++ {
 					if e.Conflict || e.Assumed || !logdata.ValidLambda(e.Lo) || !logdata.ValidLambda(e.Hi) {
@@ -619,6 +654,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						p.Samples.reject("power mode just entered or about to end")
 					case lamLo[i] <= 0:
 						p.Samples.reject("implausible reading")
+					case i < len(outsideRow) && outsideRow[i]:
+						p.Samples.reject(outsideHold)
 					default:
 						p.Samples.reject("power mode, no second wideband reading close by")
 					}
@@ -669,6 +706,13 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			}
 			if math.Abs(e) > opt.MaxTrim {
 				p.Samples.reject("fuel trim at its limit")
+				continue
+			}
+			if i < len(outsideRow) && outsideRow[i] {
+				// A lean reading judged against no ECU poll lies next to
+				// this poll: the polls nearest it size nothing, in closed
+				// loop as in power mode (line 23bx).
+				p.Samples.reject(outsideHold)
 				continue
 			}
 			add(closed, pos, e, 1, pr.dt[i])
@@ -1132,6 +1176,9 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	}
 	if ambiguous > 0 {
 		p.find(Warn, "Wideband peak between different ECU operating conditions", "On %d controller reading(s), the surrounding engine samples disagreed about the conditions needed to judge the mixture. The highest was lambda %.2f%s. Its duration and exact operating point are unknown. The possible breakpoints are held against an airflow reduction.", ambiguous, ambiguousPeak.lam, peakLocation(ambiguousPeak))
+	}
+	if outside > 0 {
+		p.find(Warn, outsideTitle, "On %d controller reading(s), the log has no ECU poll to judge the mixture by (%s), and each is lean against a poll nearest it in power mode. The highest was lambda %.2f%s. What the engine did at that moment is not known, and the readings size nothing by themselves. The breakpoints of the polls nearest them are held against an airflow reduction, and those polls size nothing.", outside, outsideWhere, outsidePeak.lam, peakLocation(outsidePeak))
 	}
 	against := func(w leanest) string {
 		location := peakLocation(w)

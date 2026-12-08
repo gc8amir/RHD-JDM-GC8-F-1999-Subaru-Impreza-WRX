@@ -45,20 +45,28 @@ func TestWidebandObservationsKeepClockAndEngineLimits(t *testing.T) {
 	want := []WidebandObservation{
 		{Row: 0, Time: 0, Lo: .8, Hi: .8},
 		{Row: 0, LastRow: 1, Time: .5, Lo: 1, Hi: 1, Assumed: true}, // exactly Bridge from row 0
-		// The source at .5002 is too far from both samples; a previous
-		// observation may not be joined to the next one across it.
+		// The source at .5002 is too far from both samples: it is judged
+		// against neither, lies between them, and has a segment of its
+		// own, so that a previous observation is not joined to the next
+		// one across it.
+		{Row: 0, LastRow: 1, Segment: -3, Time: .5002, Lo: 1.1, Hi: 1.1, Assumed: true, Outside: true},
 		{Row: 1, FirstRow: 1, LastRow: 1, Segment: 3, Time: 1.5, Lo: 1.2, Hi: 1.2, Assumed: true},
-		// 1.75 (and 2.5 below) come after the segment's last engine reading.
+		// 1.75 comes after the segment's last engine reading: the first
+		// one after the pause is the other one nearest it (line 23bx).
+		// 2.5 (below) comes after the last one of the log, which is the
+		// only one nearest it.
+		{Row: 1, FirstRow: 1, LastRow: 2, Segment: -5, Time: 1.75, Lo: 1.3, Hi: 1.3, Assumed: true, Outside: true},
 		{Row: 2, FirstRow: 2, LastRow: 2, Segment: 5, Time: 2, Lo: 1.4, Hi: 1.4},
 		{Row: 2, FirstRow: 2, LastRow: 3, Segment: 5, Time: 2.125, Lo: 1.5, Hi: 1.5},
 		{Row: 3, FirstRow: 3, LastRow: 3, Segment: 5, Time: 2.25, Lo: 1.55, Hi: 1.55},
+		{Row: 3, FirstRow: 3, LastRow: 3, Segment: -9, Time: 2.5, Lo: 1.6, Hi: 1.6, Outside: true},
 	}
 	if got := l.WidebandObservations(0, rows); !reflect.DeepEqual(got, want) {
 		t.Fatalf("boundaries or assumed times changed:\ngot  %+v\nwant %+v", got, want)
 	}
 	for _, e := range l.WidebandObservations(.125, rows) {
-		if e.Time == 0 || e.Time == 2 || e.Time == 2.5 {
-			t.Errorf("delay projected %+v beyond its recording segment", e)
+		if (e.Time == 0 || e.Time == 2 || e.Time == 2.5) && !e.Outside {
+			t.Errorf("delay projected %+v beyond its recording segment, and it was judged against a row there", e)
 		}
 	}
 	l.Gap = nil

@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 03:10 UTC.
+Last updated: 2026-12-08, 06:42 UTC.
 
 ## Progress
 
-**About 65 % (estimate; 317 of 487 points).** The figure is points done out of points in the
+**About 65 % (estimate; 320 of 491 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -161,20 +161,22 @@ is worked out again; the change is noted under the table.
 | 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bl. From the same review (issue 26): two device records claim COM7, and the second record's instance ID cannot be read though its port name can; the Windows walker skips that name and takes COM7 as A's. Wanted: each readable port name read on its own, so that a record without an ID that claims the same port makes the port ambiguous | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bm. From the same review (issue 13): a valid exclusion list with an unrelated field spelled `fıles` or `fİles` is rejected as naming `files` twice, though Go's JSON reader takes neither for `files`. Wanted: the check for a field named twice uses the reader's own equivalence of field names | 1 | done with the commit of 2026-12-07, 20:55 UTC ("Commit by commit") |
-| 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open: since line 23bv each reading of a verified wideband counts on its own in the lean findings and the holds, and the documents name the readings that are judged against no ECU row (line 23bx); a test of the case above is still to be written |
+| 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open: since line 23bv each reading of a verified wideband counts on its own in the lean findings and the holds; since line 23bx a reading judged against no ECU poll holds the polls nearest it where it is lean, and the documents name those readings; a test of the case above is still to be written |
 | 23bo. Codex's review of 22:05 UTC (issue 26): a link came up on COM7 while Windows could not be asked which device each port belongs to. A window that had COM7 listed as A's asks for other values on it and sends A, after A has moved to COM9 and B has COM7; since line 23bj such a request dropped A, and B was opened and recorded in a new drive. Wanted: no opening of B from that request; with A throughout, the new drive A's only; with the link off, B chosen and **Connect** still read B | 2 | done with the commit of 2026-12-07, 22:26 UTC ("Commit by commit") |
 | 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | done with the commit of 2026-12-07, 22:34 UTC ("Commit by commit") |
 | 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:59 UTC ("Commit by commit") |
 | 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | done with the commit of 2026-12-08, 00:07 UTC ("Commit by commit") |
 | 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | done with the commit of 2026-12-07, 23:42 UTC ("Commit by commit") |
-| 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | done with the commit of 2026-12-08, 03:10 UTC (Codex's PR 32, line 23bv; "Commit by commit") |
+| 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | done with `193717e` (Codex's PR 32, line 23bv; "Commit by commit") |
 | 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:16 UTC ("Commit by commit") |
-| 23bv. Codex's PR 32 in the companion repository (on `9ee9e6e`): the fuelling check and the MAF calibration judge each reading of a verified wideband at the time it was recorded, also one between two ECU polls, which holds the cells or points of both polls where it cannot be judged against one; how long lean readings lasted is counted by the controller's times (line 23bt); a file in this program's own layout can mark a row whose time was placed between two written ones (`I`). Wanted: review PR 32, and take it or say why not | 3 | done with the commit of 2026-12-08, 03:10 UTC ("Commit by commit") |
+| 23bv. Codex's PR 32 in the companion repository (on `9ee9e6e`): the fuelling check and the MAF calibration judge each reading of a verified wideband at the time it was recorded, also one between two ECU polls, which holds the cells or points of both polls where it cannot be judged against one; how long lean readings lasted is counted by the controller's times (line 23bt); a file in this program's own layout can mark a row whose time was placed between two written ones (`I`). Wanted: review PR 32, and take it or say why not | 3 | done with `193717e` ("Commit by commit") |
 | 23bw. Found by the review of PR 32 in the code before it as well (SAFE-1): with a long-term trim of +3 to +6 %, a poll near its command already reads more than 4 % lean once the trim is taken out, so a lean controller reading between two such polls does not take their place, and the MAF points of the polls lose 3.8 to 6.2 % of their airflow where the controller read 10 to 12.5 % lean; the fuelling check holds the cell. Wanted: such a reading holds the points it lies on, with a test that fails without it | 2 | open |
-| 23bx. Found by the same review in the code before PR 32 as well (SAFE-2): a controller reading that lies, after the delay, after the last ECU row before a pause or the end of the log, or before the first row after a pause, is judged against no row. A wideband that read 12.5 % lean through a two-second break in the ECU link, or after the ECU log stopped, holds nothing, and fuel and airflow are taken out of the cell on both sides of the break (4.0 and 6.2 %) without a finding. Wanted: such readings hold the cells and points of the nearest rows and are reported, with tests | 3 | open |
+| 23bx. Found by the same review in the code before PR 32 as well (SAFE-2): a controller reading that lies, after the delay, after the last ECU row before a pause or the end of the log, or before the first row after a pause, is judged against no row. A wideband that read 12.5 % lean through a two-second break in the ECU link, or after the ECU log stopped, holds nothing, and fuel and airflow are taken out of the cell on both sides of the break (4.0 and 6.2 %) without a finding. Wanted: such readings hold the cells and points of the nearest rows and are reported, with tests | 3 | done with the commit of 2026-12-08, 06:42 UTC ("Commit by commit") |
 | 23by. Found by the same review (SAFE-3; PR 32 fixed half of it): a lean reading between two polls at different engine speeds passes the timing and duty holds the operating point of the nearer poll only. In a ramp at 800 rpm a second, the boost row that only the other poll touches still got 2.70 more wastegate duty next to a reading 12.5 % lean. Wanted: the mark covers the operating points of both polls, with a test | 2 | open |
 | 23bz. From the mutations of line 23bv: of the first 39 mutations run on PR 32 with its changes, on the code before the last of them, 19 were not caught, nearly all of them holds and exclusions that the fuelling check takes from the controller's readings. Wanted: the whole run on the committed code, and a test for each that is still not caught, or the reason none can catch it | 3 | open |
-| **Total** | **487** | **317 done** |
+| 23ca. Found while writing the tests of line 23bx (in the code before it as well): a log merged by time whose first two rows under the header hold only the controller's reading, as where the ECU is polled on every fourth row, is read with no time column and none of its columns recognised: the header is taken only where a mostly numeric row follows it within two lines, and empty fields count against that. Where only the first row under the header holds only the controller's reading, it is taken for a row of units and dropped, with a warning that says it was not read as one. Wanted: such rows read as rows, with tests | 2 | open |
+| 23cb. Found by the review of line 23bx before its commit (finding 1; in the code before it as well): a lean reading that the fuelling check counts but cannot judge against one poll (one judged against no poll, or one between two polls that is lean against one of them only) holds the fuel cells of its polls, but no timing or wastegate duty: next to a reading 12.5 % lean judged against no poll, the ignition analysis gave timing back on the cells of both polls, and the boost analysis added 2.70 more wastegate duty. Line 23by is to make a lean reading between two polls hold what it would hold on each of them. Wanted: these readings too, with tests | 2 | open |
+| **Total** | **491** | **320 done** |
 
 Changes to the plan:
 
@@ -574,6 +576,12 @@ Changes to the plan:
   points are done: 65 %. Without the new lines it would have been 314 of
   474, 66 %. The total row under the table still said 310 done after the
   commit of 01:48 UTC, which made it 312; it is right again here.
+- 2026-12-08, 06:42 UTC. Two lines are new, 2 points each: 23ca, found
+  while writing the tests of line 23bx, and 23cb, found by the review of
+  line 23bx before its commit; the total is 491. With line 23bx done, 320
+  of 491 points are done: 65 %. The order changed: lines 23by (with
+  23cb) and 23bw come next, as they are ready, then 23bz, whose tests are
+  still being written, then 23ca.
 
 ## Flagged for a deeper review
 
@@ -593,7 +601,8 @@ First: the safety of a suggestion, or what is sent to the ECU.
 | `73a55dd` | what speaks against more timing or duty holds it | `autotune/against.go`, `knock.go`, `boost.go` | decides when advance or wastegate duty may be added |
 | `d75be25`, `e4c851a` | reads lengthened with other values; the line checked first; another ECU ends the link; an answer told from a late one by its size | `ssm/ssm.go`, `ssm/continuous.go` | the code that sends to the ECU, and that ties each answer to its request |
 | `ba458cb` | Codex's continuous read with the serial break, and recordings on disk | `ssm/continuous.go`; `server/live.go`, `live_spool.go`, `recording_history.go` | the one exception to "identify and read" (the break), and the recorder |
-| the commit of 2026-12-08, 03:10 UTC (line 23bv, Codex's PR 32) | each reading of a verified wideband judged at its own time, also between the ECU's polls | `autotune/fuel_observations.go`, `maf.go`, `source_lean_time.go`; `logdata/wideband_observations.go`, `csv.go` (the header lines) | changes which lean readings hold fuel and airflow reductions; 19 of its first 39 mutations were not caught (line 23bz) |
+| `193717e` (line 23bv, Codex's PR 32) | each reading of a verified wideband judged at its own time, also between the ECU's polls | `autotune/fuel_observations.go`, `maf.go`, `source_lean_time.go`; `logdata/wideband_observations.go`, `csv.go` (the header lines) | changes which lean readings hold fuel and airflow reductions; 19 of its first 39 mutations were not caught (line 23bz) |
+| the commit of 2026-12-08, 06:42 UTC (line 23bx) | a lean wideband reading judged against no ECU poll holds the polls on either side of it, and is reported | `logdata/wideband_observations.go` (`outside`, the stretch without a poll, the readings next to a pause); `autotune/fuel_observations.go` (`adverse`), `fuel.go` (the closed-loop branch), `maf.go` (the loop over the controller's readings, the closed-loop branch) | decides which lean readings hold fuel and airflow reductions where the log has no ECU poll to judge them by |
 
 Second: getting a lost link back, and which times count as measured.
 
@@ -616,7 +625,159 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 03:10 UTC. "autotune, logdata: each reading of a verified wideband counts at its own time,
+**2026-12-08, 06:42 UTC. "autotune, logdata: a lean wideband reading judged against no ECU poll holds the polls
+on either side of it and is reported (line 23bx)"** (parent `193717e`).
+- Why: line 23bx (SAFE-2 of the review of PR 32, in the code before it as
+  well). A verified controller reading that lay, after the wideband's
+  delay, after the last ECU poll before a pause or the end of the log,
+  before the first poll of the log or after a pause, more than half a
+  second from both polls around it, or in a part of the log without a
+  poll, was judged against no poll and dropped. A wideband that read
+  12.5 % lean through a two-second break in the ECU link, or after the ECU
+  log stopped, held nothing, and fuel and airflow were taken out of the
+  cell and point on both sides of the break (4.0 and 6.2 %) without a
+  finding.
+- What changed: `internal/logdata/wideband_observations.go`: such a
+  reading is kept and marked `Outside`, with a segment of its own. Its
+  `FirstRow` and `LastRow` are the last poll before it and the first one
+  after it, also where a pause or a restart of the clock lies between
+  them; at the start or the end of the log, the one there is. `Row` is
+  the nearer of two polls of its stretch, the one poll of its stretch next
+  to it, or, in a stretch without a poll, the poll before it where there
+  is one. Only a reading with no poll on either side is still dropped. Its
+  time is an assumption where that of one of those polls is, or where the
+  clock of the log is not verified; readings at one time that disagree
+  conflict, as elsewhere. `internal/autotune/fuel_observations.go`,
+  `fuel.go`: such a reading sizes nothing by itself. Where it is more than
+  4 % leaner than the command of one of its polls at 400 rpm or more that
+  is in power mode, or does not show whether it is, the cells of those
+  polls get the hold "controller reading judged against no ECU poll", the
+  samples of those polls size nothing, in closed loop as in power mode,
+  and are counted under that reason, and a warning, "Wideband reading
+  judged against no ECU poll", counts the readings and quotes the leanest.
+  `internal/autotune/maf.go`: the same for the points of the MAF curve,
+  against polls the log shows in power mode at 400 rpm or more, also where
+  the reading is beyond **Ignore trims beyond**; the warning where **Use
+  wideband data in power mode** is switched on. `internal/autotune/types.go`:
+  the title, the list of places and the hold, shared by both analyses.
+  User guide (MAF sensor calibration, fuelling check) and safety and
+  limits: which readings are judged against no poll, which polls are
+  nearest them, what a lean one holds, and that such a reading can still
+  be one of the two readings around a poll's moment from which that poll
+  is sized.
+- Found by this change's mutations, and changed before the commit (a
+  mutation of the MAF calibration that no longer left out polls in the
+  first and last 0.3 s of power mode was not caught): such a reading was
+  left out where it was lean only against polls in those 0.3 s, as a
+  reading between two polls is. With the ECU polled only at the very start
+  and the very end of a pull, a reading 12.5 % lean half-way held nothing
+  and gave no warning. The 0.3 s rule is there for a wideband that lags
+  behind the start or end of power mode; what the engine did at the moment
+  of a reading judged against no poll is not known, so a lean one is no
+  longer put down to that lag. The MAF calibration now also counts the
+  sample of such a poll under the hold's reason, where it gave "power
+  mode, no second wideband reading close by".
+- Found by an independent review of this change before the commit (five
+  findings, all reproduced; four are changed here, and the fifth, lean
+  readings that the fuelling check counts but cannot judge against one
+  poll and that hold no timing or wastegate duty, is the new line 23cb,
+  which comes with line 23by, as it changes the same marks):
+  1. A lost link. This program's recorder writes the mark of a lost link
+     on the first row after the break, so the readings taken while the
+     link was down lie before the pause, after the last poll before the
+     break, and were judged against that poll only. With that poll in
+     closed-loop cruise and the first poll after the break in a pull at
+     0.80 commanded, readings 12.5 % lean through the break held nothing,
+     and 4.0 % fuel and 6.2 % airflow came out of the cell and point of
+     the poll after the break. The polls nearest such a reading are now
+     the last poll before it and the first one after it, across a pause
+     as well. This holds more than before, never less.
+  2. Closed loop. The closed-loop sample of a poll nearest such a lean
+     reading still sized, where the documents say those polls size
+     nothing; both analyses now leave it out and count it under the
+     hold's reason.
+  3. Wording. The fuelling check's warning named the command of "a poll
+     nearest it in power mode", where the check also counts polls at
+     400 rpm or more that the log does not show in or out of power mode;
+     and the list of places named no reading before the first poll of the
+     log, which no pause precedes, though such readings were counted.
+     Both warnings now say so.
+  4. The documents said such a reading "sizes nothing"; yet a reading
+     next to a poll's moment is one of the two readings from which that
+     poll is sized, as any reading there is (a rich one changed the
+     evidence of the poll beside it). The documents now say it sizes
+     nothing by itself and can still be one of those two readings, and a
+     test keeps that.
+- Tests: `autotune/no_poll_reading_test.go` (new): the six places such a
+  reading can lie, each holding the cell and the point and giving the
+  warning in both analyses; three readings that change nothing (rich, lean
+  against closed loop, lean against a poll below 400 rpm); polls at the
+  start and end of power mode; the sample of the poll nearest a lean one
+  left out; a reading 31 % lean counted by this warning only, and not as a
+  reading that "read very lean in power mode". For the review: a lean
+  reading on either side of a pause holds the cell and point of the poll
+  across it, also readings taken while the link was down, with the mark on
+  the first row after the break; the closed-loop poll nearest such
+  readings sizes nothing; the warning where the log does not show whether
+  a poll is in power mode, and its list of places with readings before the
+  first poll of the log; a rich reading judged against no poll as one of
+  the two around a poll's moment. `logdata/no_poll_observations_test.go`
+  (new): stretches without a poll, between pauses and restarts of the
+  clock; times that are assumptions; readings at one time that disagree;
+  the poll named for a reading far from both polls, and the last poll of a
+  stretch that comes after its last reading; the polls on either side of a
+  pause or a restart of the clock. `logdata/wideband_observations_test.go`:
+  the three readings it expected to be dropped are now kept, judged
+  against no poll, one of them with the poll after the pause as well.
+  On the code before this change (with the new field and the three names
+  the analyses share added, so that the tests build), every new test of a
+  reading that holds or is kept fails; the three readings that change
+  nothing pass there, as they should, and so does the test of the two
+  readings around a poll's moment, which keeps what the code did before.
+- Mutations: of the 34 mutations of the first version of this change, run on its
+  own tests, 23 were caught; one did not build. Of the other 11, run on
+  the whole package (the one that did not build rewritten so that it
+  builds), 1 was caught and 10 were not: in the log reader, a conflict at
+  one time, an unverified clock, a first poll whose time is an
+  assumption, the poll named for a reading nearer the later poll, and the
+  last poll of a stretch after its last reading; in the analyses, a poll
+  below 400 rpm, the fuelling check's sample of the nearest poll, the
+  first and last 0.3 s of power mode (above), the MAF sample of the
+  nearest poll, and a very lean reading also judged against the poll. The
+  tests named above were added for them. Of the 48 mutations of the
+  change as committed (7 of them of the changes the review led to), run
+  on the whole package, all were caught but two: one did not build, and
+  is caught rewritten so that it builds; the other leaves in place the
+  MAF calibration's own wideband value of a poll nearest such a lean
+  reading. The poll is held and sizes nothing either way: on the 17 logs
+  of these tests, both analyses gave the same result both ways, down to
+  every hold, warning and count, so the line was kept.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: no wideband log of this car exists (all of the owner's
+  logs are narrowband), so the readings were made in tests, the lost link
+  from what this program's recorder writes. A break in the ECU link while
+  the AEM 30-0310 keeps logging is what this change is for; how the AEM on
+  the second serial port (line 19e) and a lost ECU link appear in one
+  recording is untried.
+- Also found while writing the tests (in the code before this change as
+  well, now line 23ca): a log merged by time whose first data rows hold
+  only the controller's reading is not read, or loses its first row. The
+  start-of-log test above therefore takes the ECU's values of its first
+  ticks out of the log once it is read.
+- Deeper review: flagged (first tier): it decides which lean readings hold
+  fuel and airflow reductions where the log has no ECU poll to judge them
+  by (`logdata/wideband_observations.go`: `outside`, the stretch without a
+  poll and the readings next to a pause; `autotune/fuel_observations.go`:
+  `adverse`; `fuel.go`: the closed-loop branch; `maf.go`: the loop over
+  the controller's readings and the closed-loop branch).
+- Next for Codex: please replay your PR 32 cases on this commit as well;
+  readings that `193717e` dropped are now judged against no poll, and the
+  polls nearest them lie on either side of a pause. Next here: line 23by
+  with the new line 23cb, then 23bw, then 23bz, whose tests are still
+  being written, then the new line 23ca. Next after them: 19f, 19g, 19h,
+  23v and 22d.
+
+**2026-12-08, 03:10 UTC. `193717e` "autotune, logdata: each reading of a verified wideband counts at its own time,
 also between two ECU polls (Codex's PR 32, line 23bv)"** (parent `84e9be7`).
 - Why: line 23bv, Codex's PR 32 in the companion repository ("Preserve
   measured wideband peaks between ECU polls and across CSV copies", made on
