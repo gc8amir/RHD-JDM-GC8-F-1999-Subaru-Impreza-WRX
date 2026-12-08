@@ -442,14 +442,18 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					for k := e.FirstRow; k <= e.LastRow; k++ {
 						severeRow[k] = true
 					}
+				} else if exceedsPercent((e.Hi/ref-1)*100, leanMin) {
+					// Lean against the commanded mixture or against the
+					// leanest the ECU can have commanded, with or without
+					// the long-term trim, as on the ECU's polls below
+					// (lines 23cn, 23cp). How far lean it was is known
+					// only against the commanded mixture.
+					moderate[j] = sourceLean
+					if byMap {
+						severe[j] = sourceSilent
+					}
 				} else if byMap || nan(ref) {
 					severe[j], moderate[j] = sourceSilent, sourceSilent
-				} else if exceedsPercent((e.Hi/ref-1)*100, leanMin) {
-					if nan(at(ltft, i)) {
-						moderate[j] = sourceSilent
-					} else {
-						moderate[j] = sourceLean
-					}
 				}
 			}
 		}
@@ -618,6 +622,25 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					// out: a run of very lean samples ends here.
 					lean.endAt(i, l.Time[i])
 				}
+				// Whether a sample is lean for a run of lean samples goes
+				// by the leanest of the readings around its moment, as in
+				// the fuelling check, compared with the mixture the ECU
+				// commanded or, where the log does not hold it, with the
+				// leanest it can have commanded there: more than 4 % leaner
+				// than that is lean whichever applied, with or without the
+				// long-term trim. A reading that is not lean against the
+				// commanded mixture ends the run; one compared with the
+				// leanest command that is not lean against it could not be
+				// judged, and says nothing (lines 23cn, 23co, 23cp).
+				if exceedsPercent((lamHi[i]/ref-1)*100, leanMin) {
+					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
+						if long {
+							keep(slow, pos)
+						}
+					})
+				} else if haveTgt {
+					lean4.endAt(i, l.Time[i])
+				}
 				// A wideband reading says nothing without the mixture the
 				// ECU commanded at that moment, and it cannot be worked out
 				// both ways without the long-term trim. Such a sample sizes
@@ -629,31 +652,9 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						blindNoTarget++
 					} else {
 						blindNoTrim++
-						if !exceedsPercent((lamHi[i]/tgt-1)*100, leanMin) {
-							// Not lean as measured: a run of lean samples
-							// ends here.
-							lean4.endAt(i, l.Time[i])
-						}
 					}
 					left("power mode, wideband reading that cannot be judged")
 					continue
-				}
-				// The reading as it is used from here on: the value read
-				// between the two readings around the moment or, where
-				// they are too far apart for that, the one that is near.
-				lam := lamW[i]
-				if nan(lam) {
-					lam = lamHi[i]
-				}
-				measured := (lam/tgt - 1) * 100
-				if exceedsPercent(measured, leanMin) {
-					lean4.add(i, l.Time[i], pr.dt[i], func(long bool) {
-						if long {
-							keep(slow, pos)
-						}
-					})
-				} else {
-					lean4.endAt(i, l.Time[i])
 				}
 				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) {
 					switch {
@@ -792,7 +793,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 					slowUntimed++
 				}
 				note(&slowWorst, w, onEdge)
-				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) || severeRow[i] {
+				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) || severeRow[i] || byMap || nan(at(ltft, i)) {
 					slowUnsized++
 				}
 				if cold {

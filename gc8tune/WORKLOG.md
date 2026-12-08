@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 11:12 UTC.
+Last updated: 2026-12-08, 11:37 UTC.
 
 ## Progress
 
-**About 66 % (estimate; 344 of 522 points).** The figure is points done out of points in the
+**About 67 % (estimate; 350 of 525 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -185,11 +185,12 @@ is worked out again; the change is noted under the table.
 | 23ci. Found with the tests of line 23cf (in the code of PR 32 and since; a P0: a missing warning, and with the setting "Count the front oxygen sensor below 5000 rpm" on, timing given back and wastegate duty raised next to the readings; the fuel held either way): in a log without the commanded mixture, a reading that cannot be judged against one ECU poll is compared with no command at a poll without the commanded mixture and without its load or its engine speed, where it is counted under "Wideband reading at a change of operating state" or "Wideband reading judged against no ECU poll". In a probe, cruise at 2500 rpm and 0.80 g/rev with the throttle at 15 % and 9 controller readings of 1.10 around a poll without its load, which does not show whether the ECU is in power mode, gives no warning, though 1.10 is more than 4 % leaner than anything the ECU can have commanded at that engine speed; compared with that, the readings are counted under "Wideband reading at a change of operating state". The user guide ("Fuelling check") counts a reading that is "more than 4 % leaner than the command of a poll at 400 rpm or more that is in power mode, or does not show whether it is". Wanted: such a poll compared with the leanest command at what it shows, as line 23cf does for the verdict, or the documents saying it is not, with tests | 2 | done with `5239519` |
 | 23cj. Found with the tests of line 23cf (on `6c8bc15` as well; a P1: a missing Danger warning, and durations that are not true): in a log without the commanded mixture, the note "Wideband reading without the commanded mixture" gives 19.8 s for 20 s of power mode where one poll of the pull lacks its engine speed, its load or both, and 20.0 s where that poll is complete or left out. Found with the fix: the same loss is in every duration of the fuelling check. In a narrowband log at 4 polls a second, two polls of 0.45 V in a pull, the second without its engine speed or load, give no "Front oxygen sensor not rich under load", which the same polls complete, or the log without that poll, give; and the time in power mode after which the narrowband check starts falls a quarter of a second short. Safety and limits ("What the analyses assume"): "how long something lasted is then judged from the rows that are left". Wanted: the durations of the drive with that poll left out, with tests | 2 | done with `c9ad98b` ("Commit by commit") |
 | 23ck. Found with the tests of line 23cj (a missing warning, where the documents say what the program leaves out): the narrowband check does not read the front oxygen sensor voltage of a poll without its engine speed or its load. Two lean polls in a pull, the first of them without its engine speed or load, give no "Front oxygen sensor not rich under load", which the same polls complete give; and one lean poll before such a poll stands for the time of both, which gives the warning where that poll, complete, would show the sensor rich again. Safety and limits: a file in which the engine channels themselves are written at different rates is not handled. The program's own recording would write such files once it reads some values less often than others (a fast and a slow group, line 23f). Wanted: decided with Codex: the check reading such a poll's voltage, or the documents saying that it does not, with tests | 2 | open |
-| 23cl. Found with the check of the other analyses that the entry of line 23cj asked for (a P0): a run of lean samples counted the time of samples that said nothing between two lean samples, but lost it where they were the last before the sample that ended the run (closed loop, a reading that is not lean, a stopped engine). On a drive logged 8 times a second, half a second of readings 8 % lean at the start of power mode whose last poll lacks its commanded mixture or its long-term trim counted 0.375 s, and the airflow analysis took 3.37 % out of the MAF point the stretch lay on, which the same drive with that poll complete or left out keeps. In the fuelling check, with corrections and leaner suggestions switched on (both off by default), a reading on a poll without the commanded mixture that is not more than 4 % leaner than the leanest mixture the ECU can have commanded there ended the stretch as a reading that is not lean: 3.96 % of fuel came out of the cell. Safety and limits: rows that say nothing do not end a stretch, and a reading that could not be judged says nothing either way. Wanted: the time of such rows counted, as in the drive without them, with tests | 2 | done with the commit of 2026-12-08, 11:12 UTC ("Commit by commit") |
-| 23cm. Found with the same check (P1s: missing warnings, a learned retard not passed on, and durations that are not true): the boost and ignition analyses, the holds on timing and duty, and the closed-loop evidence of the airflow analysis lose the time of a row they cannot read. Boost: four rows of creep (duty 0, 8 kPa over target) give "Boost above target with the wastegate fully open" for 0.5 s with every row complete or with one left out, and nothing where that row lacks its engine speed, throttle, manifold pressure or duty; "Target not reached at maximum duty" likewise without engine speed. The duty raise there is held in every case. Ignition: 1.0 s of fine learning at -1 degree gives the learned retard (1.0 degree out of the cell) with every row complete or with one left out, and no change and no warning where one row lacks its fine learning (0.875 s). The clean time after which timing is given back is not counted over a row without coolant temperature or IAM (on the safe side, but not what the documents say). Holds: "0.375 s on this cell" for 0.5 s where a row lacks engine speed, throttle or manifold pressure; what is held does not change. Airflow: closed-loop seconds of a point 15.125 s for 15.25 s. Merged log (a controller read 32 times a second): the point keeps its airflow (line 23cl), but "Wideband read lean in power mode for a while" is not given where the last poll of the stretch lacks its commanded mixture or its long-term trim, though the log without that poll gives it (the case without the trim goes with line 23cn). Wanted: the durations of the drive with such rows left out, with tests | 3 | open |
-| 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | open |
-| 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | open |
-| **Total** | **522** | **344 done** |
+| 23cl. Found with the check of the other analyses that the entry of line 23cj asked for (a P0): a run of lean samples counted the time of samples that said nothing between two lean samples, but lost it where they were the last before the sample that ended the run (closed loop, a reading that is not lean, a stopped engine). On a drive logged 8 times a second, half a second of readings 8 % lean at the start of power mode whose last poll lacks its commanded mixture or its long-term trim counted 0.375 s, and the airflow analysis took 3.37 % out of the MAF point the stretch lay on, which the same drive with that poll complete or left out keeps. In the fuelling check, with corrections and leaner suggestions switched on (both off by default), a reading on a poll without the commanded mixture that is not more than 4 % leaner than the leanest mixture the ECU can have commanded there ended the stretch as a reading that is not lean: 3.96 % of fuel came out of the cell. Safety and limits: rows that say nothing do not end a stretch, and a reading that could not be judged says nothing either way. Wanted: the time of such rows counted, as in the drive without them, with tests | 2 | done with `d2bd90f` ("Commit by commit") |
+| 23cm. Found with the same check (P1s: missing warnings, a learned retard not passed on, and durations that are not true): the boost and ignition analyses, the holds on timing and duty, and the closed-loop evidence of the airflow analysis lose the time of a row they cannot read. Boost: four rows of creep (duty 0, 8 kPa over target) give "Boost above target with the wastegate fully open" for 0.5 s with every row complete or with one left out, and nothing where that row lacks its engine speed, throttle, manifold pressure or duty; "Target not reached at maximum duty" likewise without engine speed. The duty raise there is held in every case. Ignition: 1.0 s of fine learning at -1 degree gives the learned retard (1.0 degree out of the cell) with every row complete or with one left out, and no change and no warning where one row lacks its fine learning (0.875 s). The clean time after which timing is given back is not counted over a row without coolant temperature or IAM (on the safe side, but not what the documents say). Holds: "0.375 s on this cell" for 0.5 s where a row lacks engine speed, throttle or manifold pressure; what is held does not change. Airflow: closed-loop seconds of a point 15.125 s for 15.25 s. Merged log (a controller read 32 times a second): the point keeps its airflow (line 23cl), but "Wideband read lean in power mode for a while" is not given where the last poll of the stretch lacks its commanded mixture or its long-term trim, though the log without that poll gives it (the case without the trim was fixed with line 23cn). Found with the tests of lines 23cn to 23cp: the same where the first or the last poll of the stretch has no wideband reading of its own and is judged by the readings around it. The point keeps its airflow and no warning is given, also with every other field of that poll in the log. Safety and limits (MAF calibration) and the user guide say that such a stretch is named in the result, as a warning where it kept a point from losing airflow. Wanted: the durations of the drive with such rows left out, and the warning wherever a lean stretch keeps a point, with tests | 4 | open |
+| 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with the commit of 2026-12-08, 11:37 UTC ("Commit by commit") |
+| 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with the commit of 2026-12-08, 11:37 UTC ("Commit by commit") |
+| 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with the commit of 2026-12-08, 11:37 UTC ("Commit by commit") |
+| **Total** | **525** | **350 done** |
 
 Changes to the plan:
 
@@ -634,6 +635,15 @@ Changes to the plan:
   with the tests of line 23cl: 23cn (2) and 23co (2). The total went from
   513 to 522. With line 23cl done, 344 of 522 points are done: 66 %. Next:
   lines 23cn and 23co, together.
+- 2026-12-08, 11:37 UTC. Lines 23cn and 23co are done with this commit,
+  and with them line 23cp (2 points), new: a P0 found while fixing them,
+  where a reading without the commanded mixture that is lean whatever was
+  commanded did not count towards a lean stretch in the airflow analysis.
+  Line 23cm grew by a case their tests showed (a poll of the stretch
+  without a wideband reading of its own: the point keeps its airflow, but
+  no warning is given), from 3 points to 4. The total went from 522 to
+  525. With the three lines done, 350 of 525 points are done: 67 %. Next:
+  line 23cc.
 
 ## Flagged for a deeper review
 
@@ -661,7 +671,8 @@ First: the safety of a suggestion, or what is sent to the ECU.
 | `6c8bc15` (line 23ce) | a reading between two polls that neither is judged by changes nothing for them | `logdata/log.go` (`shifted`, `WidebandAlignment`, `RestsOn`); `autotune/fuel_observations.go` (`inspect`), `maf.go` (the loop over the controller's instants), `types.go` (`restsOn`) | decides which polls size a fuel or airflow reduction and which a doubtful reading sets aside |
 | `5239519` (line 23ci) | a lean reading that cannot be judged against one poll is compared with the leanest command at a poll without the command and without its engine speed or load | `autotune/fuel_observations.go` (`adverse`, `reference`) | decides when advance or wastegate duty may be added next to a lean reading that cannot be judged against one poll |
 | `c9ad98b` (line 23cj) | a poll without engine speed or load keeps its time in the fuelling check | `autotune/fuel.go` (the durations of `Fuel`), `autotune/types.go` (`standFor`) | changes every duration of the fuelling check, among them those that decide whether a lean warning is given and how long a lean mark that holds timing and duty stands for |
-| the commit of 2026-12-08, 11:12 UTC (line 23cl) | a lean stretch keeps the time of the samples that say nothing before the one that ends it | `autotune/types.go` (`spell.endAt`); `maf.go` and `fuel.go` (each place where a run of lean samples ends) | decides how long a lean stretch lasted in the airflow analysis and the fuelling check, and with it whether airflow or fuel may be taken out next to it |
+| `d2bd90f` (line 23cl) | a lean stretch keeps the time of the samples that say nothing before the one that ends it | `autotune/types.go` (`spell.endAt`); `maf.go` and `fuel.go` (each place where a run of lean samples ends) | decides how long a lean stretch lasted in the airflow analysis and the fuelling check, and with it whether airflow or fuel may be taken out next to it |
+| the commit of 2026-12-08, 11:37 UTC (lines 23cn, 23co, 23cp) | a lean stretch in the airflow analysis is judged as in the fuelling check: by the leaner of the readings around a moment, with or without the long-term trim, and against the leanest command where the log does not hold the commanded mixture | `autotune/maf.go` (the run of lean samples `lean4` in the pass over the ECU's polls; `moderate`, `severe` and `slowUnsized` in the pass over the controller's readings) | decides how long a lean stretch lasted in the airflow analysis, and with it whether airflow may be taken out next to it and whether a lean warning is given |
 
 Second: getting a lost link back, and which times count as measured.
 
@@ -684,7 +695,154 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 11:12 UTC. "autotune: a lean stretch keeps the time of the samples that say nothing before the one that ends it
+**2026-12-08, 11:37 UTC. "autotune: the airflow analysis judges a lean stretch as the fuelling check does
+(lines 23cn, 23co, 23cp)"** (parent `d2bd90f`).
+- Why: lines 23cn and 23co (found with the tests of line 23cl) and line
+  23cp (found while fixing them), all three P0s. Safety and limits says
+  of the MAF calibration that more than 4 % leaner than commanded for
+  half a second or more at a stretch keeps the airflow of the points
+  those samples fall on; of the fuelling check, that lean readings count
+  there by the same rules as in the MAF calibration, "by the leanest of
+  the readings around a sample's moment", and that a reading without the
+  commanded mixture is compared with the leanest mixture the ECU can have
+  commanded there, and reported as lean when it is more than 4 % leaner
+  than that. The airflow analysis decided whether a sample counted
+  towards a run of lean samples by other rules. A reading more than 4 %
+  leaner than commanded on a poll without its long-term trim did not
+  count, in the pass over the ECU's polls nor in the pass over the
+  controller's readings, though one that was not lean ended the run
+  (23cn). In the pass over the ECU's polls a sample was judged by the
+  value read between the two readings around its moment, not by the
+  leaner of them (23co). A reading without the commanded mixture more
+  than 4 % leaner than the leanest command there did not count either
+  (23cp). The drive of line 23cl (logged 8 times a second; a steady pull
+  elsewhere reads 5 % rich on MAF point 30), laid out with half a second
+  of readings 8 % leaner than commanded at the start of power mode, the
+  first on point 34, the next two on point 30 and the last on point 34,
+  keeps the airflow of point 30 with every poll complete. With the first
+  poll without its long-term trim (23cn), or without its commanded
+  mixture and reading 8 % leaner than the leanest command there (23cp),
+  the stretch counted 0.375 s: the analysis took 3.37 % out of point 30
+  and gave no "Wideband read lean in power mode for a while". In the
+  drive of line 23cl as it is (rows 136 to 138 on point 30, row 139 on
+  point 34), with row 139's wideband field empty, its reading was taken
+  as the value between 8 % lean and 5 % rich, 1.5 % lean, which ended the
+  stretch at 0.375 s (23co): again 3.37 % out of point 30.
+- What changed:
+  - `internal/autotune/maf.go` (`MAF`, the pass over the ECU's polls):
+    whether a power-mode sample counts towards the run of lean samples
+    (`lean4`) goes by the leanest of the readings around its moment
+    (`lamHi`), compared with the commanded mixture or, where the log does
+    not hold it, with the leanest mixture the ECU can have commanded
+    there (`reference`); more than 4 % leaner than that counts, with or
+    without the long-term trim. A reading that is not lean against the
+    commanded mixture ends the run (`endAt`); one compared with the
+    leanest command that is not lean against it says nothing. This now
+    comes before the samples that cannot be judged are set aside, so it
+    covers them too; what such a sample sizes and holds by itself does
+    not change.
+  - The pass over the controller's readings: a reading more than 4 %
+    leaner than the commanded mixture, or than the leanest command where
+    the log does not hold the commanded mixture, counts towards a lean
+    stretch, with or without the long-term trim. Compared with the
+    leanest command, it says nothing for the run of very lean readings
+    unless it is beyond the limit for trims against it, as before. A lean
+    reading on a poll without the commanded mixture or the long-term trim
+    is counted in "Wideband read lean in power mode for a while" among
+    the observations on rows that could not size a correction.
+  - `docs/user-guide.md` (MAF sensor calibration) and
+    `docs/safety-and-limits.md` (MAF calibration): a stretch ends at a
+    reading that is not lean against the commanded mixture; whether a
+    sample is more than 4 % lean goes by the leanest of the readings
+    around its moment, as in the fuelling check, and needs no long-term
+    trim; without the commanded mixture, a reading more than 4 % leaner
+    than the leanest command is lean whatever was commanded, and one
+    short of that does not end a stretch. Safety and limits says the same
+    for a run of readings beyond the outlier limit (the rule mutation 8
+    below is about, which the code had before this change). The user
+    guide says that a lean reading without the long-term trim, and one
+    without the commanded mixture that is lean whatever was commanded,
+    still count towards a stretch, and names what the result says of
+    "such a stretch" instead of "it".
+- Tests: `autotune/lean_reading_test.go` (new). On the drive above with
+  the stretch's first poll on point 34: point 30 keeps its airflow and
+  the warning is given with every poll complete, with the first poll
+  without its long-term trim, and with it without its commanded mixture
+  reading 8 % leaner than the leanest command there; point 30 keeps its
+  airflow with the first poll also without a wideband reading, read
+  across from the last reading of closed loop (lambda 0.90, or 8 % leaner
+  than the leanest command) and the first of the stretch; without the
+  lean readings the drive takes airflow out of point 30. A reading
+  without the commanded mixture only 3 % leaner than the leanest command
+  does not start a stretch: the drive comes out as with that poll left
+  out. The drive of line 23cl with row 139's wideband field empty keeps
+  point 30. A lean reading on a poll without its long-term trim, or
+  without its commanded mixture and lean against the leanest command, is
+  counted in the warning among the observations on rows that could not
+  size a correction, with the same number of samples. A burst of power
+  mode of 0.625 s, all of it in its first or last 0.3 s, reading 32.5 %
+  lean on every poll but the middle one, which lacks the commanded
+  mixture and reads 10 % leaner than the leanest command: "Wideband read
+  very lean in power mode" counts the four very lean readings, as with
+  the middle poll left out. On the code before this change the first four
+  tests fail (point 30 loses 3.37 %, the warning is missing, and the
+  warning counts one sample and one observation on rows that could not
+  size a correction too few); the last pins a rule from before this
+  change (mutation 8).
+- Mutations: 10 of 11 caught, one of them by a test added for it. (2) The
+  run of lean samples judged by the value read between; (3) a reading
+  without the commanded mixture not counted towards it; (4) nor one
+  without the long-term trim; (5) a reading compared with the leanest
+  command that is not lean against it ending the run. In the pass over
+  the controller's readings: (6) a reading without the long-term trim
+  saying nothing; (7) a reading compared with the leanest command saying
+  nothing; (8) such a reading ending a run of very lean readings: not
+  caught by the first run, caught by the burst test above, added for it;
+  (9) a reading compared with the leanest command that is not lean
+  against it counted as lean; (10) a lean reading without the commanded
+  mixture, (11) or without the long-term trim, not counted among the
+  observations that could not size a correction. Not caught: (1) the
+  identity, a check of the runner.
+- Left as it is: (1) Where the first or the last poll of the stretch has
+  no wideband reading of its own, the pass over the ECU's polls judges it
+  by the readings around it and counts it, and point 30 keeps its
+  airflow, with the reason "no airflow taken out, because the wideband
+  read lean here in power mode for a while". The pass over the
+  controller's readings has no reading there, counts 0.375 s and gives no
+  warning, also with every other field of that poll in the log; it was
+  the same before this change with that poll complete but for its
+  wideband reading. The documents promise the warning: added to line
+  23cm, which grew from 3 points to 4. (2) In the merged log of line
+  23cl's check, the last poll of the stretch without its long-term trim
+  now gives the warning; without its commanded mixture it still does not
+  (its readings, 8 % leaner than commanded, are not lean against the
+  leanest command there, stoichiometric): line 23cm. (3) Where a reading
+  that could not be judged lies inside a stretch, the warning gives its
+  duration as "across a run of observations with unknown dwell for 1
+  reading(s)", though the stretch is counted as lasting half a second:
+  the reading before the one that could not be judged has no lean
+  neighbour to carry its time (the rule of line 23bv). It errs on the
+  side of saying less; a question for Codex, not a line.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages). The
+  probes of line 23cl's check (overlays, not committed), rerun on this
+  change: point 30 keeps its airflow in every variant (the last or a
+  middle poll complete, without its commanded mixture, its long-term
+  trim, its MAF voltage or its wideband reading, or left out; 8 % and 30
+  % lean; one log and a merged one), and the warning now comes where the
+  last poll lacks its long-term trim, in one log and in the merged one.
+- Not checked: the owner's logs were not looked at for such polls here:
+  no copy of them is in this session.
+- Deeper review: flagged (first tier): it decides how long a lean stretch
+  lasted in the airflow analysis, and with it whether airflow may be
+  taken out next to it and whether a lean warning is given
+  (`autotune/maf.go`: `lean4` in the pass over the ECU's polls;
+  `moderate`, `severe` and `slowUnsized` in the pass over the
+  controller's readings).
+- Next for Codex: please replay `d2bd90f` and this commit, and say
+  whether (3) above should change. Next here: line 23cc, then 23cm, 23ck,
+  23cg, 23ch, 19f, 19g, 19h, 23v and 22d.
+
+**2026-12-08, 11:12 UTC. `d2bd90f` "autotune: a lean stretch keeps the time of the samples that say nothing before the one that ends it
 (line 23cl)"** (parent `c9ad98b`).
 - Why: line 23cl (found with the check of the other analyses that the
   entry of line 23cj asked for; a P0). Safety and limits ("What the
