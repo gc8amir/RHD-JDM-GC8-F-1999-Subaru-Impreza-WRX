@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -326,27 +327,51 @@ type folderFile struct {
 	Open     bool      `json:"open"`
 }
 
-// listFolder lists the log files of a folder: plain files ending in .csv.
-// A link, a pipe or a device with such a name is not a log file of the
-// folder and is left out.
-func listFolder(dir string) ([]folderFile, error) {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
+// folderListing distinguishes a name seen in the directory from a readable
+// CSV. An entry's metadata can be temporarily unavailable on a shared folder.
+type folderListing struct {
+	files      []folderFile
+	unreadable []string
+}
+
+// A real file size is nonnegative. A listed name with no metadata also
+// counts as present, until a successful listing no longer includes it.
+const unreadableSize = -1
+
+func (l folderListing) stamps() map[string]fileStamp {
+	out := make(map[string]fileStamp, len(l.files)+len(l.unreadable))
+	for _, f := range l.files {
+		out[f.Name] = fileStamp{f.Size, f.Modified}
 	}
-	var out []folderFile
-	for _, e := range ents {
+	for _, name := range l.unreadable {
+		out[name] = fileStamp{size: unreadableSize}
+	}
+	return out
+}
+
+// listFolder lists plain CSV files. Links, pipes and devices are excluded.
+func listFolder(dir string) (folderListing, error) {
+	var listing folderListing
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return listing, err
+	}
+	for _, e := range entries {
 		if !e.Type().IsRegular() || !strings.EqualFold(filepath.Ext(e.Name()), ".csv") {
 			continue
 		}
 		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() {
+		if err != nil {
+			listing.unreadable = append(listing.unreadable, e.Name())
 			continue
 		}
-		out = append(out, folderFile{Name: e.Name(), Size: fi.Size(), Modified: fi.ModTime()})
+		if fi.Mode().IsRegular() {
+			listing.files = append(listing.files, folderFile{Name: e.Name(), Size: fi.Size(), Modified: fi.ModTime()})
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Modified.After(out[j].Modified) })
-	return out, nil
+	files := listing.files
+	sort.Slice(files, func(i, j int) bool { return files[i].Modified.After(files[j].Modified) })
+	return listing, nil
 }
 
 // scan imports files that were not in the folder when watching began
@@ -385,24 +410,21 @@ func (sv *Server) scan() {
 		got     []found
 	)
 	if on {
-		var files []folderFile
-		if files, listErr = listFolder(dir); listErr == nil {
-			next = map[string]fileStamp{}
+		var listing folderListing
+		if listing, listErr = listFolder(dir); listErr == nil {
+			next = listing.stamps()
 			if present == nil {
 				// The folder was not read when watching began: a file
 				// with a time stamp from before that moment counts as one
 				// that lay in it then.
-				present = map[string]fileStamp{}
-				for _, f := range files {
-					if f.Modified.Before(since) {
-						present[f.Name] = fileStamp{f.Size, f.Modified}
-					}
-				}
+				present = maps.Clone(next)
+				maps.DeleteFunc(present, func(_ string, st fileStamp) bool {
+					return st.size != unreadableSize && !st.mod.Before(since)
+				})
 			}
-			for _, f := range files {
-				st := fileStamp{f.Size, f.Modified}
-				next[f.Name] = st
-				if was, ok := present[f.Name]; ok && was == st {
+			for _, f := range listing.files {
+				st := next[f.Name]
+				if was, ok := present[f.Name]; ok && (was == st || was.size == unreadableSize) {
 					continue
 				}
 				if prev, ok := stamps[f.Name]; !ok || prev != st || done[f.Name] == st {
@@ -443,6 +465,25 @@ func (sv *Server) scan() {
 	if w.present == nil {
 		w.present = present
 	}
+	// Once the initial file disappears or changes, it can never become the
+	// initial file again just by reusing its old timestamp and size.
+	for name, was := range w.present {
+		st, listed := next[name]
+		switch {
+		case !listed:
+			delete(w.present, name)
+		case st.size == unreadableSize:
+			continue
+		case was.size == unreadableSize:
+			w.present[name] = st
+		case st != was:
+			delete(w.present, name)
+		}
+	}
+	maps.DeleteFunc(w.done, func(name string, processed fileStamp) bool {
+		st, listed := next[name]
+		return !listed || (st.size != unreadableSize && st != processed)
+	})
 	var passed []notOpened
 	named := map[string]bool{}
 	for _, it := range got {
@@ -471,7 +512,8 @@ func (sv *Server) scan() {
 	// then. One that changed is looked at afresh; one that is gone is not
 	// spoken of any more.
 	for _, p := range w.passed {
-		if next[p.Name] == p.st && !named[p.Name] {
+		st, listed := next[p.Name]
+		if listed && (st == p.st || st.size == unreadableSize) && !named[p.Name] {
 			passed = append(passed, p)
 		}
 	}

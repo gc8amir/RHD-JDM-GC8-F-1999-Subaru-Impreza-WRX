@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 00:31 UTC.
+Last updated: 2026-12-08, 00:59 UTC.
 
 ## Progress
 
-**About 65 % (estimate; 308 of 474 points).** The figure is points done out of points in the
+**About 65 % (estimate; 310 of 474 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -164,12 +164,12 @@ is worked out again; the change is noted under the table.
 | 23bn. Found while doing line 23bc: a wideband reading can count for no sample. With rows 1/8 s apart, then 1/16 s apart, a reading on every row and a delay of 0.25 s, every other reading of the first 0.25 s after the rate doubled lies in no row's range: the rows whose moment lands there lie 1/8 s apart, and each lands exactly on a reading. And where a wideband logged faster than the ECU is merged in on rows of its own, the readings between the moments of two samples, other than the nearest ones, count for no sample, since the analyses judge the rows of the ECU only. A lean reading there is not seen. Wanted: every reading counts for a sample whose moment lies next to it, or the documents say plainly which readings are left out | 2 | open |
 | 23bo. Codex's review of 22:05 UTC (issue 26): a link came up on COM7 while Windows could not be asked which device each port belongs to. A window that had COM7 listed as A's asks for other values on it and sends A, after A has moved to COM9 and B has COM7; since line 23bj such a request dropped A, and B was opened and recorded in a new drive. Wanted: no opening of B from that request; with A throughout, the new drive A's only; with the link off, B chosen and **Connect** still read B | 2 | done with the commit of 2026-12-07, 22:26 UTC ("Commit by commit") |
 | 23bp. From the same review (issue 27): with a valid 1.20 and an invalid 0.00 at each of four shared times, the fuelling check and the MAF analysis both lose the lean reading, though the 1.20 upper end is kept and sizing is withheld. Wanted: the invalid reading flagged, the lean reading kept, how long it lasted and sizing left unqualified | 2 | done with the commit of 2026-12-07, 22:34 UTC ("Commit by commit") |
-| 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | open |
+| 23bq. From the same review: Codex's PR 29 in the companion repository (the watched folder: files that are taken away once seen, data of a file that cannot be read, settings of two watchers that overlap): review, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:59 UTC ("Commit by commit") |
 | 23br. Codex's receipt of 22:39 UTC (issue 7, on `8c33833`): a drive was started with **All ECU-advertised standard channels** while the ECU offered the engine speed only; after a reconnect the same ECU offers the MAF voltage as well. The drive rightly stays with the engine speed, but both Live windows say "Reading all ECU-advertised standard channels" and disable that button. Wanted: the value the ECU now offers shown as not read, and a way to start a new drive with it on purpose, the old file left as it is | 2 | done with the commit of 2026-12-08, 00:07 UTC ("Commit by commit") |
 | 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | done with the commit of 2026-12-07, 23:42 UTC ("Commit by commit") |
 | 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | open |
 | 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:16 UTC ("Commit by commit") |
-| **Total** | **474** | **308 done** |
+| **Total** | **474** | **310 done** |
 
 Changes to the plan:
 
@@ -559,6 +559,8 @@ Changes to the plan:
   lines 23am, 19f, 19g, 19h, 23v and 22d.
 - 2026-12-08, 00:31 UTC. With line 23bh done, 308 of 474 points are done:
   65 %.
+- 2026-12-08, 00:59 UTC. With line 23bq done, 310 of 474 points are done:
+  65 %.
 
 ## Commit by commit
 
@@ -568,7 +570,108 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 00:31 UTC. "logdata, server: a file in this program's own layout says which times are
+**2026-12-08, 00:59 UTC. "server, page: the watched folder opens a drive that was taken away and came back,
+keeps a name whose size it cannot read, and refuses a change made meanwhile (Codex's PR 29, line 23bq)"**
+(parent `9ee9e6e`).
+- Why: line 23bq, Codex's PR 29 in the companion repository (made on
+  `f609cb6`). A log that lay in the watched folder when watching began,
+  or that had been opened from it, was not new when it was taken away and
+  came back with the same name, size and time stamp, though it now held
+  another drive, and the new drive was not opened. A name the folder
+  listed while its size and time stamp could not be read was left out of
+  the list, so a log that lay there already was taken for new, and
+  opened, once they could be read. A change of the folder or of the
+  switch that overlapped another one was not refused: turning the switch
+  on while another window chose another folder turned it on for that
+  folder, and judged what lay in it by its time stamps. On the Start
+  screen, a list of the folder that came back after a newer one took its
+  place, and the list of one folder could be shown under another.
+- Taken from PR 29 (Codex's code and tests): `internal/server/logs.go`
+  lists apart the names whose size and time stamp cannot be read
+  (`folderListing`); such a name counts as one that lay there, and the
+  first size and time stamp that can be read are taken for how it lay
+  there; a file that lay there or was opened is forgotten once a look
+  that reads the folder does not list it or finds it changed; a file
+  named as not opened stays named while its size and time stamp cannot be
+  read. `internal/server/server.go`: a change of the folder or the switch
+  is refused (409, with the state to draw) where another request chose a
+  folder or changed the switch while it was being answered; turning the
+  switch on reads afresh what lies there and forgets the earlier looks
+  and the files opened or named before. `web/js/views/start.js`: a list
+  of the folder that comes after a newer one is dropped; a list is shown
+  only under its own folder; after a refusal the folder field shows the
+  folder in use and the list is asked for again.
+- Added here: the refusal's message, worded as the program's other
+  refusals (what happened, that nothing was changed, what to do); the
+  test hook `watchRead` in `Config`; and five tests, as PR 29 had none
+  for the refusal, the page or three of the paths of a name without size
+  and time stamp: `TestWatchSettingsChangedMeanwhileAreRefused` (the
+  switch while another folder is chosen, a folder while another is
+  chosen, a folder while the switch is turned on), the page test
+  `TestStartScreenFollowsTheFolderInUse` (the refusal, two lists answered
+  newest first, a list of another folder), and
+  `TestWatcherForgetsNothingWhileMetadataIsUnavailable`,
+  `TestNameWithoutMetadataAtTheFirstLookLayThere` and
+  `TestNameWithoutMetadataIsNewOnceItChanges`.
+- Documents: user guide (**Log folder**: a log taken away and put back, a
+  file replaced between two looks, a name without size and time stamp, a
+  log opened again in place of the one before, the refusal; PR 29's six
+  sentences, which stood before "at that moment" is explained, worded
+  anew) and safety and limits (the same, and that a result is marked when
+  such a log is read again).
+- Tests: on the parent all six cases of PR 29's tests fail (a drive taken
+  away and put back where it lay there, was opened or was not a log; a
+  stamp that returns; a switch turned off and on; a name without size and
+  time stamp), and so do the three added here for such names; those four
+  are skipped as root and were run as an unprivileged user (below). The
+  page test fails on the parent in 6 of its checks. The refusal test does
+  not build on the parent, which has no hook; with the check taken out it
+  fails (mutation M13).
+- How the tests of a name without size and time stamp were run: they make
+  such a name with a folder that may be read but not searched, which
+  holds only for an account that is not root. Here they were run as user
+  65534 through `setpriv`, with the test binary and a temporary folder
+  passed as open file descriptors.
+- Mutations: 19 of 21 caught, besides three no-change baselines that
+  passed (as root, as that user, and of the page). The server (16, nine
+  of them run as that user): a file that lay there kept when gone, or
+  when changed; the files opened or named kept when gone, never
+  forgotten, or forgotten while their size and time stamp cannot be read;
+  a file that lay there forgotten then; the first readable stamp not
+  taken; names without size and time stamp left out of the folder's list,
+  of the list the fallback starts from, or of the list read when the
+  switch is turned on; a named file dropped while its size and time stamp
+  cannot be read; the refusal off; turning the switch on keeping the
+  earlier looks and files, or reading no list. The page (5): a late list
+  kept; a refusal not handled, keeping the typed folder, or asking for no
+  list; a list of any folder shown. Not caught, both equivalent: in the
+  look, a name whose stamp was unknown no longer taken for one that lay
+  there (such a file is held back at that look anyway, since its stamp at
+  the look before was unknown or not there, and its first readable stamp
+  is taken at the same look); and in the fallback, the test for such a
+  name taken out (its time is the zero time, which lies before any start
+  of watching, so it is kept all the same).
+- Checks: gofmt and vet clean; the whole suite clean (11 packages); the
+  refusal test and PR 29's tests with the race detector.
+- Codex's check of `3b52213` (00:30 UTC, on PR 31): the files taken match
+  its PR; of nine malformed or misplaced lines on ports, on which the
+  parent fails Codex's own checks, none is taken any more, and the real
+  change of port is kept, also through the history pages and a re-import
+  with another separator; the 66 points of an interrupted write passed twice; the
+  whole Go suite passed (1,242 named tests and subtests in 11 packages,
+  four optional ones skipped); Codex's controls on issue 7 passed. A
+  comparison with the car parked, on the owner's computer and adapter, is
+  still open.
+- Not checked: on Windows, which this program is for, a name whose size
+  and time stamp cannot be read was not made to happen; here it is made
+  with Linux folder permissions. Codex's own runs of PR 29 (a browser
+  check of the refusal, the Windows archives) were not repeated here.
+- Next for Codex: please replay your PR 29 cases on this commit, and if
+  you can, a shared folder on Windows that lists a name whose size and
+  time stamp cannot be read. Next here: 23am, then 19f, 19g, 19h, 23v and
+  22d.
+
+**2026-12-08, 00:31 UTC. `9ee9e6e` "logdata, server: a file in this program's own layout says which times are
 assumptions, and a recording writes its times to the digit (Codex's PR 28, line 23bh)"** (parent `3b52213`).
 - Why: line 23bh, Codex's PR 28 in the companion repository (made on
   `0205f8d`, with its follow-up of 22:05 UTC). Two things were lost when a

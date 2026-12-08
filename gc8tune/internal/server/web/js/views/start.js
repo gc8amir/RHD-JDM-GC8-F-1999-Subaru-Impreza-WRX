@@ -50,6 +50,7 @@ export default {
     const page = h('div', { class: 'page' });
     host.append(page);
     let watchInfo = null;
+    let watchRequest = 0;
     // The folder field, and what was typed into it and not used yet. The
     // screen is drawn again whenever the program says something new, which
     // can be while a folder is being typed.
@@ -97,7 +98,11 @@ export default {
     };
 
     const loadWatch = async () => {
-      try { watchInfo = await api.get('/api/watch'); } catch (e) { watchInfo = null; }
+      const request = ++watchRequest;
+      let info = null;
+      try { info = await api.get('/api/watch'); } catch (e) { /* The folder list is unavailable. */ }
+      if (request !== watchRequest) return;
+      watchInfo = info;
       draw();
     };
 
@@ -132,11 +137,20 @@ export default {
       const dirInput = h('input', { type: 'text', value: dirTyped !== null ? dirTyped : (w.dir || ''), style: { flex: 1, minWidth: '240px' }, 'aria-label': 'Folder with data logs', on: { input: (e) => { dirTyped = e.target.value; } } });
       dirField = dirInput;
       const setWatch = async (body) => {
-        const n = await app.run(() => api.post('/api/watch', body));
+        const n = await app.run(async () => {
+          try { return await api.post('/api/watch', body); }
+          catch (e) {
+            if (e.stale) {
+              dirTyped = null;
+              loadWatch();
+            }
+            throw e;
+          }
+        });
         if (n) { if ('dir' in body) dirTyped = null; app.setState(n); loadWatch(); }
       };
       const notOpened = w.notOpened || [];
-      const files = watchInfo && watchInfo.files ? watchInfo.files : [];
+      const files = watchInfo && watchInfo.watch.dir === w.dir ? (watchInfo.files || []) : [];
       return h('div', { class: 'card' },
         h('h2', { text: 'Data logs' }),
         h('p', { class: 'muted small', text: 'Logs recorded by projectLAMBDA (CSV) are what the automatic tuning works from. Record them with the current tune in the car; a log made with a different tune describes a different engine setup.' }),

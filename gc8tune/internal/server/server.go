@@ -64,6 +64,10 @@ type Config struct {
 	// serial ports (see systemBluetoothPorts). Nil reads the machine's own
 	// records, except when ListPorts is set: then Windows cannot be asked.
 	btInventory func() btInventory
+	// watchRead stands in tests for the moment a request that changes the
+	// log folder or its switch has looked at the folder and has not yet
+	// taken the session lock again (see hWatchSet).
+	watchRead func()
 }
 
 // Server is the application.
@@ -1162,11 +1166,12 @@ func (sv *Server) hWatchGet(w http.ResponseWriter, r *http.Request) {
 	sv.mu.Lock()
 	dir := sv.watch.Dir
 	sv.mu.Unlock()
-	files, err := listFolder(dir)
+	listing, err := listFolder(dir)
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	out := map[string]any{"watch": sv.watch}
 	if err == nil && sv.watch.Dir == dir {
+		files := listing.files
 		open := map[string]bool{}
 		for _, e := range sv.s.logs {
 			open[e.Key] = true
@@ -1194,7 +1199,7 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 	}
 	// The folder is looked at without the session lock.
 	sv.mu.Lock()
-	dir := sv.watch.Dir
+	dir, generation := sv.watch.Dir, sv.watch.gen
 	sv.mu.Unlock()
 	if req.Dir != nil {
 		dir = strings.TrimSpace(*req.Dir)
@@ -1209,15 +1214,23 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 	// the session lock: it is not new (watcher.present).
 	var present map[string]fileStamp
 	if req.Dir != nil || req.On != nil && *req.On {
-		if files, err := listFolder(dir); err == nil {
-			present = map[string]fileStamp{}
-			for _, f := range files {
-				present[f.Name] = fileStamp{f.Size, f.Modified}
-			}
+		if listing, err := listFolder(dir); err == nil {
+			present = listing.stamps()
 		}
+	}
+	if sv.cfg.watchRead != nil {
+		sv.cfg.watchRead()
 	}
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
+	// Another request chose a folder or turned the switch meanwhile: what
+	// was read above may be of a folder that is no longer the one watched,
+	// and the screen this request came from did not show the folder as it
+	// now is.
+	if sv.watch.gen != generation {
+		sv.staleAnswer(w, "The log folder or its switch was changed by another request (from another window or tab of this program, or a second click) while this one was under way. Nothing was changed by this one. The screen now shows the folder as it is: look at it, and make the change again if it is still what you want.")
+		return
+	}
 	if req.Dir != nil {
 		// A folder that is chosen starts afresh. What lies in it now did not
 		// appear while it was watched, so it is not new, also when the
@@ -1238,12 +1251,8 @@ func (sv *Server) hWatchSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if *req.On && !sv.watch.On {
-			// The folder read above is the one watched, unless another was
-			// chosen in the meantime.
-			sv.watch.Since, sv.watch.present = time.Now(), nil
-			if sv.watch.Dir == dir {
-				sv.watch.present = present
-			}
+			sv.watch.Since, sv.watch.present = time.Now(), present
+			sv.watch.stamps, sv.watch.done = map[string]fileStamp{}, map[string]fileStamp{}
 		}
 		if *req.On != sv.watch.On {
 			// The files that were not opened are named for the time the
