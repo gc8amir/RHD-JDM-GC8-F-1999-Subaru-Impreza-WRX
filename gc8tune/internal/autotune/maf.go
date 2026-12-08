@@ -289,6 +289,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			return err
 		}
 
+		protect := newProtectionSignals(cal, l)
 		// A controller can supply many readings between ECU polls. Count
 		// each source instant once, at the operating point reached after
 		// applying sensor delay. These observations can veto an optimistic
@@ -397,10 +398,15 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						}
 					}
 					for k := e.FirstRow; k <= e.LastRow; k++ {
-						ref, byMap := reference(k)
-						if !compatible || !exceedsPercent(leanError(k, qualified[k], ref, byMap), leanMin) {
-							// A nearer, ordinary reading cannot clear this observation.
-							// Suppress sizing as well if the ECU context is ambiguous.
+						// A nearer reading that does not hold the row by
+						// itself cannot clear this observation. What holds
+						// a row by its own reading (mixtureSafety) judges
+						// it as logged, against the logged command: a
+						// reading lean only once the long-term trim is
+						// taken out holds nothing there (line 23bw).
+						// Suppress sizing as well if the ECU context is
+						// ambiguous.
+						if !compatible || protect.adverse(k, qualified[k]) == "" {
 							qualified[k] = math.NaN()
 							if !compatible {
 								lamW[k] = math.NaN()
@@ -441,7 +447,6 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				}
 			}
 		}
-		protect := newProtectionSignals(cal, l)
 		front := stockFrontVoltage(cal, l)
 		opportunities := mixtureOpportunity(full, rows, delay)
 		for i := 0; i < l.Len(); i++ {

@@ -20,9 +20,11 @@ import (
 // so that the fuelling check takes fuel out of [8 11] and the MAF
 // calibration airflow out of point 40) and 1.00 outside it, except where
 // readings says otherwise. The wideband lags the ECU by delay (none by
-// default).
+// default). The long-term trim reads ltft (%) in power mode and 0 outside
+// it.
 type noPollPull struct {
 	readings   map[int]string // the controller's value at a tick
+	ltft       float64        // the long-term trim in power mode (%)
 	linkLost   int            // a "Link lost before this row" mark at this tick (0: none)
 	ecuEnds    int            // no ECU poll from this tick on (0: none)
 	hole       [2]int         // no ECU poll in the ticks hole[0] to hole[1]-1
@@ -52,7 +54,7 @@ func (c noPollPull) log(t *testing.T, cal *model.Cal) *logdata.Log {
 				if tick < 192 || tick >= 1248 {
 					row, col, point = 6, 9, 30
 				}
-				engine = fmt.Sprintf("%.0f,%.5f,100,90,%.5f,0.800,0,0,0.88", fb.Y[row], fb.X[col], scale.X[point])
+				engine = fmt.Sprintf("%.0f,%.5f,100,90,%.5f,0.800,%g,0,0.88", fb.Y[row], fb.X[col], scale.X[point], c.ltft)
 			} else {
 				engine = fmt.Sprintf("2500,0.80000,15,90,%.5f,1.000,0,%.2f,0.45", scale.X[20], .5*math.Sin(float64(tick)))
 			}
