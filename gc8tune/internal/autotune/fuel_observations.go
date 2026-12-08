@@ -201,10 +201,13 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 	// adverse: the reading is more than 4 % leaner than the command of one
 	// of the rows first..last at 400 rpm or more that the log shows in power
 	// mode, or does not show whether it is; with edges, one outside the first
-	// and last 0.3 s of power mode.
+	// and last 0.3 s of power mode. The command of a row without one is the
+	// leanest the ECU can have commanded at what the row shows, as for the
+	// verdict: also where the row lacks its engine speed or its load
+	// (line 23ci).
 	adverse := func(lam float64, first, last int, edges bool) bool {
 		for k := first; k <= last; k++ {
-			ref, _ := mixtureReference(cal, at(target, k), at(rpm, k), at(load, k))
+			ref, _ := reference(k)
 			if !(at(rpm, k) < 400) && (pe[k] || !known[k]) && !(edges && onEdgeRow(k)) && exceedsPercent((lam/ref-1)*100, leanMin) {
 				return true
 			}

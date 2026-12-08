@@ -17,8 +17,8 @@ import (
 // the whole tune, also one at another load than the poll's.
 
 // leanBoundTune is the simulated tune with one power-mode target leaner than
-// stoichiometric: lambda 1.10 (1.0987 on the map's grid) at the lowest
-// engine speed and load of the first power-mode map. Every other target of
+// stoichiometric: lambda 1.10 at the lowest engine speed and load of the
+// first power-mode map. Every other target of
 // the three maps is stoichiometric or richer.
 func leanBoundTune(t *testing.T) *model.Cal {
 	t.Helper()
@@ -96,7 +96,7 @@ func TestALeanReadingNextToAPollWithoutEngineSpeedOrLoadIsJudgedAtWhatThePollSho
 }
 
 // The other side: where the poll lacks both its engine speed and its load,
-// the ECU can have commanded the leanest target of the whole tune, 1.0987,
+// the ECU can have commanded the leanest target of the whole tune, 1.10,
 // so the readings of 1.10 next to it are not lean against it. They are lean against
 // the polls on either side, and are counted as readings at a change of
 // operating state (user guide, "Fuelling check").
