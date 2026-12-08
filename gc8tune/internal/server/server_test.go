@@ -1435,7 +1435,7 @@ func TestRecordingSurvivesDisconnect(t *testing.T) {
 		a.sv.live.mu.Lock()
 		a.sv.live.rec = r
 		a.sv.live.mu.Unlock()
-		if _, saved, note, err := a.sv.stopRecording(); err != nil || saved == "" || note != "" {
+		if _, saved, note, err := a.sv.stopRecording(logdata.DriveEnd{Reason: logdata.EndStop}); err != nil || saved == "" || note != "" {
 			t.Fatalf("recording %d: saved %q, note %q, %v", i, saved, note, err)
 		}
 	}

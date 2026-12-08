@@ -177,7 +177,7 @@ func (sv *Server) Close() {
 	default:
 		close(sv.done)
 	}
-	sv.disconnect()
+	sv.disconnectFor(logdata.EndClose)
 }
 
 // Handler returns the HTTP handler, with the access checks applied.
@@ -1313,7 +1313,7 @@ func (sv *Server) hRecord(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"live": sv.live.status()})
 		return
 	}
-	e, saved, note, err := sv.stopRecording()
+	e, saved, note, err := sv.stopRecording(logdata.DriveEnd{Reason: logdata.EndStop})
 	if err != nil {
 		fail(w, 422, err.Error())
 		return

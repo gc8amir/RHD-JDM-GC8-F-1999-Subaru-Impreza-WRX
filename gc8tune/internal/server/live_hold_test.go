@@ -206,7 +206,8 @@ func TestALostLinkComesBackByItselfAndTheRecordingGoesOn(t *testing.T) {
 
 // A tuner that does not come back within the hold is given up: the link
 // ends with the reason, and the recording that was running is saved with
-// what it holds.
+// what it holds. Its file says that the lost link was given up, with the
+// reason the status gives.
 func TestALostLinkIsGivenUpAfterAWhile(t *testing.T) {
 	ports := &bluetoothPorts{}
 	a := newHoldApp(t, ports, 700*time.Millisecond)
@@ -222,10 +223,18 @@ func TestALostLinkIsGivenUpAfterAWhile(t *testing.T) {
 	if !strings.Contains(st.Error, "did not come back on COM7") || !strings.Contains(st.Error, "Connect again") {
 		t.Errorf("the status should say that the link was given up, and what to do: %q", st.Error)
 	}
+	givenUp := st.Error
 	// The status goes to off first; the recording is saved right after.
 	st = waitHold(t, a, 5*time.Second, "the recording saved", func(s holdStatus) bool { return !s.Recording && s.LastRecording != nil })
 	if st.LastRecording.Saved == "" || st.LastRecording.Samples < 3 {
 		t.Fatalf("the recording that was running: %+v", st.LastRecording)
+	}
+	data, err := os.ReadFile(st.LastRecording.Saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end := endOf(t, data); end.Reason != logdata.EndGivenUp || end.Detail != givenUp || end.Fault != "" {
+		t.Errorf("the saved drive says it ended %+v; want given up, with the status's reason %q", end, givenUp)
 	}
 	notes := logWarnings(a, filepath.Base(st.LastRecording.Saved))
 	if !hasNote(notes, "ended while the link was lost") {

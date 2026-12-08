@@ -115,6 +115,10 @@ func readRecordingPage(ctx context.Context, src io.Reader, start int64) (recordi
 			ports = c
 			continue
 		}
+		// The line that says why the recording ended is no row either.
+		if _, ok, _ := logdata.DriveEndOf(line); ok && !tooLong {
+			continue
+		}
 		count++
 		if count >= start {
 			slot := &kept[(count-1)%recordingPageRows]
@@ -126,11 +130,11 @@ func readRecordingPage(ctx context.Context, src io.Reader, start int64) (recordi
 		}
 		ports = logdata.PortChange{}
 		if start > 0 && count-start == recordingPageRows-1 {
-			_, err := r.Peek(1)
-			if err != nil && err != io.EOF {
+			more, err := rowFollows(r)
+			if err != nil {
 				return page, err
 			}
-			page.HasMore = err == nil
+			page.HasMore = more
 			break
 		}
 	}
@@ -156,6 +160,26 @@ func readRecordingPage(ctx context.Context, src io.Reader, start int64) (recordi
 		page.Rows = append(page.Rows, fields)
 	}
 	return page, nil
+}
+
+// rowFollows reports whether anything but the line that says why the
+// recording ended (logdata.DriveEnd) follows in r.
+func rowFollows(r *bufio.Reader) (bool, error) {
+	for {
+		line, err := r.ReadSlice('\n')
+		if len(line) == 0 && err == io.EOF {
+			return false, nil
+		}
+		if err == bufio.ErrBufferFull {
+			return true, nil
+		}
+		if err != nil && err != io.EOF {
+			return false, err
+		}
+		if _, ok, _ := logdata.DriveEndOf(line); !ok {
+			return true, nil
+		}
+	}
 }
 
 func recordingRowFields(line []byte, headers []string) ([]string, error) {

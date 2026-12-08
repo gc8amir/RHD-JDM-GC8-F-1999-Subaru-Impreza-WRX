@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 00:59 UTC.
+Last updated: 2026-12-08, 01:48 UTC.
 
 ## Progress
 
-**About 65 % (estimate; 310 of 474 points).** The figure is points done out of points in the
+**About 66 % (estimate; 312 of 474 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -134,7 +134,7 @@ is worked out again; the change is noted under the table.
 | 23aj. Codex's PR 18: named logging profiles for each identified ECU (ROM id and SSM id). To be reviewed by changing only the SSM id between two identifications and checking the saved original | 3 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit"): Codex's PR 18 (`d1a89a6`), taken as it was |
 | 23ak. Codex's issue 16: a read error from the serial driver during the short read before a request is dropped; the request goes out and Live shows no error. Wanted: the error with its cause, bytes that came with it handled as received bytes are, nothing sent after it, and the ordinary end of the link when it keeps failing | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 21 (`844eeac`), taken with two changes of wording |
 | 23al. Codex's issue 17: a pressure column whose heading says it is relative to sea level is read as pressure relative to the local atmosphere. Wanted: the fixed reference kept where the heading names it, local gauge pressure worked out from a measured barometer, a missing barometer kept apart from a known one, or such a column held with a note | 2 | done with the commit of 2026-12-07, 15:14 UTC ("Commit by commit"): Codex's PR 20 (`1dc156d`), taken as it was |
-| 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | open |
+| 23am. Codex's comment on issue 7 (14:30 UTC): after a port that fails for good, a saved drive cannot be told from one stopped by hand, in its details or in the history. Wanted: why the drive ended and how many readings failed after the last good one, kept with the drive; older drives read as ended for a reason not known | 2 | done with the commit of 2026-12-08, 01:48 UTC ("Commit by commit") |
 | 23an. Handbook p. 212, in its pages on a later ECU generation: the factory ECU ignores knock feedback above 6000 rpm. Whether AE481 does is not known. Proposed: a row at or above 6000 rpm does not show quiet running, so it holds timing given back and wastegate duty raised on the cells it has a share in, as a row without a knock reading does. Asked of Codex first: in the 58 originals, a knock step between two readings that are both at or above 6000 rpm would show that AE481 acts on knock there | 3 | open |
 | 23ao. Codex's comment on issue 12 (14:48 UTC): 81 cells of `N/A` before 80 dated trim readings 13 hours apart make the whole time column an estimate, and the MAF proposal then counts all 80 at 0.1 s apart and proposes seven cells; a clock written with AM/PM and a time zone offset (`2026-12-01 07:00:00.000 AM +09:00`) is not read either. Wanted: the valid times and their long gaps kept, the rows still shown, and no evidence that rests on duration taken from an estimated timeline | 3 | done with the commit of 2026-12-07, 16:30 UTC ("Commit by commit") |
 | 23ap. Codex's PR 19 (comment on issue 7, 14:53 UTC): six more switch and relay states that the ECU lists one by one (ignition switch, blower fan switch, camshaft and crankshaft signals, intercooler washer relay, fuel pump relay), each offered only where the ECU's identification says it has it. To be reviewed like PR 18 | 2 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit"): Codex's PR 19 (`372cfc5`), taken as it was, one bullet of the safety page placed by hand |
@@ -561,6 +561,41 @@ Changes to the plan:
   65 %.
 - 2026-12-08, 00:59 UTC. With line 23bq done, 310 of 474 points are done:
   65 %.
+- 2026-12-08, 01:48 UTC. With line 23am done, 312 of 474 points are done:
+  66 %.
+
+## Flagged for a deeper review
+
+At the owner's request of 2026-12-08, the commits this side believes
+should be read again, line by line, when there is time for it. A flag is
+not a known defect: each of these passed its tests, its mutations and the
+checks named in its entry. They are flagged for what a mistake in them
+would do, and for parts that only a car, the owner's adapter or Windows
+can show. From this commit on, every entry under "Commit by commit" says
+whether its commit is flagged, and why.
+
+First: the safety of a suggestion, or what is sent to the ECU.
+
+| Commit | What it does | Where to look | Why |
+|---|---|---|---|
+| `1ff049a` | Codex's oxygen and boost guards, merged into one rule | `autotune/protection_evidence.go`, `wideband_source.go`, `against.go`, `boost.go`, `fuel.go`, `maf.go`; `logdata/oxygen.go`; `server/oxygen.go` | decides when fuel or airflow may be taken out and boost duty added; a wrong gate gives a dangerous suggestion |
+| `73a55dd` | what speaks against more timing or duty holds it | `autotune/against.go`, `knock.go`, `boost.go` | decides when advance or wastegate duty may be added |
+| `d75be25`, `e4c851a` | reads lengthened with other values; the line checked first; another ECU ends the link; an answer told from a late one by its size | `ssm/ssm.go`, `ssm/continuous.go` | the code that sends to the ECU, and that ties each answer to its request |
+| `ba458cb` | Codex's continuous read with the serial break, and recordings on disk | `ssm/continuous.go`; `server/live.go`, `live_spool.go`, `recording_history.go` | the one exception to "identify and read" (the break), and the recorder |
+| Codex's PR 32, when taken (line 23bv) | wideband readings between the ECU's polls | `autotune/fuel_observations.go`, `maf.go`, `source_lean_time.go`; `logdata/wideband_observations.go` | changes which lean readings hold fuel and airflow reductions |
+
+Second: getting a lost link back, and which times count as measured.
+
+| Commit | What it does | Where to look | Why |
+|---|---|---|---|
+| `f3db71b`, `3bc1858`, `7b18c84` | a lost link brought back within the time shown, only through the tuner's Bluetooth device | `server/live_hold.go`, `live.go`, `bt_port*.go`, `live_ports.go` | many paths that depend on timing; tested with simulated ports only, never on the owner's adapter |
+| `e1daa40`, `0205f8d`, `bce69fe`, `9ee9e6e` | a time that is not read is an assumption; wideband readings moved between rows; readings with the same time | `logdata/csv.go`, `log.go`; `autotune/fuel.go`, `maf.go` | how long a lean stretch lasted, and how a change is sized, rest on them |
+| `867ad51` | dates in the time column of a log; what is remembered for an ECU | `logdata/csv.go`, `log.go`; `server/live_settings.go` | a date read wrongly changes the spacing of the rows |
+| `848f23a` | no intake temperature reading is taken as the temperature of the air | `logdata/intake.go`; `autotune/project.go`, `knock.go`, `boost.go`, `fuel.go` | changes what the knock and boost findings say |
+| the commit of 2026-12-08, 01:48 UTC (line 23am) | a saved drive says why it ended | `server/live_spool.go` (`finishCapture`, `writeEnd`, `inspect`), `live.go` (the ways a recording stops); `logdata/drive_end.go` | changes how the recorder finishes a file and what recovery after an unexpected exit accepts |
+
+Not flagged so far: `861f74d` (the watched folder), commits that change
+only the page, and commits of documents or of this log.
 
 ## Commit by commit
 
@@ -570,7 +605,115 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 00:59 UTC. "server, page: the watched folder opens a drive that was taken away and came back,
+**2026-12-08, 01:48 UTC. "logdata, server, page: a saved drive says why it ended and how many readings
+failed after its last row (Codex's comment on issue 7, line 23am)"** (parent `861f74d`).
+- Why: line 23am, Codex's comment on issue 7 (14:30 UTC of 2026-12-07).
+  After a port that failed for good, a saved drive could not be told from
+  one stopped by hand, in its details or in the history, and nothing said
+  how many readings had failed after its last row.
+- What changed: `internal/logdata/drive_end.go` (new) is the last line of a
+  recording: `# gc8tune drive ended:` and one JSON object (why, what the
+  link ended with, the readings that failed after the last row, a failed
+  write), in one form only, at most 8 KiB with its line end. A detail or a
+  failed write too long for it is cut at a character and marked "…"; bytes
+  that are not UTF-8 are written as U+FFFD. Any other form of the line is
+  an error, and its end is read from the last 8 KiB and one byte of a file
+  of any size. The reasons: Stop recording, Disconnect, a new connection
+  (Connect, or a choice of the values to read), the program closed, the
+  link ended by itself, a lost link not back in time; the last two hold
+  the message the status of the link gave. `internal/server/live.go`,
+  `live_hold.go` and `server.go` pass the reason on every way a recording
+  ends. A reading that fails where the Live screen counts failed readings
+  adds one to the recording's count, a row written to its file sets it
+  back to 0, and the count is taken when the recording stops.
+  `internal/server/live_spool.go`: `finishCapture` writes the line before
+  the file is closed, at the end of the last complete row, after cutting
+  off what a failed write left there; where the line cannot be written,
+  or is written short, the file ends with its last row and the note on the
+  recording says so. Recovery accepts the line as the last line after a
+  row, and leaves a journal for inspection that has a line anywhere else,
+  two lines, a line after a line on the ports of a lost link, or a line in
+  any other form. `recording_rows.go`: View rows passes over the line.
+  `recording_history.go`: Saved recordings and Drive details give why the
+  recording ended, or why the end of its file cannot be read. The page
+  (`drive-details.js`, `recording-history.js`): a column **Ended** under
+  Saved recordings, and the whole of it under Drive details.
+- Found while testing it, and fixed in the same commit: the reader of the
+  line first left out the cleaning of bytes that are not UTF-8 as not
+  needed; a test showed that JSON writes such a byte as the escape
+  `\ufffd`, which reads back as U+FFFD and is written as that character
+  the second time, so the line would have been refused as not in the
+  recorder's form. Two checks that could not change an answer were taken
+  out (a line too long with a short detail and no fault cannot happen; a
+  line that is not one gives no end either way).
+- Documents: user guide (Saved recordings: the column **Ended**, a
+  paragraph on what it and Drive details say, what the count holds and
+  leaves out, which recordings do not say) and safety and limits (a new
+  point: the same, and that the line states what the program saw on its
+  side of the link, not why the ECU, the adapter or the Bluetooth
+  connection did what they did).
+- Tests: new in `logdata/drive_end_test.go` (4: the line reads back for
+  every reason, behind a long file, at its greatest length, with bytes
+  that are not UTF-8, and from a file that became shorter; any other form
+  is an error; a long detail or fault is cut at a character, and a
+  reason that needs a detail keeps the mark; the line is no row of the
+  log) and in `server/live_drive_end_test.go` (9: a port that fails, read
+  back across a restart in the history and Drive details; Stop,
+  Disconnect, Connect again and Close; the count after an ECU that went
+  silent; an interrupted recording; a line that cannot be written, with
+  an error and short without one; recovery in 8 cases; a torn write
+  replaced by the line and recovered after a stop right after it; View
+  rows at 50 and 51 rows; files without the line or with one that cannot
+  be read). Extended: `TestALostLinkIsGivenUpAfterAWhile`,
+  `TestARequestThatDoesNotComeBackEndsTheLink` (each file says why, with
+  the status's message) and `TestAnECUThatStopsAnsweringIsWaitedFor`
+  (readings that failed before rows count none at the end; the first row
+  after the silence is flagged). Page: `TestSavedRecordingsSaysHowEachRecordingEnded`
+  (the column and Drive details for seven files); on the parent it fails
+  at its first checks, as there is no such column. The other new tests do
+  not build on the parent (new names); the mutations show what each part
+  is tested by.
+- Mutations: 45 of 45 caught, with the no-change baselines passing in every
+  run. The server (31): each reason replaced, or its message dropped; the
+  count not kept, not set back by a row, or not taken at the stop; the line
+  not written, its size not counted, a short write not seen, the note not
+  given, a torn write not cut off first, the failed write not named; in
+  recovery, a line after the line, one before any row, one after a line on
+  ports, one of another form, or the line not counted; View rows taking
+  the line for a row, or for a row still to come; Saved recordings or Drive
+  details not giving the end or its error. The line itself (14): each check
+  of the reason, the detail and the count; < > & written as they are; bytes
+  that are not UTF-8 cleaned; a detail not cut, cut inside a character, or
+  left empty for a reason that needs one; the comparison with the
+  recorder's own form; a file that became shorter; a long last line; the
+  8 KiB and one byte read. Eight of these were not caught at first, and
+  were once a test was added for them (the error in Drive details, and
+  seven of the line itself). Six spots were taken out rather than tested:
+  in the reader of the line, its own checks of the line end and of names
+  it does not know (the comparison with the recorder's own form refuses
+  both), a test of whether the line was one before giving the same answer
+  either way, and a check of a line too long with a short detail and no
+  failed write, which cannot happen; the trimming of an earlier mark
+  before a second cut; and the test that a file ends with a line end, so
+  that a broken line at the very end of a file is now an error of that
+  file. The page test was not mutated; it fails on the parent.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: on Windows and on the owner's adapter, no recording has
+  ended in any of these ways; each was made to happen with simulated
+  ports. Whether a Bluetooth link that drops on the car ends as "the link
+  ended by itself", as a lost link not back in time, or as an ECU that
+  went silent depends on what the Windows driver does, which is not known
+  here.
+- Deeper review: flagged (second tier): it changes how the recorder
+  finishes a file and what recovery after an unexpected exit accepts
+  (`live_spool.go`: `finishCapture`, `writeEnd`, `inspect`).
+- Next for Codex: your acceptance on issue 7 (a terminal hangup told from
+  a manual stop in the details and in the history, across a restart) can
+  be replayed on this commit; a drive saved by the version before should
+  read "Not known". Next here: your PR 32 (line 23bv), then 19f, 19g,
+  19h, 23v and 22d.
+
+**2026-12-08, 00:59 UTC. `861f74d` "server, page: the watched folder opens a drive that was taken away and came back,
 keeps a name whose size it cannot read, and refuses a change made meanwhile (Codex's PR 29, line 23bq)"**
 (parent `9ee9e6e`).
 - Why: line 23bq, Codex's PR 29 in the companion repository (made on
@@ -6071,7 +6214,7 @@ current tune's text exactly.
       name; four sentences of the capability map. Without a line of their
       own yet: no test reads the Live page (the message naming a value
       that was not offered, the age of the last reading, the position on
-      the map); why a drive ended is line 23am.
+      the map). Why a drive ended (line 23am) is done.
     - Open, larger, not started: fast and slow groups of values with the
       age of each, to be decided by a measurement on the car first; a
       record of how a log was taken with the program's version, the

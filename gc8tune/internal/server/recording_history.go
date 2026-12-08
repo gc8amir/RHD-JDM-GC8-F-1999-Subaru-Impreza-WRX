@@ -30,6 +30,11 @@ type recordingFile struct {
 	Name     string    `json:"name"`
 	Bytes    int64     `json:"bytes"`
 	Modified time.Time `json:"modified"`
+	// Ended is why the recording ended, as the last line of its file says;
+	// nil where the file does not say. EndError is why that line could not
+	// be read, where it could not.
+	Ended    *logdata.DriveEnd `json:"ended,omitempty"`
+	EndError string            `json:"endError,omitempty"`
 }
 
 type recordingPage struct {
@@ -151,6 +156,12 @@ func listRecordingPage(ctx context.Context, dir *os.Root, before, after, onOrBef
 			return page, readErr
 		}
 	}
+	for i := range items {
+		if err := ctx.Err(); err != nil {
+			return page, err
+		}
+		items[i].Ended, items[i].EndError = readRecordingEnd(dir, items[i].Name)
+	}
 	if after != "" {
 		slices.Reverse(items)
 	}
@@ -168,6 +179,26 @@ func listRecordingPage(ctx context.Context, dir *os.Root, before, after, onOrBef
 		page.Newer = "live_" + onOrBeforeDay + "-000000.csv"
 	}
 	return page, nil
+}
+
+// readRecordingEnd reads why a saved recording ended from the end of its
+// file (logdata.ReadDriveEnd). A file that does not say gives neither a
+// reason nor an error.
+func readRecordingEnd(dir *os.Root, name string) (*logdata.DriveEnd, string) {
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, err.Error()
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err.Error()
+	}
+	end, err := logdata.ReadDriveEnd(f, info.Size())
+	if err != nil {
+		return nil, err.Error()
+	}
+	return end, ""
 }
 
 func recordingReadError(w http.ResponseWriter, err error) {
@@ -264,13 +295,21 @@ func (sv *Server) hRecordingDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) hRecordingDetails(w http.ResponseWriter, r *http.Request) {
-	sv.withSavedRecording(w, r, func(_ *os.Root, _ string, f *os.File, _ fs.FileInfo) {
+	sv.withSavedRecording(w, r, func(_ *os.Root, _ string, f *os.File, info fs.FileInfo) {
 		details, err := logdata.ReadDriveDetails(f)
 		if err != nil {
 			fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("Cannot read drive details: %v", err))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"details": details})
+		// Why the recording ended is read from the end of the file, which
+		// a recording saved by an earlier version does not say.
+		out := map[string]any{"details": details, "ended": nil}
+		if end, err := logdata.ReadDriveEnd(f, info.Size()); err != nil {
+			out["endError"] = err.Error()
+		} else {
+			out["ended"] = end
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 }
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/ssm"
 )
 
@@ -185,7 +187,9 @@ func TestAFewFailedReadsDoNotEndTheLink(t *testing.T) {
 
 // An ECU that stops answering (ignition off) is waited for: the link stays
 // up, says that it is still trying, keeps a running recording, and reads on
-// when the answers come back.
+// when the answers come back. The first row after the silence says that a
+// scan was missed before it, and the saved drive counts no failed reading
+// after its last row.
 func TestAnECUThatStopsAnsweringIsWaitedFor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits for three unanswered readings, about 12 s")
@@ -214,7 +218,26 @@ func TestAnECUThatStopsAnsweringIsWaitedFor(t *testing.T) {
 	var res recordResult
 	a.must("POST", "/api/live/record", map[string]any{"on": false}, &res)
 	if res.Log == nil || res.Saved == "" || res.Log.Samples < 4 {
-		t.Errorf("the recording that ran through the silence: %+v", res)
+		t.Fatalf("the recording that ran through the silence: %+v", res)
+	}
+	// The readings that failed came before rows, which say so: the end of
+	// the file counts none after its last row.
+	data, err := os.ReadFile(res.Saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end := endOf(t, data); end.Reason != logdata.EndStop || end.FailedAfterLastRow != 0 {
+		t.Errorf("the saved drive says it ended %+v; want Stop with no reading failed after its last row", end)
+	}
+	rows, missed := rowsOf(t, data)
+	flagged := 0
+	for _, row := range rows {
+		if row[missed] == "1" {
+			flagged++
+		}
+	}
+	if flagged != 1 {
+		t.Errorf("%d rows say that a scan was missed before them; want the first row after the silence", flagged)
 	}
 	a.must("POST", "/api/live/disconnect", nil, nil)
 }
@@ -226,7 +249,8 @@ func TestAnECUThatStopsAnsweringIsWaitedFor(t *testing.T) {
 // that was running stayed open, for as long as nobody pressed anything.
 // A reading that has been out for longer than a reading can take on a port
 // that works ends the link the way Disconnect does: the port is closed, the
-// recording is saved, and the status says why.
+// recording is saved, and the status says why. The saved file says that
+// the link ended, with the reason the status gives.
 func TestARequestThatDoesNotComeBackEndsTheLink(t *testing.T) {
 	port := newStuckPort()
 	next := newStuckPort()
@@ -267,6 +291,13 @@ func TestARequestThatDoesNotComeBackEndsTheLink(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(a.dir, "data", "logs", "live_*.csv"))
 	if out.Recording || out.LastRecording == nil || len(files) != 1 || out.LastRecording.Saved != files[0] || out.LastRecording.Samples < 3 {
 		t.Fatalf("the recording that was running: status %+v (last recording %+v), files %v", out, out.LastRecording, files)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end := endOf(t, data); end.Reason != logdata.EndLink || end.Detail != st.Error {
+		t.Errorf("the saved drive says it ended %+v; want the link ended, with the status's reason %q", end, st.Error)
 	}
 	// One event tells the windows that the link is off, with the reason.
 	if _, ok := statusEvent(events, 3*time.Second, func(s streamStatus) bool { return s.State == "off" && s.Error != "" }); !ok {

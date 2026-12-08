@@ -37,6 +37,10 @@ type captureSpool struct {
 	lastSync         time.Time
 	row              []byte // reused for every scan
 	fault            error
+	// end is why the recording ended; finishCapture writes it as the last
+	// line of the file (logdata.DriveEnd). Without it the file does not
+	// say.
+	end *logdata.DriveEnd
 }
 
 func captureLayout(params []ssm.Param) *logdata.Log {
@@ -257,6 +261,16 @@ func (sv *Server) finishCapture(s *captureSpool, warn string) (*logEntry, string
 	if s.fault != nil {
 		suffix = "-interrupted"
 	}
+	var endNote string
+	if s.end != nil {
+		end := *s.end
+		if s.fault != nil {
+			end.Fault = s.fault.Error()
+		}
+		if err := s.writeEnd(end); err != nil {
+			endNote = fmt.Sprintf(" Why the recording ended could not be written to its file (%v), so the file does not say.", err)
+		}
+	}
 	err := s.closeRows()
 	if err == nil {
 		receipt := fmt.Appendf(nil, "%d %d %s\n", s.size, s.rows, suffix)
@@ -281,6 +295,7 @@ func (sv *Server) finishCapture(s *captureSpool, warn string) (*logEntry, string
 	// Keep ownership until a bounded auto-open from an unpublished journal
 	// has completed. Otherwise another app could recover/move it mid-read.
 	defer s.release(saved != "" && err == nil)
+	note = strings.TrimSpace(note + endNote)
 	if s.fault != nil {
 		note = strings.TrimSpace(note + fmt.Sprintf(" Recording stopped accepting scans after %d complete readings: %v.", s.rows, s.fault))
 	}
@@ -332,9 +347,39 @@ func (sv *Server) finishCapture(s *captureSpool, warn string) (*logEntry, string
 	return e, saved, note, nil
 }
 
+// writeEnd writes why the recording ended as the last line of its file,
+// in place of anything a failed write left after the last complete row:
+// that is cut off first, so that a journal left with the line by a
+// program that stopped right after holds nothing after it. Where the line
+// cannot be written, the file ends with its last row (closeRows cuts off
+// what was written of the line).
+func (s *captureSpool) writeEnd(end logdata.DriveEnd) error {
+	line, err := logdata.DriveEndLine(end)
+	if err != nil {
+		return err
+	}
+	if err := s.file.Truncate(s.size); err != nil {
+		return err
+	}
+	n, err := writeAt(s.file, line, s.size)
+	if err == nil && n != len(line) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return err
+	}
+	s.size += int64(n)
+	return nil
+}
+
+// writeAt writes the last line of a recording. Tests inject a storage fault.
+var writeAt = func(f *os.File, b []byte, off int64) (int, error) { return f.WriteAt(b, off) }
+
 // Only private, generated journal records are accepted. A complete invalid
 // interior record is left for inspection rather than silently skipped. The
 // only removable fragment is the unterminated tail of an interrupted write.
+// The line that says why the recording ended (logdata.DriveEnd) is
+// accepted as the last line, after a row.
 func (s *captureSpool) inspect() error {
 	r := bufio.NewReaderSize(s.file, 128<<10) // bounded by one native numeric scan
 	_, headings, size, err := logdata.ReadRecordingHeading(r)
@@ -348,6 +393,7 @@ func (s *captureSpool) inspect() error {
 	// lost and came back (logdata.LinkPortsLine), until the reading after
 	// it: the two were written together and count together.
 	ports := 0
+	ended := false
 	for {
 		line, err := r.ReadSlice('\n')
 		if err == io.EOF {
@@ -355,6 +401,20 @@ func (s *captureSpool) inspect() error {
 		}
 		if err != nil {
 			return err
+		}
+		if ended {
+			return fmt.Errorf("a line after the end of the recording, after scan %d", s.rows)
+		}
+		if _, ok, err := logdata.DriveEndOf(line); ok {
+			if err != nil {
+				return fmt.Errorf("%w, after scan %d", err, s.rows)
+			}
+			if s.rows == 0 || ports > 0 {
+				return fmt.Errorf("a line on the end of the recording where there can be none, after scan %d", s.rows)
+			}
+			ended = true
+			s.size += int64(len(line))
+			continue
 		}
 		if _, ok := logdata.LinkPorts(line); ok {
 			if !s.gapColumn || s.rows == 0 || ports > 0 {

@@ -288,7 +288,8 @@ func (sv *Server) expireHold(h *holding) {
 	stop, closePort := l.stop, l.closePort
 	l.stop, l.ended, l.closePort = nil, nil, nil
 	l.endHoldLocked()
-	l.st = liveStatus{State: "off", Port: h.req.Port, Profile: h.req.Profile, Error: h.givingUp(h.req.Port, closePort != nil)}
+	why := h.givingUp(h.req.Port, closePort != nil)
+	l.st = liveStatus{State: "off", Port: h.req.Port, Profile: h.req.Profile, Error: why}
 	l.client, l.wire, l.cur, l.acquisition = nil, nil, nil, nil
 	// The recording to save is the one running with the link given up. This
 	// goroutine does not hold linkMu: by the time it saves, the owner may
@@ -318,7 +319,7 @@ func (sv *Server) expireHold(h *holding) {
 				log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
 			}
 		}()
-		sv.stopRecordingOf(rec)
+		sv.stopRecordingOf(rec, logdata.DriveEnd{Reason: logdata.EndGivenUp, Detail: why})
 	}()
 	l.publish("status", l.status())
 }

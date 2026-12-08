@@ -2,7 +2,7 @@
 import * as api from './api.js';
 import { compareSHA256 } from './checksum.js';
 import { add, clear, fmtBytes, h } from './util.js';
-import { driveDetailsView } from './drive-details.js';
+import { driveDetailsView, driveEndSummary, driveEndView } from './drive-details.js';
 import { viewRowsButton } from './recording-rows.js';
 
 function recordingRow(file, signal) {
@@ -17,8 +17,8 @@ function recordingRow(file, signal) {
       detailsPanel.textContent = 'Reading drive details…';
       try {
         const query = new URLSearchParams({ name: file.name });
-        const { details } = await api.get('/api/live/history/details?' + query, signal);
-        if (!signal.aborted) detailsPanel.replaceChildren(driveDetailsView(details));
+        const { details, ended, endError } = await api.get('/api/live/history/details?' + query, signal);
+        if (!signal.aborted) detailsPanel.replaceChildren(driveDetailsView(details), driveEndView(ended, endError));
       } catch (err) {
         if (!signal.aborted) detailsPanel.textContent = err.message;
       } finally {
@@ -52,7 +52,7 @@ function recordingRow(file, signal) {
     download: file.name, 'aria-label': 'Download ' + file.name });
   return h('tr', null,
     h('td', { text: file.name }), h('td', { text: new Date(file.modified).toLocaleString() }),
-    h('td', { text: fmtBytes(file.bytes) }), h('td', null,
+    h('td', { text: fmtBytes(file.bytes) }), h('td', { text: driveEndSummary(file) }), h('td', null,
       h('div', { class: 'row' }, download, viewRowsButton(file.name, signal), detailsButton, button), detailsPanel, result));
 }
 
@@ -93,7 +93,7 @@ export function recordingHistory() {
       }
       add(content, [
         h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'data' },
-          h('thead', null, h('tr', null, ['Recording', 'Modified', 'Size', 'Actions'].map((t) => h('th', { text: t })))),
+          h('thead', null, h('tr', null, ['Recording', 'Modified', 'Size', 'Ended', 'Actions'].map((t) => h('th', { text: t })))),
           h('tbody', null, page.recordings.map((file) => recordingRow(file, signal))))),
         h('div', { class: 'row' },
           page.newer ? h('button', { class: 'small', text: 'Newer recordings', on: { click: () => load('after', page.newer) } }) : null,

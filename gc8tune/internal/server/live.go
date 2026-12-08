@@ -285,8 +285,16 @@ type recording struct {
 	// to keep the indices of its marked rows.
 	missedScan bool
 	missedRows map[int]bool
-	lostAt     time.Time
-	outages    []outage
+	// failedAfterRow counts the readings that failed after the last row
+	// of the recording, as the Live screen counts failed readings; end is
+	// why the recording ended, once it has (see stopRecordingIf). Both go
+	// into the last line of its file (logdata.DriveEnd). A recording kept
+	// in memory, the simulated car's, is never written to a file, so its
+	// count is not kept up.
+	failedAfterRow int
+	end            *logdata.DriveEnd
+	lostAt         time.Time
+	outages        []outage
 	// lostOn is the port the link was on when it was lost, and backOn the
 	// port it came back on, where that is another than the port it was on
 	// before; both until the first reading after it (see resumeAt).
@@ -583,7 +591,7 @@ func (sv *Server) connect(req connectRequest) error {
 			}
 		}
 	}
-	sv.disconnectLocked()
+	sv.disconnectLocked(logdata.EndConnect)
 	l.mu.Lock()
 	l.restored = 0
 	l.mu.Unlock()
@@ -796,7 +804,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					log.Printf("internal error while saving the recording: %v\n%s", v, debug.Stack())
 				}
 			}()
-			sv.stopLinkRecording(stop)
+			sv.stopLinkRecording(stop, logdata.DriveEnd{Reason: logdata.EndLink, Detail: msg})
 		}
 		var d dialed
 		// before is what Windows' records said of the port just before it
@@ -1272,6 +1280,7 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					l.st.Errors++
 					if l.rec != nil && l.rec.samples() > 0 {
 						l.rec.missedScan = true
+						l.rec.failedAfterRow++
 					}
 					misses++
 					var pe *ssm.PortError
@@ -1389,12 +1398,18 @@ func (l *live) expireStartup(stop chan struct{}, port string) {
 	l.publish("status", l.status())
 }
 
-// disconnect stops reading and closes the port. A recording that is still
-// running is finalized just as it would be on a manual Stop.
-func (sv *Server) disconnect() {
+// disconnect stops reading and closes the port, as Disconnect does. A
+// recording that is still running is finalized just as it would be on a
+// manual Stop.
+func (sv *Server) disconnect() { sv.disconnectFor(logdata.EndDisconnect) }
+
+// disconnectFor is disconnect for a caller that ends the link for another
+// reason: reason is what a recording that was running says of why it
+// ended (logdata.DriveEnd).
+func (sv *Server) disconnectFor(reason string) {
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
-	sv.disconnectLocked()
+	sv.disconnectLocked(reason)
 }
 
 // linkStuck ends a link whose reading has not come back from the port for
@@ -1418,16 +1433,18 @@ func (sv *Server) linkStuck(stop chan struct{}, port string, out time.Duration) 
 		sv.holdLinkLocked(stop, why)
 		return
 	}
-	sv.endLinkLocked(port, fmt.Sprintf("A request sent to the serial port %s has not come back for %.0f s, so the port is not responding. A Bluetooth connection that was lost can do this. The link has ended. Connect again once the tuner is back.", port, out.Seconds()))
+	sv.endLinkLocked(port, fmt.Sprintf("A request sent to the serial port %s has not come back for %.0f s, so the port is not responding. A Bluetooth connection that was lost can do this. The link has ended. Connect again once the tuner is back.", port, out.Seconds()), logdata.EndLink)
 }
 
-// disconnectLocked is disconnect for a caller that holds linkMu.
-func (sv *Server) disconnectLocked() { sv.endLinkLocked("", "") }
+// disconnectLocked is disconnectFor for a caller that holds linkMu.
+func (sv *Server) disconnectLocked(reason string) { sv.endLinkLocked("", "", reason) }
 
 // endLinkLocked ends the link for a caller that holds linkMu. With a
 // reason, the status of the link that is now off names the port and says
-// why it ended; Disconnect gives none.
-func (sv *Server) endLinkLocked(port, why string) {
+// why it ended; Disconnect gives none. reason is what a recording that
+// was running says of why it ended, with why as its detail
+// (logdata.DriveEnd).
+func (sv *Server) endLinkLocked(port, why, reason string) {
 	l := sv.live
 	l.mu.Lock()
 	stop, ended, closePort := l.stop, l.ended, l.closePort
@@ -1458,7 +1475,7 @@ func (sv *Server) endLinkLocked(port, why string) {
 	recording := l.rec != nil
 	l.mu.Unlock()
 	if recording {
-		sv.stopRecording()
+		sv.stopRecording(logdata.DriveEnd{Reason: reason, Detail: why})
 	}
 	l.mu.Lock()
 	if why == "" && l.interruptionError != "" {
@@ -1559,6 +1576,9 @@ func (r *recording) addScan(at time.Time, vals []float64) bool {
 				ports = r.outages[len(r.outages)-1].ports()
 			}
 			r.spool.fault = r.spool.append(stamp, vals, missed, linkLost, ports)
+			if r.spool.fault == nil {
+				r.failedAfterRow = 0
+			}
 			return r.spool.fault != nil
 		}
 		return false
@@ -1628,27 +1648,31 @@ var errNotRecording = errors.New("not recording")
 //
 // Real disk recordings retain even a single complete scan. Opening a log in
 // the analysis session requires two scans and enough room for the whole CSV.
-func (sv *Server) stopRecording() (e *logEntry, saved, note string, err error) {
-	return sv.stopRecordingIf(nil)
+//
+// end says why the recording ends; its file keeps that as its last line,
+// with the count of the readings that failed after its last row
+// (logdata.DriveEnd).
+func (sv *Server) stopRecording(end logdata.DriveEnd) (e *logEntry, saved, note string, err error) {
+	return sv.stopRecordingIf(nil, end)
 }
 
 // With a link token, a retiring worker may stop only its own recorder.
-func (sv *Server) stopLinkRecording(stop chan struct{}) (e *logEntry, saved, note string, err error) {
-	return sv.stopRecordingIf(func(l *live) bool { return stop == nil || l.stop == stop })
+func (sv *Server) stopLinkRecording(stop chan struct{}, end logdata.DriveEnd) (e *logEntry, saved, note string, err error) {
+	return sv.stopRecordingIf(func(l *live) bool { return stop == nil || l.stop == stop }, end)
 }
 
 // stopRecordingOf stops r only if it is still the recording that is
 // running: a recording started after it, on a link connected since, is not
 // stopped.
-func (sv *Server) stopRecordingOf(r *recording) (e *logEntry, saved, note string, err error) {
-	return sv.stopRecordingIf(func(l *live) bool { return l.rec == r })
+func (sv *Server) stopRecordingOf(r *recording, end logdata.DriveEnd) (e *logEntry, saved, note string, err error) {
+	return sv.stopRecordingIf(func(l *live) bool { return l.rec == r }, end)
 }
 
 // stopRecordingIf is stopRecording for a caller that may stop only a
 // recording of its own: mine looks at the state of the live link, with that
 // state locked, and reports whether the recording running is the caller's
 // to stop. Without mine, the recording running is stopped, whichever it is.
-func (sv *Server) stopRecordingIf(mine func(l *live) bool) (e *logEntry, saved, note string, err error) {
+func (sv *Server) stopRecordingIf(mine func(l *live) bool, end logdata.DriveEnd) (e *logEntry, saved, note string, err error) {
 	l := sv.live
 	l.mu.Lock()
 	if mine != nil && !mine(l) {
@@ -1658,6 +1682,12 @@ func (sv *Server) stopRecordingIf(mine func(l *live) bool) (e *logEntry, saved, 
 	number := l.recNumber
 	r := l.rec
 	l.rec = nil
+	if r != nil {
+		// No reading is added to r or counted against it from here on:
+		// the link loop reaches a recording only through l.rec.
+		end.FailedAfterLastRow = r.failedAfterRow
+		r.end = &end
+	}
 	l.mu.Unlock()
 	if r == nil {
 		return nil, "", "", errNotRecording
@@ -1734,6 +1764,7 @@ func (sv *Server) endRecording(r *recording) (*logEntry, string, string, error) 
 			}
 		}
 	}
+	r.spool.end = r.end
 	return sv.finishCapture(r.spool, outageNote(r))
 }
 

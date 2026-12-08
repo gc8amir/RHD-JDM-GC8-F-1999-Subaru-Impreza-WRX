@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gc8tune/internal/logdata"
 	"gc8tune/internal/ssm"
 )
 
@@ -116,7 +117,7 @@ func TestALinkGivenUpDoesNotStopTheRecordingOfTheLinkConnectedAfterIt(t *testing
 	}
 	away.Store(false)
 	// The owner stops the recording of the link that was given up ...
-	go a.sv.stopRecording()
+	go a.sv.stopRecording(logdata.DriveEnd{Reason: logdata.EndStop})
 	if !within(5*time.Second, func() bool {
 		return peekLive(a, func(l *live) bool { return l.rec == nil })
 	}) {
