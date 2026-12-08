@@ -85,6 +85,12 @@ func (s sign) missing() bool { return s >= sNoKnock && s <= sNoBoost }
 // leaner than it, and it reads lean only when the mixture has gone leaner
 // than stoichiometric. That is why the setting is off unless it is asked
 // for.
+//
+// The MAF calibration keeps the same line for closed-loop fuel trims, which
+// are the ECU's answer to the front oxygen sensor: a closed-loop sample
+// from wideOnlyRPM on, or on a row without an engine speed reading, sizes
+// nothing. Its curve has no engine speed axis, so each row is judged by its
+// own engine speed rather than by reachesHigh.
 const wideOnlyRPM = 5000.0
 
 // NarrowSetting is the name of that setting on the page. What holds a

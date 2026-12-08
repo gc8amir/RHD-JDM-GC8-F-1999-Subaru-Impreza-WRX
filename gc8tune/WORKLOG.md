@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 13:31 UTC.
+Last updated: 2026-12-08, 17:31 UTC.
 
 ## Progress
 
-**About 68 % (estimate; 359 of 529 points).** The figure is points done out of points in the
+**About 67 % (estimate; 361 of 536 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -67,7 +67,7 @@ is worked out again; the change is noted under the table.
 | 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
 | 15. Tune Lab hand-off, passed on by the owner on 2026-12-06 (23:49 UTC): ChatGPT's comparison of its Tune Lab with this program. Found on the owner's archive: the newer tune files hold `pe_delay` as 1×5 where the definitions expect 1×4, and 16 stored `spark_charge_temp` values do not sit on the step the editor assumes. Also: tie each drive to the tune it was recorded with | 5 | 2 of 5 done: a file that holds `pe_delay` as 1×5 can be worked on, with that one table kept as it is (the definitions of the vendor's two versions were compared: the beta's give the table five values, and every other map of this ECU is defined alike in both). Open: the `spark_charge_temp` step (with line 22d), tying each drive to its tune, and what the fifth entry does in the ECU (issue 6 of the companion repository) |
 | 16a. The owner's rule of 2026-12-06: the program reads and tunes with a narrowband or a wideband oxygen sensor, and from 5000 rpm on only with a wideband. In the rule for timing given back and duty raised | 2 | done (commit `73a55dd`) |
-| 16b. The same rule in the fuelling check and the MAF calibration | 2 | open: as 14-2b |
+| 16b. The same rule in the fuelling check and the MAF calibration (the fuelling check kept it already; the MAF calibration took closed-loop fuel trims at any engine speed) | 2 | done with the commit of 17:31 UTC ("Commit by commit") |
 | 16c. The AEM 30-0310 wideband the owner has: its analog output from AEM's own manual, the tune's wideband calibration checked against it, and a log of it recorded apart and merged by time | 3 | open; a guess |
 | 17. The staged e-tuning loop asked for in issue 2 of the review repository: the closed-loop cruise revisions end to end, with restart and rollback replay | 8 | open; a guess. Codex's branch `codex/staged-cruise` (draft pull request 5 of the companion repository, `f5f16a0`) records which tune is installed and pairs drives with it; the candidate, its installation and the comparison of a fresh drive are still to be written |
 | 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | the merge and the one rule are done (commit `1ff049a`); the review has all four reports in (log import 8 findings, analyses 15, server 9, page 12: 44 in all, each confirmed by a second agent), and what it found is lines 22c and 22h; the review has still to be posted to pull request 4 |
@@ -75,7 +75,10 @@ is worked out again; the change is noted under the table.
 | 19b. Found while testing 19a: at the noise rate of the owner's own logs a damaged answer waited out the whole 1.2 s before it was asked for again (40 readings took about 20 s); a short loss of the link was not a gap in the saved recording; the retry status was changed in place while being written out (race detector) | 1 | done (commit `f3db71b`) |
 | 19c. Line 19, the check: every Bluetooth and logging row of Codex's parity matrix (issue 7) and of the Logging table of the capability map, looked at against the code and its tests by two agents that only read and ran tests (2026-12-07, 17:03 to 17:20 UTC). Result in "Open", item 20 | 1 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit") |
 | 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | done with the commit of 2026-12-07, 17:55 UTC ("Commit by commit") |
-| 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
+| 19e-1. Line 19e, part 1 (the AEM 30-0310 on a second serial port while the link runs; split in four on 2026-12-08 after a study of the code): the controller's port opened only for reading (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), with DTR and RTS off and no way in the code to write to it; a claim table that keeps the ECU side ("Find the tuner", Connect, bringing a lost link back, the remembered port) off the controller's port and the controller off the tuner's; a reader that takes only a plain number in the range of the unit the owner set; its states; the reading shown on Live, not recorded and counted nowhere | 3 | open; built in a scratch tree, being fixed after its review |
+| 19e-2. Line 19e, part 2: the controller's readings as rows of their own in the recording, in time order, with the controller named in the drive details and a file without a controller unchanged; whether the clock is coarse judged on the ECU's rows only in such a file (a burst of the controller's lines read at once would otherwise mark the whole drive's times as estimates); display-only in the analyses | 3 | open |
+| 19e-3. Line 19e, part 3 (P0 territory: it changes what counts as measured lambda): that one column of a live recording can be confirmed as a measured wideband under the oxygen rules; a value at the rich end of the range (lambda 0.55 or AFR 8.0 and below), in the other unit's range, or not a number, is no reading; AFR divided by AEM's 14.65, not 14.7; the confirmation asks what the controller sent on the bench while warming up and with the sensor unplugged, and the part is not shipped if those values cannot be told from readings | 3 | open |
+| 19e-4. Line 19e, part 4, on the car (the owner's part): how often the controller sends, how many lines one read of the port brings, what it sends while warming up and with the sensor unplugged, and its delay against the ECU's readings | 1 | open; needs the car |
 | 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with `4bfdd56` |
 | 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | done with `50a51f2` |
 | 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | done with `8e1bc0f` |
@@ -191,7 +194,7 @@ is worked out again; the change is noted under the table.
 | 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cq. Found by the study of line 23f (rows with an empty cell; P1s: a number that is not true, missing warnings, an untrue reason): (a) the fuelling check sizes a closed-loop row whose long-term trim is empty as if the trim were 0, and adds it into the closed-loop trim; (b) its narrowband check starts counting again after a row whose front-sensor voltage is empty, so where the sensor is read on one row in four its Danger warning is never given (goes with line 23ck); (c) the airflow analysis places a row whose MAF voltage is empty by its airflow and counts it as placed by voltage, without the note that the voltage was not logged; (d) it rejects a row whose coolant temperature is empty as "engine not warm"; (e) injector duty peaks and their seconds are worked out only from rows with the pulse width. (a) to (c) are named in Safety and limits as not handled yet. Imported and merged logs can have such rows. Wanted: such a row left out of what needs the value, durations judged from the rows that are left, true reasons, each with a test | 4 | open |
-| **Total** | **529** | **359 done** |
+| **Total** | **536** | **361 done** |
 
 Changes to the plan:
 
@@ -667,6 +670,17 @@ Changes to the plan:
   not built, and line 23f stays open with the coach. The study found
   new line 23cq (4 points), so the total went from 525 to 529. 359 of
   529 points are done: 68 %. Next: line 19e.
+- 2026-12-08, 17:31 UTC. Line 19e was split in four after a study of the
+  code: 19e-1, the controller's port read on its own and shown on Live
+  (3 points); 19e-2, its readings as rows of their own in the recording
+  (3); 19e-3, that column confirmable as a measured wideband (3); 19e-4,
+  on the car (1). That is 10 points against the 3 of the whole, so the
+  total went from 529 to 536. Line 16b (2 points) is done with this
+  commit: the MAF calibration takes no closed-loop fuel trim from 5000
+  rpm on or from a row without an engine speed reading; the fuelling
+  check kept the rule already. 361 of 536 points are done: 67 %. Next:
+  line 19e-1, built in a scratch tree and being fixed after its review;
+  then 19e-2.
 
 ## Flagged for a deeper review
 
@@ -721,7 +735,99 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 13:31 UTC. "docs, worklog: fast and slow groups studied and not built (line 23f); the capability map says what it does not keep
+**2026-12-08, 17:31 UTC. "autotune: closed-loop fuel trims from 5000 rpm on, or on a row without engine speed, size nothing in the MAF calibration
+(line 16b); line 19e split in four"** (parent `63ad052`).
+- Why: the owner's rule of 2026-12-06, that tuning at 5000 rpm and above
+  needs a wideband. Line 16a put it in the rule for timing given back and
+  duty raised; line 16b is the fuelling check and the MAF calibration.
+  Review G6 of `24b395e` (P1) found that the MAF calibration took
+  closed-loop fuel trims at any engine speed. A closed-loop trim is the
+  ECU's answer to the front oxygen sensor, a narrowband. A study of the
+  code (read only; probes run through overlays, not committed) showed it:
+  600 closed-loop rows at 5500 rpm with the short-term trim at −8 % and
+  no wideband took 7.9 % of airflow out of a point of the curve that the
+  ECU reads in power mode near 3000 rpm; the same at exactly 5000 rpm, at
+  6500 rpm, and on rows without an engine speed reading. Through
+  smoothing, gap filling and fading such rows moved points they did not
+  lie on, and through the floor that a point's power-mode samples set
+  they kept a point from an enrichment that a confirmed wideband asked
+  for. By the letter of AGENTS.md (airflow removed under load where the
+  logs cannot rule out a lean mixture) that is a P0 for a reduction on a
+  point also used under load; G6 graded it P1. The fix is the same.
+- What changed:
+  - `autotune/maf.go`: in the closed-loop branch, after its other checks
+    and before the sample is added, a sample at 5000 rpm or more
+    (`wideOnlyRPM`), or on a row without an engine speed reading, is
+    counted under "closed loop at 5000 rpm or more, or without engine
+    speed (only a wideband counts there)" and its time is noted on the
+    points it lies on; it sizes nothing, so it reaches no other point by
+    smoothing, gap filling, fading or the floor either. Each row is
+    judged by its own engine speed, since the curve has no engine speed
+    axis. A new note, "Fuel trims from 5000 rpm on left out", counts
+    them; the reason of every point that changes says for how many
+    seconds such samples lay on it; "No usable samples" names the line.
+    Power-mode samples with a confirmed wideband size at every engine
+    speed as before, and the holds set by rows under load are worked out
+    for every row first, as before.
+  - The fuelling check (`autotune/fuel.go`) kept the rule already: it
+    suggests fuel only from a confirmed wideband in power mode. Not
+    changed; a guard test pins it.
+  - `autotune/against.go`: the comment of `wideOnlyRPM` says that the
+    MAF calibration keeps the same line, row by row.
+  - `docs/user-guide.md`, `docs/safety-and-limits.md`,
+    `docs/capabilities.md` and the page's text of the analysis
+    (`web/js/views/auto.js`): the line in the MAF calibration.
+  - `autotune/wideband_random_test.go`: the cruise of the random
+    lean-pull test ran at the engine speed of the pull, up to 6800 rpm,
+    so with the change it lost the closed-loop trims it is there for
+    ("points kept that lose airflow without the lean window" came 228
+    times in 500 rounds, 250 wanted). It now runs below 5000 rpm.
+  - This log: line 16b done; line 19e split in four (19e-1 to 19e-4: 3,
+    3, 3 and 1 points against 3 for the whole), so the total went from
+    529 to 536.
+- Tests: new `autotune/maf_wideonly_test.go`, 10 tests. Eight fail
+  without the change (checked by overlaying the `maf.go` of `63ad052`):
+  trims at 5000, 5500 and 6500 rpm in both directions size nothing
+  (4900 rpm still does); rows without an engine speed field or column;
+  gap filling, fading and smoothing from such rows; a point with rows on
+  both sides of the line, sized from those below it, with the seconds
+  in its reason; a confirmed wideband's enrichment no longer held back;
+  a faded point's reason; the time of a sample between two points split
+  as its weight is; a share of time that rounds to nothing not printed.
+  Two guards pass either way: a confirmed wideband at 5500 rpm sizes in
+  both directions; the fuelling check sizes nothing from 5000 rpm on
+  from closed-loop running or the front sensor, gives its Danger warning
+  on a lean front sensor and sizes from a wideband. Mutation of the new
+  code: 16 of 16 mutants caught. The gate ran the whole suite.
+- Review: an agent that did not write the change reviewed it (read only;
+  probes through overlays, not committed) and found no P0. Fixed before
+  this commit: three new sentences said the calibration takes nothing
+  from the fuel trims from 5000 rpm on, but a power-mode sample sized by
+  the wideband still takes the long-term trim into account, only ever
+  towards more air (the user guide says so); they now say that a
+  closed-loop sample sizes nothing (P1). The note counts only the
+  samples that meet the other conditions, and the documents now say so;
+  a share of time that rounds to 0.0 s is not printed; a check that
+  could not fail and a test that tested nothing were taken out. Left as
+  it is, for Codex and the owner to see (P2): closed-loop trims of +6 %
+  at 5500 rpm used to temper a reduction that a confirmed wideband 2 %
+  rich at 5500 rpm asked for (+3.35 % before); now the reduction goes
+  through (−2.00 %). That follows "only a wideband counts" from 5000 rpm
+  on, and the wideband rules out a lean mixture on those samples; if the
+  trims from 5000 rpm on should still be able to hold a reduction (never
+  size one), that is a small change.
+- Deeper review: not flagged: the change only takes inputs away from the
+  MAF calibration and adds no way to change the curve; it was studied,
+  reviewed by an agent that did not write it, and mutation-tested.
+- Next for Codex: please replay `63ad052` and this commit, and say
+  whether judging each closed-loop row by its own engine speed is the
+  reading of the owner's rule you would take. The other reading, studied
+  and not built: a closed-loop sample from 5000 rpm on counts where a
+  confirmed wideband reads on both sides of its moment. Next here: line
+  19e-1 (built in a scratch tree, being fixed after its review), then
+  19e-2.
+
+**2026-12-08, 13:31 UTC. `63ad052` "docs, worklog: fast and slow groups studied and not built (line 23f); the capability map says what it does not keep
 (lines 19i, 19j); rows with an empty cell (new line 23cq)"** (parent `8e1bc0f`).
 - Why: line 23f was the next step on the logging limit: values read in a
   fast and a slow group, so that those that change fast are read more
@@ -7323,9 +7429,11 @@ current tune's text exactly.
      a stock narrowband alone cannot establish a rich mixture. The code
      follows the owner's rule. If the owner wants the stricter one, it
      is a change of `wideOnlyRPM`, its tests and the documents.
-   - Open (16b): the fuelling check and the MAF calibration. The
-     fuelling check suggests fuel only from a wideband already; the MAF
-     calibration still takes closed-loop trims at any engine speed.
+   - Done (16b, with the commit of 17:31 UTC): the fuelling check and
+     the MAF calibration. The fuelling check suggested fuel only from a
+     wideband already; the MAF calibration took closed-loop trims at any
+     engine speed and now takes none from 5000 rpm on or from a row
+     without an engine speed reading.
    - Open (16c): the AEM 30-0310. Its analog output (volts to lambda)
      is taken from AEM's own manual before anything relies on it; then
      the tune's wideband calibration (`wideband_cal`, used when
@@ -7856,7 +7964,7 @@ current tune's text exactly.
           proposed curve ends in a step at the first held point. With
           A4/L4 and A12.
         - G6 (P1): the owner's 5000 rpm rule is not applied to the
-          MAF curve. Line 16b.
+          MAF curve. Line 16b, done with the commit of 17:31 UTC.
         - G7 (P1): the two documents contradict each other about real
           projectLAMBDA logs, and the replay the guide speaks of is
           not in the tree. With L7.

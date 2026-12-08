@@ -125,7 +125,8 @@ func columnLog(name string, times []float64, cols map[string][]float64) *logdata
 func (lp *leanPull) logs(cal *model.Cal, lean bool) []*logdata.Log {
 	tbl := cal.Table(model.MAFScale)
 	// The cruise: eight seconds at every point of the curve from 3.1 V to
-	// 4.7 V, ten rows a second, every channel, the engine warm.
+	// 4.7 V, ten rows a second, every channel, the engine warm, below 5000
+	// rpm: closed-loop trims from 5000 rpm on size nothing (line 16b).
 	var ct []float64
 	cc := map[string][]float64{}
 	add := func(m map[string][]float64, k string, v float64) { m[k] = append(m[k], v) }
@@ -137,7 +138,7 @@ func (lp *leanPull) logs(cal *model.Cal, lean bool) []*logdata.Log {
 			ct = append(ct, float64(len(ct))*0.1)
 			add(cc, logdata.MAFVolts, x)
 			add(cc, logdata.MAF, cal.Airflow(x))
-			add(cc, logdata.RPM, leanPullRPM(x))
+			add(cc, logdata.RPM, math.Min(leanPullRPM(x), 4900))
 			add(cc, logdata.Load, 2.4)
 			add(cc, logdata.TPS, 22)
 			add(cc, logdata.ECT, 90)

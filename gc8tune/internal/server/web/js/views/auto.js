@@ -6,7 +6,7 @@ import { XYChart } from '../charts.js';
 
 const MODULES = [
   { id: 'maf', title: 'MAF sensor calibration', short: 'Fuel trims show where the airflow reading is off.',
-    about: 'In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. This analysis collects the trims per cell of the MAF calibration, using only warm, steady running, and suggests a corrected curve. Power-mode mixture evidence requires a verified, calibrated wideband for this recording and tune.' },
+    about: 'In closed loop the ECU trims fuel until the mixture is right, so a steady trim at some sensor voltage means the airflow read at that voltage is off by about that much. This analysis collects the trims per cell of the MAF calibration, using only warm, steady running below 5000 rpm, and suggests a corrected curve. Power-mode mixture evidence requires a verified, calibrated wideband for this recording and tune.' },
   { id: 'knock', title: 'Ignition timing', short: 'Takes timing out where the ECU had to pull it for knock.',
     about: 'Every time the ECU steps its knock correction, the operating point is noted. Where knock repeats, or is deep, the analysis suggests removing that timing from the map so the ECU does not have to. It only removes timing unless you switch on restoring towards the reference, which needs long knock-free running on a cell. Timing is not given back where the logs show a lean mixture or boost over target on the cell, or lack a reading that could; such cells are listed as held.' },
   { id: 'boost', title: 'Boost control', short: 'Moves the wastegate base duty to where the ECU ended up.',

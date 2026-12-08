@@ -46,6 +46,10 @@ func DefaultMAFOptions() MAFOptions {
 // stoichiometric, so a total trim of +5 % at some sensor voltage means the
 // airflow read at that voltage is about 5 % low. The correction is applied
 // to the final airflow (curve minus bias), which is what the ECU uses.
+//
+// Closed-loop trims count only on rows below wideOnlyRPM: the trim is the
+// ECU's answer to the front oxygen sensor, a narrowband, and from 5000 rpm
+// on only a wideband counts as a reading of the mixture (the owner's rule).
 func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error) {
 	lim := opt.limit()
 	p := &Proposal{Module: "maf", Title: "MAF sensor calibration", Options: opt}
@@ -138,6 +142,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 	noReading := 0       // power-mode samples of a log with a wideband column, without a reading near them
 	ignoredWideband := 0 // samples with a wideband reading that may be power mode, with the option switched off
 	var missingLTFT, noECT, usedVolts, usedAir, openUsed int
+	// Closed-loop samples that the owner's rule leaves out (wideOnlyRPM),
+	// and how long they lay on each point of the curve.
+	highTrims := 0
+	highSecs := make([]float64, n)
 	var maxAbsTrim float64
 	var openTrim grid.Accumulator // long-term trim during the power-mode samples
 
@@ -729,6 +737,24 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				p.Samples.reject(outsideHold)
 				continue
 			}
+			if !(at(rpm, i) < wideOnlyRPM) {
+				// From wideOnlyRPM on only a wideband counts as a reading
+				// of the mixture (against.go). A closed-loop trim is the
+				// ECU's answer to the front oxygen sensor, a narrowband,
+				// so it sizes nothing there, nor on a row without an
+				// engine speed reading, which may have been taken there.
+				// The curve has no engine speed axis, so each row is
+				// judged by its own engine speed.
+				// Its time is split between the points it lies between as
+				// add splits it (a sample off the curve was left out above).
+				p.Samples.reject(trimsFrom5000)
+				highTrims++
+				highSecs[pos.Index] += pr.dt[i] * (1 - pos.Frac)
+				if pos.Index+1 < n && pos.Frac > 0 {
+					highSecs[pos.Index+1] += pr.dt[i] * pos.Frac
+				}
+				continue
+			}
 			add(closed, pos, e, 1, pr.dt[i])
 			p.Samples.Used++
 			if volts != nil {
@@ -1126,7 +1152,14 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		if newV[i] == old[i] {
 			continue
 		}
-		mc.Cells = append(mc.Cells, CellChange{Row: 0, Col: i, Old: old[i], New: newV[i], Reason: reason[i]})
+		why := reason[i]
+		if secs := math.Round(highSecs[i]*10) / 10; secs > 0 {
+			if why != "" {
+				why += "; "
+			}
+			why += fmt.Sprintf("%.1f s of closed-loop running on this point at 5000 rpm or more, or without an engine speed reading, left out: from 5000 rpm on only a wideband counts", secs)
+		}
+		mc.Cells = append(mc.Cells, CellChange{Row: 0, Col: i, Old: old[i], New: newV[i], Reason: why})
 		changed++
 		if flow := old[i] - bias; flow > 0 {
 			pc := ((newV[i]-bias)/flow - 1) * 100
@@ -1149,7 +1182,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 		p.find(Warn, "Airflow changes held under load", "%d breakpoints share under-load observations with missing or adverse protection evidence; inspect the cell hold reasons.", held)
 	}
 	if p.Samples.Used == 0 {
-		p.find(Warn, "No usable samples", "None of the %d log samples met the conditions for judging the MAF curve (warm engine, steady running, closed loop with active fuel trim). See the rejection counts.", p.Samples.Total)
+		p.find(Warn, "No usable samples", "None of the %d log samples met the conditions for judging the MAF curve (warm engine, steady running, closed loop with active fuel trim below 5000 rpm). See the rejection counts.", p.Samples.Total)
+	}
+	if highTrims > 0 {
+		p.find(Info, "Fuel trims from 5000 rpm on left out", "%d closed-loop sample(s) at 5000 rpm or more, or on rows without an engine speed reading, were left out. A closed-loop fuel trim is the ECU's answer to the front oxygen sensor, a narrowband, and from 5000 rpm on only a wideband counts as a reading of the mixture. Power-mode samples with a wideband whose source has been confirmed can size the curve from 5000 rpm on as below it.", highTrims)
 	}
 	if first >= 0 {
 		p.find(Info, "Coverage", "Cells with enough data span %.2f V to %.2f V (%d of %d cells). Outside that range the curve is unchanged, except that a correction which adds airflow is faded out over up to %d cells; a reduction ends at the last cell with data. Inside the range, up to %d cells in a row without data are filled in from the corrected cells on both sides of them.", tbl.X[first], tbl.X[last], count(have), n, opt.Taper, opt.FillGap)
@@ -1336,6 +1372,10 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 // power-mode wideband reading has to be for the warning about it to be a
 // serious one. With 0.80 commanded that is lambda 0.92.
 const veryLeanDanger = 15.0
+
+// trimsFrom5000 is what a closed-loop sample that the owner's rule leaves
+// out (wideOnlyRPM) is counted under.
+const trimsFrom5000 = "closed loop at 5000 rpm or more, or without engine speed (only a wideband counts there)"
 
 // smoothReach is how far, in percentage points, smoothing may move a cell
 // away from what its own data shows.

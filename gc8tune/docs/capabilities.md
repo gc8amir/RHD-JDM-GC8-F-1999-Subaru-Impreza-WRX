@@ -58,7 +58,7 @@ Not in projectLAMBDA. Here:
 
 | Analysis | Evidence | Changes |
 |---|---|---|
-| MAF calibration | Fuel trims in steady closed-loop running (and wideband in power mode, if logged) | MAF curve |
+| MAF calibration | Fuel trims in steady closed-loop running below 5000 rpm (and wideband in power mode, if logged) | MAF curve |
 | Ignition timing | The ECU's knock corrections | Learned and base spark maps, and their copies |
 | Boost control | The ECU's wastegate duty corrections near target | Base wastegate duty |
 | Fuelling check | Narrow-band or wideband readings under load | Reports; with a wideband and on request, the fuel load compensation table |
