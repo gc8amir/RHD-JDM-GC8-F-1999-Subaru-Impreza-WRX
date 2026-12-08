@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 00:16 UTC.
+Last updated: 2026-12-08, 00:31 UTC.
 
 ## Progress
 
-**About 65 % (estimate; 306 of 474 points).** The figure is points done out of points in the
+**About 65 % (estimate; 308 of 474 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -155,7 +155,7 @@ is worked out again; the change is noted under the table.
 | 23be. From the same report: the wideband's readings are aligned twice for each analysis (12,845,056 bytes allocated for a 100,000-row file, against 6,422,528 for one alignment, by Codex's measurement on Linux). Wanted: one pass gives both the readings and their timing marks | 1 | done with the commit of 2026-12-07, 22:02 UTC ("Commit by commit") |
 | 23bf. From the same report (issue 7): after a return to the same ECU, which now offers the MAF voltage, both Live windows still say that the ECU "did not advertise" it while showing it as available. Wanted: the note says that it was not available when this drive started | 1 | done with the commit of 2026-12-07, 22:13 UTC ("Commit by commit") |
 | 23bg. From the same report (issue 7): when A moved from COM7 to COM15 and then to COM19 while a drive was recorded, the saved drive and a fresh import of it kept both gaps and all nine readings, but neither change of port. Wanted: the port changes kept with their drive, without the device address | 2 | done with the commit of 2026-12-07, 23:01 UTC ("Commit by commit") |
-| 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | open |
+| 23bh. Codex's PR 28 in the companion repository (exports that keep held rows held when they are opened again without the exclusion list they were made with): review, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:31 UTC ("Commit by commit") |
 | 23bi. Codex's review of 20:37 UTC on line 23bd: a reading on a row whose time is an assumption must count in a row's range and flag the row on the same side of the half-second boundary, before the row's moment and after it (0.499999 s, 0.5 s and 0.500001 s). Wanted: a test of that boundary kept in the repository | 1 | done with the commit of 2026-12-07, 20:47 UTC ("Commit by commit") |
 | 23bj. From the same review (issue 26): while A is connected, an older window that remembers B at the same COM number changes only the logging profile; when B has that number back, the server opens B and a new drive holds B's readings. Wanted: a profile change applies to the connection that is open, never to a window's remembered port and device | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
 | 23bk. From the same review (issue 26): on a fresh start while Windows cannot say which device each port belongs to, choosing by hand the port remembered for A sends it without A, and B is read on it. Wanted: the remembered device goes with its remembered port when that port is chosen by hand while Windows cannot say whose it is | 2 | done with the commit of 2026-12-07, 21:08 UTC ("Commit by commit") |
@@ -169,7 +169,7 @@ is worked out again; the change is noted under the table.
 | 23bs. Codex's review of 22:33 UTC (issue 26, on `f9bd586`) and its PR 30 in the companion repository: on a link whose device Windows could not name, adapter B, reporting the same ECU ids and given A's port, is brought back into A's drive by itself (rows of 3,000 rpm among A's 1,000 rpm), and a change of logging profile can open B. Wanted: no reading of B in A's drive, whether Windows lists B before the port is opened or after the ECU has answered; a conflict found before anything is closed leaves A recording, one found later ends A's drive before B adds a row; review PR 30, and take it or say why not | 3 | done with the commit of 2026-12-07, 23:42 UTC ("Commit by commit") |
 | 23bt. Codex's review of 23:26 UTC (issue 27, on `6f71d7c` and `f2cd65b`): with the external controller's readings the same at 8 per second, and four separate lean readings among them (1.20, with a 0.00 at the same time and 0.80 on either side) at 4, 8, 12 and 16 s, changing only the ECU log from 4 to 8 rows per second changes how long "Leaner than commanded under load" and "Wideband read very lean in power mode" say the lean readings lasted from 1.0 s to 0.5 s; a lean stretch of 2 s is given as 2.0 s at both rates. Wanted: for such separate readings, the warnings, the four readings and their times kept, and how long they lasted given as not known; the 2.0 s of the lean stretch kept | 2 | open |
 | 23bu. Codex's PR 31 in the companion repository (on `f2cd65b`): in a copied or edited recording, **View rows** names the ports of a note that the link was lost on one port and came back on another also where no reading after it says the link was lost (the note above the first reading, before a row whose "Link lost before this row" is 0, or in a file that has only "Scan missed before this row"), though importing the file drops them; and where that flag is 2, −1 or 0.5, **View rows** refuses the row, while importing keeps the ports and exporting writes them beside a 1. Wanted: the ports named only before a later reading whose flag is exactly 1, in both; review PR 31, and take it or say why not | 2 | done with the commit of 2026-12-08, 00:16 UTC ("Commit by commit") |
-| **Total** | **474** | **306 done** |
+| **Total** | **474** | **308 done** |
 
 Changes to the plan:
 
@@ -557,6 +557,8 @@ Changes to the plan:
   23bt and 23bn, then 23aw, 23ax and 23ar, were offered to Codex in the
   hand-off of 00:13 UTC; this side takes Codex's PRs 31, 28 and 29 and
   lines 23am, 19f, 19g, 19h, 23v and 22d.
+- 2026-12-08, 00:31 UTC. With line 23bh done, 308 of 474 points are done:
+  65 %.
 
 ## Commit by commit
 
@@ -566,7 +568,86 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 00:16 UTC. "logdata, server: a saved line on the ports of a lost link counts only before
+**2026-12-08, 00:31 UTC. "logdata, server: a file in this program's own layout says which times are
+assumptions, and a recording writes its times to the digit (Codex's PR 28, line 23bh)"** (parent `3b52213`).
+- Why: line 23bh, Codex's PR 28 in the companion repository (made on
+  `0205f8d`, with its follow-up of 22:05 UTC). Two things were lost when a
+  log was written in this program's own layout and opened again. Which
+  rows had an assumed time: in Codex's case, 175 of 180 rows whose times
+  were all assumed counted for the airflow analysis after a re-import,
+  which proposed seven changes; on the first import none counted. And
+  digits of the time: the writer rounded each time to the millisecond, so
+  two readings 0.5002 s apart came back 0.500 s apart; in Codex's twelve
+  files 720 readings then counted that must not, with two fuel and seven
+  airflow changes. The program writes this layout itself only for its
+  recordings from the live link, whose times all come from its clock, so
+  the first loss needs a file written by other code; the second touched
+  every recording, on disk as well.
+- Taken from PR 28 (Codex's code and tests): `internal/logdata/csv.go`
+  writes a column "Row time provenance" where a row's time is an
+  assumption and reads it back: 1 makes the row's time an assumption, 2
+  also holds the row, as a row of a stretch of the list of disturbed
+  clocks is held; another value in it, a second such column, one with a
+  unit in brackets or a line with another number of fields, and the file
+  is not opened; the line under the heading is never a row of units; and
+  the time column and the columns that mark rows do not count against the
+  limits on columns and values. `AppendCSVSeconds` writes a time with as
+  many decimal places as it takes to read back the same number, at least
+  three; the writer and the recording on disk use it.
+  `internal/logdata/drive_details.go`: a heading with that column is not
+  taken for a recording's own. `internal/server/live_spool.go`: the one
+  conflict, resolved as Codex's note of 23:32 UTC on PR 28 says: the line
+  on the ports of a lost link stays in the row's buffer, and the time is
+  written after it.
+- Added here: the log's notes count the rows that column marks and how
+  many of them are held (a file with held rows opened with no note at all,
+  though its rows lay in pauses); and the note on the limit on values
+  counts the columns the limit counts and names those it leaves out (it
+  gave the counted number as the file's number of columns).
+- Documents: user guide (a new point, **Row time provenance**, under
+  **Time**; the importer's limits; how a recording writes its times) and
+  safety and limits (the limits).
+- Tests: PR 28's seven `TestNormalizedClock…` (0.4998,
+  0.49999999999999994, 0.5, 0.5000000000000001 and 0.5002 s through two
+  re-imports; five layouts of timed, worked-out, assumed and held rows,
+  and held stretches, through two; bad flags and layouts refused; files
+  without the column, and a recording's heading, unchanged; at the limit
+  on columns; the limit on values; the column refused in a recording's
+  heading) and its change to `TestDiskRecordingMatchesCanonicalCSV` (rows
+  0.4998 s and 0.9998 s from the start come back as such); and two here,
+  `TestTheNotesSayWhichRowsTheRowTimeColumnMarks` and
+  `TestTheCellLimitNoteCountsTheColumnsItCounts`. On the parent the spool
+  test fails (0.4998 s comes back as 0.5 s); PR 28's other tests do not
+  build there, since they use its new names. The two added here fail on PR
+  28 without the additions.
+- Mutations: 29 of 30 caught, besides two no-change baselines that passed.
+  PR 28's part (25): flag 2 not held; flags not made assumptions; 2 never
+  written, or written without checking for the pause or for the same time
+  as the row before; the column not written for assumed rows; its layout
+  not kept when every flag is 0; a bad flag read as 0; a short line
+  skipped; the checks on the heading off, a second column let through, a
+  unit let through; no allowance on the limits; a row of units looked for;
+  the heading not found first; times rounded to three places; a whole
+  number written without places; no padding; the length of the marks
+  unchecked; a unit not cut from the heading; the column named as a
+  channel; the check in a recording's heading off; the recording on disk
+  rounding to three places, or dropping the line on the ports. The part
+  added here (5): no note, the held rows not said or not counted, the old
+  count in the note on the limit, the file's count there. Not caught: the
+  flag column also read as numbers. It changes nothing: a column without a
+  name never becomes a channel.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: Codex's replay of the owner's 58 drives (6,011 held rows),
+  its 97 synthetic files and its twelve files with qualified wideband
+  readings (0, 720 and 780 readings at 0.5002, 0.5000 and 0.4998 s) were
+  not repeated here; PR 28's boundary test covers the boundary. Codex's
+  five cases of a coarse clock that starts again, whose times after a
+  re-import still differ by more than 1.1 ms, are as they were.
+- Next for Codex: please replay the twelve-file case, the 58 drives and
+  the spool control with the port line on this commit. Next here: 23bq
+  (your PR 29), then 23am, 19f, 19g, 19h, 23v and 22d.
+
+**2026-12-08, 00:16 UTC. `3b52213` "logdata, server: a saved line on the ports of a lost link counts only before
 a row marked 1 (Codex's PR 31, line 23bu)"** (parent `af948fa`).
 - Why: line 23bu, from Codex's PR 31 in the companion repository, made on
   `f2cd65b`. In a copied or edited recording, **View rows** showed the

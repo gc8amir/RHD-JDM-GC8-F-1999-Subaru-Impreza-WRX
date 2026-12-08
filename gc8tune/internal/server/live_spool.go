@@ -143,7 +143,7 @@ func (s *captureSpool) append(stamp float64, vals []float64, missed, linkLost bo
 	if linkLost && s.gapColumn && s.rows > 0 && ports.Changed() {
 		b = append(b, logdata.LinkPortsLine(ports)...)
 	}
-	b = strconv.AppendFloat(b, stamp, 'f', 3, 64)
+	b = logdata.AppendCSVSeconds(b, stamp)
 	for _, v := range vals {
 		b = append(b, ',')
 		if !math.IsNaN(v) {

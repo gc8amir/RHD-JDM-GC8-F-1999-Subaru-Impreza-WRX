@@ -158,6 +158,11 @@ func recordingFields(line []byte) ([]string, error) {
 	if err != nil || len(fields) < 2 || fields[0] != "Time (s)" {
 		return nil, errors.New("invalid recording channel header")
 	}
+	for _, h := range fields[1:] {
+		if rowTimeHeading(h) {
+			return nil, fmt.Errorf("normalized CSV metadata %q cannot be an original recording channel", rowTimeColumn)
+		}
+	}
 	return fields, nil
 }
 

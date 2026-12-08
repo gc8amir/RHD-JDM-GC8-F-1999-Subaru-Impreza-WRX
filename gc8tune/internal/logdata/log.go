@@ -80,6 +80,10 @@ type Log struct {
 	// the rows next to it. Nil where there is none.
 	TimeAssumed []bool
 
+	// Preserve an explicit normalized layout even if every flag is zero:
+	// a full-width log may need its separate allowance for clock metadata.
+	hasRowTimeColumn bool
+
 	// sourceRepeats records rows that shared their time with the preceding
 	// row before coarse clocks were spread for display.
 	sourceRepeats []bool

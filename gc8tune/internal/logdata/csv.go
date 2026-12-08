@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -184,6 +185,12 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 		for _, d := range []byte{',', ';', '\t'} {
 			f := headerFields(ln, d)
+			if len(f) >= 2 && slices.ContainsFunc(f, rowTimeHeading) {
+				// This normalized format identifies its own heading, even where
+				// most signals are blank on its first rows.
+				hdr, delim = i, d
+				break
+			}
 			if len(f) < 2 || numericShare(f, d) > 0.5 {
 				continue
 			}
@@ -203,7 +210,26 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 	heads := headerFields(lines[hdr], delim)
 	ncol := len(heads)
-	if ncol > MaxColumns {
+	rowTimeCol := -1
+	for c, h := range heads {
+		if rowTimeHeading(h) {
+			if !strings.EqualFold(strings.TrimSpace(h), rowTimeColumn) || rowTimeCol >= 0 {
+				return nil, fmt.Errorf("invalid or duplicate %q column in the CSV header", rowTimeColumn)
+			}
+			rowTimeCol = c
+		}
+	}
+	budgetColumns := ncol
+	var uncounted []string
+	if rowTimeCol >= 0 {
+		l.hasRowTimeColumn = true
+		// The generated display clock and fixed marker columns must not
+		// displace data rows or signals from a full-width original. Their
+		// arrays are separately bounded by maxRows.
+		uncounted = normalizedMetadata(heads)
+		budgetColumns = max(1, ncol-len(uncounted))
+	}
+	if budgetColumns > MaxColumns {
 		return nil, fmt.Errorf("the header has %d columns; this program reads logs with up to %d", ncol, MaxColumns)
 	}
 	first := hdr + 1
@@ -211,7 +237,9 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	// has one field per column. Any other line there (blank, a comment, a
 	// stray word) is left to the row loop below, which skips it.
 	var unitRow []string
-	if first < len(lines) {
+	// The row-provenance format writes units in the heading and has a
+	// required flag on the first data row, even when its readings are blank.
+	if rowTimeCol < 0 && first < len(lines) {
 		if g, ok := rowFields(lines[first], delim, ncol); ok && numericShare(g, delim) < 0.5 {
 			unitRow = g
 			first++
@@ -230,6 +258,9 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	knownInRow := 0
 	gcol, mcol, plainGapCol := -1, -1, -1
 	for c, h := range heads {
+		if c == rowTimeCol {
+			continue
+		}
 		heading := strings.TrimSpace(strings.Trim(strings.TrimSpace(h), `"`))
 		if gcol < 0 && strings.EqualFold(heading, GapColumn) {
 			// Not a channel: where the log has gaps (see WriteCSV).
@@ -282,6 +313,7 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 	}
 
 	cols := make([][]float64, ncol)
+	var savedTime []byte
 	var timeText []string // the time column as written, for clock times
 	skipped := 0
 	rows := 0
@@ -305,6 +337,9 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		}
 		f, ok := rowFields(ln, delim, ncol)
 		if !ok {
+			if rowTimeCol >= 0 {
+				return nil, fmt.Errorf("line %d has the wrong field count for %q", i+1, rowTimeColumn)
+			}
 			skipped++
 			pending = PortChange{}
 			continue
@@ -313,12 +348,33 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read", maxRows))
 			break
 		}
-		if (rows+1)*ncol > maxCells {
-			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read: with %d columns the file holds more values than this program keeps from one log (%d). What happened after that is not in any analysis; split the file to use the rest", rows, ncol, maxCells))
+		if (rows+1)*budgetColumns > maxCells {
+			// The note counts the columns the limit counts, and names the
+			// ones it leaves out.
+			counted := fmt.Sprintf("%d columns", ncol)
+			if len(uncounted) > 0 {
+				counted = fmt.Sprintf("%d columns besides these %d: %q", budgetColumns, len(uncounted), uncounted[0])
+				for _, name := range uncounted[1:] {
+					counted += fmt.Sprintf(", %q", name)
+				}
+				counted += ","
+			}
+			l.Warnings = append(l.Warnings, fmt.Sprintf("only the first %d rows were read: with %s the file holds more values than this program keeps from one log (%d). What happened after that is not in any analysis; split the file to use the rest", rows, counted, maxCells))
 			break
 		}
+		if rowTimeCol >= 0 {
+			flag := strings.TrimSpace(f[rowTimeCol])
+			switch flag {
+			case "0", "1", "2":
+				savedTime = append(savedTime, flag[0]-'0')
+			default:
+				return nil, fmt.Errorf("line %d: %q must contain 0, 1 or 2", i+1, rowTimeColumn)
+			}
+		}
 		for c := 0; c < ncol; c++ {
-			cols[c] = append(cols[c], parseNumber(f[c], delim))
+			if c != rowTimeCol {
+				cols[c] = append(cols[c], parseNumber(f[c], delim))
+			}
 		}
 		if tcol >= 0 {
 			timeText = append(timeText, f[tcol])
@@ -370,7 +426,37 @@ func ParseCSV(name string, data []byte, opt Options) (*Log, error) {
 		l.Warnings = append(l.Warnings, fmt.Sprintf("The clock exclusion list names %d of the %d data rows of this file, where its clock is disturbed (%s, counted under the heading). They are kept and shown. They keep no time of their own and lie in a pause each, as does the row after each stretch, so no rate of change is worked out across them and nothing that needs time as evidence is drawn from them", held, rows, clockStretches(e.spans)))
 	}
 
+	for i, flag := range savedTime {
+		if flag == 2 {
+			if excluded == nil {
+				excluded = make([]bool, rows)
+			}
+			excluded[i] = true
+		}
+	}
 	l.Time, l.Gap = buildTime(l, tcol, cols, timeText, units, rows, excluded)
+	marked, held := 0, 0
+	for i, flag := range savedTime {
+		if flag != 0 {
+			if l.TimeAssumed == nil {
+				l.TimeAssumed = make([]bool, rows)
+			}
+			l.TimeAssumed[i] = true
+			marked++
+			if flag == 2 {
+				held++
+			}
+		}
+	}
+	if marked > 0 {
+		// Without this the rows would lie in pauses, or count as assumed,
+		// with nothing in the notes to say why.
+		note := fmt.Sprintf("The column %q marks %d of the %d rows of this file as rows whose time is an assumption: the time the file shows for them was not read from a clock", rowTimeColumn, marked, rows)
+		if held > 0 {
+			note += fmt.Sprintf(". %d of them are held: each is shown at the time of the last row before it that has one (at the start of the log where none has) and lies in a pause, and so does the row after each stretch of them", held)
+		}
+		l.Warnings = append(l.Warnings, note)
+	}
 	timeText = nil
 	// A marked row starts a new interpolation segment. Keep the reason
 	// separately so exporting a missed scan cannot turn it into a lost link.
@@ -2082,11 +2168,56 @@ const MissedScanColumn = "Scan missed before this row"
 // A clock restart may coincide with a missed scan or a link loss.
 const BoundaryColumn = "Gap before this row"
 
+// rowTimeColumn is optional metadata in normalized CSVs. 0 adds no
+// restriction, 1 marks an assumed display time, and 2 marks an assumed row
+// held at a clock boundary. A 2 uses the same reconstruction as a held
+// original row, so repeated display times never become a coarse clock.
+const rowTimeColumn = "Row time provenance"
+
+func rowTimeHeading(h string) bool {
+	if end := strings.IndexAny(h, "(["); end >= 0 {
+		h = h[:end]
+	}
+	return strings.EqualFold(strings.TrimSpace(h), rowTimeColumn)
+}
+
+// A full-width input can acquire a display clock and boundary metadata on
+// export. Allow one of each metadata column in addition to the signal limit.
+// normalizedMetadata names those of them the heading has, in this order.
+func normalizedMetadata(heads []string) []string {
+	var found []string
+	for _, name := range []string{"Time (s)", rowTimeColumn, BoundaryColumn, GapColumn, MissedScanColumn} {
+		if slices.ContainsFunc(heads, func(h string) bool { return strings.EqualFold(strings.TrimSpace(h), name) }) {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+// AppendCSVSeconds appends an elapsed time with at least three decimal places
+// and enough precision to read back the same float64 from that field.
+func AppendCSVSeconds(dst []byte, seconds float64) []byte {
+	start := len(dst)
+	dst = strconv.AppendFloat(dst, seconds, 'f', -1, 64)
+	point := bytes.IndexByte(dst[start:], '.')
+	if point < 0 {
+		return strconv.AppendFloat(dst[:start], seconds, 'f', 3, 64)
+	}
+	if digits := len(dst) - start - point - 1; digits < 3 {
+		return append(dst, "000"[digits:]...)
+	}
+	return dst
+}
+
 // WriteCSV writes a log in this tool's own CSV layout: a "Time (s)" column
 // followed by one column per channel and any saved scan or link markers.
 // Before a row of LinkLosses with a PortChanges entry goes the line that
 // says on which ports that link was lost and came back (LinkPortsLine).
 func WriteCSV(w io.Writer, l *Log) error {
+	if l.TimeAssumed != nil && len(l.TimeAssumed) != len(l.Time) {
+		return errors.New("row time provenance does not match the number of timestamps")
+	}
+	saveTime := l.hasRowTimeColumn || slices.Contains(l.TimeAssumed, true)
 	bw := bufio.NewWriter(w)
 	otherGaps := false
 	for i := 1; i < len(l.Gap) && i < len(l.Time); i++ {
@@ -2095,8 +2226,9 @@ func WriteCSV(w io.Writer, l *Log) error {
 			break
 		}
 	}
-	chans := writeCSVHeading(bw, l, l.LinkLosses != nil, otherGaps, "") // normalized exports may have different signal columns
+	chans := writeCSVHeading(bw, l, l.LinkLosses != nil, otherGaps, saveTime, "") // normalized exports may have different signal columns
 	var stamp float64
+	var timeField []byte
 	for i := range l.Time {
 		if c := l.PortChanges[i]; l.LinkLosses[i] && c.Changed() {
 			bw.WriteString(LinkPortsLine(c))
@@ -2104,11 +2236,20 @@ func WriteCSV(w io.Writer, l *Log) error {
 		if l.sourceRepeats == nil || !l.sourceRepeats[i] {
 			stamp = l.Time[i]
 		}
-		bw.WriteString(strconv.FormatFloat(stamp, 'f', 3, 64))
+		timeField = AppendCSVSeconds(timeField[:0], stamp)
+		bw.Write(timeField)
 		for _, c := range chans {
 			bw.WriteByte(',')
 			if v := c.Data[i]; !math.IsNaN(v) {
 				bw.WriteString(strconv.FormatFloat(v, 'f', -1, 64))
+			}
+		}
+		if saveTime {
+			assumed := l.TimeAssumed != nil && l.TimeAssumed[i]
+			if assumed && i < len(l.Gap) && l.Gap[i] && (i == 0 || l.Time[i] == l.Time[i-1]) {
+				bw.WriteString(",2")
+			} else {
+				writeCSVFlag(bw, assumed)
 			}
 		}
 		if otherGaps {
@@ -2150,13 +2291,13 @@ func WriteCSVHeading(w io.Writer, l *Log, gaps bool) error {
 			return err
 		}
 	}
-	writeCSVHeading(bw, l, gaps, false, comment)
+	writeCSVHeading(bw, l, gaps, false, false, comment)
 	return bw.Flush()
 }
 
 // writeCSVHeading writes the marker lines and the heading, and returns the
 // channels that have a column, in the order of their columns.
-func writeCSVHeading(bw *bufio.Writer, l *Log, gaps, otherGaps bool, driveComment string) []*Channel {
+func writeCSVHeading(bw *bufio.Writer, l *Log, gaps, otherGaps, saveTime bool, driveComment string) []*Channel {
 	if l.TimeEstimated {
 		bw.WriteString(estimatedTimeMarker + "\r\n")
 	}
@@ -2173,6 +2314,10 @@ func writeCSVHeading(bw *bufio.Writer, l *Log, gaps, otherGaps bool, driveCommen
 		chans = append(chans, c)
 		bw.WriteByte(',')
 		bw.WriteString(csvField(headerFor(c)))
+	}
+	if saveTime {
+		bw.WriteByte(',')
+		bw.WriteString(rowTimeColumn)
 	}
 	if otherGaps {
 		bw.WriteByte(',')

@@ -45,12 +45,13 @@ func TestDiskRecordingMatchesCanonicalCSV(t *testing.T) {
 	r := spoolForTest(t, root, start, params)
 	memory := &recording{start: start, params: params, cols: make([][]float64, len(params))}
 	vals := make([]float64, len(params))
-	for i := 0; i < 4; i++ {
+	// Consecutive accepted scans just below, at and just above half a second.
+	for i, micros := range []time.Duration{0, 499800, 999800, 1500000} {
 		for j := range vals {
 			vals[j] = float64(i*j) / 3
 		}
 		vals[0] = math.NaN()
-		at := start.Add(time.Duration(i) * 123456 * time.Microsecond)
+		at := start.Add(micros * time.Microsecond)
 		r.addScan(at, vals)
 		memory.addScan(at, vals)
 	}
@@ -66,6 +67,9 @@ func TestDiskRecordingMatchesCanonicalCSV(t *testing.T) {
 	e, saved, note, err := sv.endRecording(r)
 	if err != nil || e == nil || saved == "" || note != "" {
 		t.Fatalf("end: %v %q %q %v", e, saved, note, err)
+	}
+	if !slices.Equal(e.Log.Time, memory.t) {
+		t.Fatalf("reopened drive times %v, want captured times %v", e.Log.Time, memory.t)
 	}
 	actual, err = os.ReadFile(saved)
 	if err != nil || !bytes.Equal(actual, want) || e.Log.SourceSHA != fmt.Sprintf("%x", sha256.Sum256(actual)) {
