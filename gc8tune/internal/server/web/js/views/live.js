@@ -54,6 +54,48 @@ function show(p, v) {
   return v.toFixed(2);
 }
 
+// ---- the wideband controller on a port of its own (wideband.go) ----
+
+// newerWideband is the later of two statuses of the wideband controller: the
+// one with the larger seq, which the program counts up with every change. A
+// status of the link worked out before a change of the controller can
+// arrive after the controller's own status for that change; the older one
+// is not shown. A status that is absent changes nothing.
+export function newerWideband(held, got) {
+  if (!got || typeof got !== 'object') return held || null;
+  if (!held || got.seq > held.seq) return got;
+  return held;
+}
+
+// portKey is what two names of one serial port have in common, as the
+// program compares them (portKey in wideband_port.go): the name without the
+// \\.\ that Windows may put in front of it, in capitals.
+function portKey(name) {
+  return String(name || '').trim().replace(/^\\\\\.\\/, '').toUpperCase();
+}
+
+// The states of the controller as the tile names them: the program's own
+// names (wideband.go), with a capital letter.
+const WB_WORDS = {
+  starting: 'Starting',
+  reading: 'Reading',
+  'no valid line': 'No valid line',
+  quiet: 'Quiet',
+  lost: 'Lost',
+  stopped: 'Stopped',
+};
+const WB_ICONS = { reading: 'ok', 'no valid line': 'warn', quiet: 'warn', lost: 'warn' };
+
+// wbValue writes a value of the controller as the shortest number that reads
+// back as it, with at least as many decimals as the ends of its range have
+// in AEM's manual: 0.55 to 2.00 lambda, 8.0 to 20.0 AFR.
+function wbValue(v, unit) {
+  const least = unit === 'afr' ? 1 : 2;
+  const s = String(v);
+  const dot = s.indexOf('.');
+  return dot >= 0 && s.length - dot - 1 >= least ? s : v.toFixed(least);
+}
+
 export default {
   id: 'live',
   title: 'Live',
@@ -62,9 +104,29 @@ export default {
     const mem = app.memory.live || (app.memory.live = { port: '', unverified: false, reconnect: true, params: null, codes: null, find: null });
     if (mem.reconnect === undefined) mem.reconnect = true;
     mem.profile ??= mem.params?.length ? 'selected' : 'standard';
+    // The port and the unit chosen for the wideband controller on this page.
+    mem.wbPort ??= '';
+    mem.wbUnit ??= '';
     const page = h('div', { class: 'page' });
     host.append(page);
     const connectCard = h('div', { class: 'card' });
+    const wbCard = h('div', { class: 'card' });
+    const wbTileHost = h('div');
+    // wbAge is the line of the tile that says how long ago the value was
+    // taken; a timer paints it again twice a second, as the age of the last
+    // scan is painted.
+    let wbAge = null;
+    let wbAgeTimer = null;
+    // wbBusy is 'start' or 'stop' while that request is under way.
+    let wbBusy = '';
+    // wbDrawnFor is what the controls of the controller's card were drawn
+    // for: a status of the controller that changes none of it only paints
+    // the tile.
+    let wbDrawnFor = null;
+    // wbListedFor is what the tuner's list of ports was last brought up to
+    // date with in the status of the controller (listFor; see
+    // followController). It is set when the screen is opened.
+    let wbListedFor = '';
     const scanAge = h('p', { id: 'live-scan-age', class: 'small' });
     const tilesHost = h('div');
     const recordCard = h('div', { class: 'card' });
@@ -150,6 +212,15 @@ export default {
         channelDefinitions = r.params || [];
         settingsNote = r.note || '';
         lastNote = '';
+        // The wideband controller last started: its port and unit fill in
+        // the choice for it where none was made on this page, the port only
+        // where this list offers it to the controller. It is not started by
+        // itself.
+        const wbKept = r.wideband;
+        if (wbKept) {
+          if (!mem.wbPort && typeof wbKept.port === 'string' && wbChoices().some((p) => p.name === wbKept.port)) mem.wbPort = wbKept.port;
+          if (!mem.wbUnit && (wbKept.unit === 'lambda' || wbKept.unit === 'afr')) mem.wbUnit = wbKept.unit;
+        }
         if (kept) {
           const real = ports.filter((p) => !p.sim);
           if (r.last && real.some((p) => p.name === r.last)) { mem.port = r.last; lastNote = r.lastNote || ''; mem.unconfirmed = null; }
@@ -161,8 +232,11 @@ export default {
           // Bluetooth device where Windows says which device a port
           // belongs to. When that device has no port listed, the program
           // says so and no port is chosen. Otherwise the one outgoing
-          // Bluetooth port comes next, then the one port there is.
-          const real = ports.filter((p) => !p.sim);
+          // Bluetooth port comes next, then the one port there is. A port
+          // a wideband controller holds, by this list or by the latest
+          // status of the controller, does not count: it is never chosen
+          // for the tuner.
+          const real = ports.filter((p) => !p.sim && !p.wideband && !heldByController(p.name));
           const outgoing = real.filter((p) => p.bluetooth === 'outgoing');
           const w = r.withheld;
           mem.unconfirmed = null;
@@ -172,7 +246,10 @@ export default {
             if (w && w.port && w.device) mem.unconfirmed = { port: w.port, device: w.device, remembered: true };
           }
           else if (outgoing.length === 1) mem.port = outgoing[0].name;
-          else mem.port = real.length === 1 ? real[0].name : (real.length ? '' : (ports[0] ? ports[0].name : ''));
+          else {
+            const sim = ports.find((p) => p.sim);
+            mem.port = real.length === 1 ? real[0].name : (real.length || !sim ? '' : sim.name);
+          }
         }
         mem.portDevice = deviceOf(mem.port);
       } catch (e) {
@@ -180,6 +257,7 @@ export default {
         app.toast('danger', e.message);
       }
       drawConnect();
+      drawWideband();
     }
 
     // choosePort is a port chosen by hand. The Bluetooth device the list
@@ -322,6 +400,7 @@ export default {
       portsSeq++;
       mem.find = null;
       drawConnect();
+      drawWideband();
       const r = await app.run(() => api.post('/api/live/find'));
       finding = false;
       if (dead) return;
@@ -341,11 +420,35 @@ export default {
       return p.name + (p.detail ? ' — ' + p.detail : '') + side;
     }
 
+    // wbNow is the latest status of the wideband controller the page has
+    // (app.js keeps it with newerWideband); null before one was started.
+    const wbNow = () => app.wideband || null;
+    const wbStarted = (w) => !!w && w.state !== 'stopped';
+    // heldByController says whether port is the one a wideband controller
+    // that is started holds, by the latest status of the controller.
+    function heldByController(port) {
+      const w = wbNow();
+      return wbStarted(w) && !!port && portKey(port) === portKey(w.port);
+    }
+    // linkUp says whether the link to the ECU holds its port or wants it:
+    // connecting, up or being brought back.
+    const linkUp = (s) => ['connecting', 'on', 'silent', 'reconnecting'].includes(s.state);
+    // linkPortKey is the port of the link to the ECU while that link holds
+    // it or wants it; '' otherwise. The controller is not started there.
+    const linkPortKey = (s) => (linkUp(s) ? portKey(s.port) : '');
+    // wbChoices is what the controller is offered: every port listed but
+    // the simulated car and the port of the link to the ECU while that
+    // link holds or wants it.
+    const wbChoices = () => {
+      const link = linkPortKey(st());
+      return ports.filter((p) => !p.sim && portKey(p.name) !== link);
+    };
+
     function findResult() {
       const r = mem.find;
       if (finding) {
         return h('div', { class: 'notice info', style: { marginTop: '10px' } }, icon('info'),
-          h('div', { text: 'Asking every serial port to identify the ECU, all at the same time. A Bluetooth port whose device is out of reach can take up to 20 s to answer.' }));
+          h('div', { text: 'Asking every serial port the wideband controller does not hold to identify the ECU, all at the same time. A Bluetooth port whose device is out of reach can take up to 20 s to answer.' }));
       }
       // The result says which port it chose, and the Bluetooth device the
       // ECU answered through there: it is shown while that port is the one
@@ -387,7 +490,12 @@ export default {
       if (on && ageTimer === null && !dead) ageTimer = setInterval(paintScanAge, 500);
       if (!on && ageTimer !== null) { clearInterval(ageTimer); ageTimer = null; }
       clear(connectCard);
-      const displayPort = up ? s.port : mem.port;
+      // The port a wideband controller that is started holds is not the
+      // tuner's: where it is the port chosen, no port is shown as chosen,
+      // and Connect cannot be chosen.
+      const controller = wbStarted(wbNow()) ? wbNow().port : '';
+      const heldChoice = !up && heldByController(mem.port);
+      const displayPort = up ? s.port : heldChoice ? '' : mem.port;
       const named = selectedName(mem.profile);
       const isNamed = mem.profile.startsWith('named:');
       const selectedSim = ports.some((p) => p.name === displayPort && p.sim);
@@ -396,7 +504,12 @@ export default {
       const simBlocked = ownTune && ports.some((p) => p.name === displayPort && p.sim);
       const select = h('select', { 'aria-label': 'Serial port', disabled: up || finding, on: { change: (e) => choosePort(e.target.value) } },
         h('option', { value: '', text: 'Choose a port…', selected: !displayPort }),
-        ports.map((p) => h('option', { value: p.name, text: portLabel(p), title: p.device ? 'Bluetooth device ' + p.device : null, selected: p.name === displayPort })));
+        ports.map((p) => {
+          const held = !p.sim && heldByController(p.name);
+          return h('option', { value: p.name, text: portLabel(p) + (held ? ' (port of the wideband controller)' : ''),
+            title: held ? 'The wideband controller is started on this port, so it is not chosen for the tuner.' : p.device ? 'Bluetooth device ' + p.device : null,
+            disabled: held, selected: p.name === displayPort && !held });
+        }));
       const dot = h('span', { class: 'dot ' + (s.state === 'on' ? 'on' : s.state === 'off' ? '' : 'wait') });
       const label = { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', silent: 'Connected, but the ECU is not answering', reconnecting: 'Link lost, reconnecting by itself…' }[s.state] || s.state;
       add(connectCard, [
@@ -411,10 +524,12 @@ export default {
               namedProfiles.map((p) => h('option', { value: namedValue(p), selected: mem.profile === namedValue(p),
                 text: `${p.name} (ROM ${p.romId}, SSM ${p.ssmId})` })))) : null,
           h('button', { class: 'quiet small', text: 'Look again', disabled: up || finding, title: 'List the serial ports again', on: { click: () => loadPorts() } }),
-          h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding, title: 'Ask every serial port to identify the ECU, and choose the one that answers. Nothing else is sent.', on: { click: findTuner } }),
+          h('button', { class: 'quiet small', text: finding ? 'Looking…' : 'Find the tuner', disabled: up || finding,
+            title: 'Ask every serial port the wideband controller does not hold to identify the ECU, and choose the one that answers. Nothing else is sent.' + (controller ? ` ${controller}, the port of the wideband controller, is skipped: it is not opened.` : ''),
+            on: { click: findTuner } }),
           up ? h('button', { text: s.state === 'reconnecting' ? 'Disconnect (stop trying)' : 'Disconnect', on: { click: disconnect } }) : [
-            h('button', { disabled: busy || finding || !mem.port || namedBlocked, text: 'Connect', title: 'Monitor without starting a recording.', on: { click: () => connect() } }),
-            h('button', { class: 'primary', disabled: busy || finding || !mem.port || simBlocked || namedBlocked, text: 'Connect and record',
+            h('button', { disabled: busy || finding || !displayPort || namedBlocked, text: 'Connect', title: 'Monitor without starting a recording.', on: { click: () => connect() } }),
+            h('button', { class: 'primary', disabled: busy || finding || !displayPort || simBlocked || namedBlocked, text: 'Connect and record',
               title: simBlocked ? 'Simulated recordings are disabled while your own tune is open.' : 'Start recording the selected channels as soon as the ECU is identified.',
               on: { click: () => connect(mem.profile, { record: true }) } })]),
         h('div', { class: 'row', style: { marginTop: '6px' } },
@@ -434,7 +549,9 @@ export default {
           text: 'The simulated car supports this test. For a parked physical check, start gc8tune with -continuous-port followed by the exact port name. Choose channels that fit in one request.' }) : null,
         (up ? s.profile : mem.profile) === 'all-supported' ? h('p', { class: 'small muted',
           text: 'Includes every standard channel this app defines and the ECU advertised when the link started. Tuning analyses still require verified measurements.' }) : null,
-        !up && lastNote ? h('div', { class: 'notice', role: 'status', style: { marginTop: '10px' } }, icon('info'), h('div', { text: lastNote })) : null,
+        !up && lastNote && !heldChoice ? h('div', { class: 'notice', role: 'status', style: { marginTop: '10px' } }, icon('info'), h('div', { text: lastNote })) : null,
+        heldChoice ? h('div', { class: 'notice', role: 'status', style: { marginTop: '10px' } }, icon('info'),
+          h('div', { text: `${mem.port} is the port of the wideband controller, which is started on it, so it is not chosen for the tuner.` })) : null,
         settingsNote ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', { text: settingsNote })) : null,
         up ? null : findResult(),
         s.error ? h('div', { class: 'notice', style: { marginTop: '10px' } }, icon('warn'), h('div', null, h('div', { text: s.error }), s.state === 'reconnecting' ? h('div', { class: 'small', style: { marginTop: '4px' }, text: retryText(s) }) : null)) : null,
@@ -442,7 +559,7 @@ export default {
         s.omitted?.length ? h('div', { class: 'notice', role: 'status' }, icon('warn'), h('div', null,
           h('strong', { text: 'Requested channels omitted' }),
           h('ul', null, s.omitted.map((p) => h('li', { text: p.name + ' — ' + p.reason }))),
-          !up ? h('button', { class: 'quiet small', disabled: busy || finding || !mem.port,
+          !up ? h('button', { class: 'quiet small', disabled: busy || finding || !displayPort,
             text: 'Connect using standard channels', on: { click: () => { mem.params = null; connect('standard', { forget: true }); } } }) : null)) : null,
         lastRecording(s),
         on ? h('dl', { class: 'kv small' },
@@ -457,7 +574,7 @@ export default {
           h('summary', null, h('b', { text: 'Connecting through the projectLAMBDA Bluetooth tuner' })),
           h('ol', { class: 'steps small' },
             h('li', { text: 'Plug the tuner into the car\'s diagnostic connector, switch the ignition on, and pair the tuner in the Windows Bluetooth settings.' }),
-            h('li', { text: 'Windows creates two COM ports for it. Use the one listed as "Outgoing" (Bluetooth settings → More Bluetooth settings → COM Ports), or press "Find the tuner": it asks every port to identify the ECU and chooses the one that answers. The port that answered is remembered for next time.' }),
+            h('li', { text: 'Windows creates two COM ports for it. Use the one listed as "Outgoing" (Bluetooth settings → More Bluetooth settings → COM Ports), or press "Find the tuner": it asks every port the wideband controller does not hold to identify the ECU and chooses the one that answers. The port that answered is remembered for next time.' }),
             h('li', { text: 'Close projectLAMBDA first. Only one program can hold the port at a time; flashing and live tuning stay in projectLAMBDA.' }),
             h('li', { text: 'Choose the port above and connect.' })),
           h('p', { class: 'small muted', text: 'This program only reads. It sends two kinds of request to the ECU: "identify yourself" and "read these memory addresses", at 4800 baud, in the diagnostic protocol the vendor says its tuner passes through. It has no code that writes to the ECU, clears codes or flashes. With "Try continuous reads" on, the read request asks the ECU to repeat its answer, and a serial break, a signal on the line that carries no data, ends that. The link has been tested against a simulated ECU; with the real tuner it is untested until you try it.' }),
@@ -615,31 +732,200 @@ export default {
         h('p', { class: 'small muted', style: { marginTop: '6px' }, text: 'The meanings are this program\'s own wording for the usual two-digit Subaru codes of this generation and may not match the vendor\'s list word for word; check anything unexpected in projectLAMBDA. Clearing codes resets what the ECU has learned and is a write, so it stays in projectLAMBDA.' })]);
     }
 
+    // ---- the wideband controller on a port of its own ----
+
+    // controlsFor is what the controls of the controller's card, and the
+    // tuner's list of ports as the page draws it, depend on in its status:
+    // whether it is started, and on which port and unit; once it is
+    // stopped, whether it still holds its port (closing).
+    const controlsFor = (w) => (wbStarted(w) ? JSON.stringify([w.port, w.unit]) : w && w.closing ? 'closing' : '');
+    // listFor is what the ports the program lists for the tuner, and the
+    // note it gives on them, depend on in the status of the controller:
+    // whether it is started, stopped and still holding its port (closing),
+    // or stopped and no longer holding it, and on which port; '' while
+    // the page has no status of a controller.
+    const listFor = (w) => (w ? (wbStarted(w) ? 'started ' : w.closing ? 'closing ' : 'stopped ') + portKey(w.port) : '');
+
+    // drawWideband draws the card of the wideband controller: the choice of
+    // its port and of the unit it is set to send, Start and Stop, and the
+    // tile with its reading.
+    function drawWideband() {
+      const w = wbNow();
+      const started = wbStarted(w);
+      wbDrawnFor = controlsFor(w);
+      clear(wbCard);
+      const choices = wbChoices();
+      const port = started ? w.port : choices.some((p) => p.name === mem.wbPort) ? mem.wbPort : '';
+      const unit = started ? w.unit : mem.wbUnit;
+      const unitSet = unit === 'lambda' || unit === 'afr';
+      // The port of a controller that is started stays in the list, also
+      // while the list of ports does not have it.
+      const listed = started && !choices.some((p) => p.name === port) ? [{ name: port }, ...choices] : choices;
+      const portSelect = h('select', { 'aria-label': 'Port of the wideband controller', disabled: started || !!wbBusy,
+        on: { change: (e) => { mem.wbPort = e.target.value; drawWideband(); } } },
+        h('option', { value: '', text: 'Choose its port…', selected: !port }),
+        listed.map((p) => h('option', { value: p.name, text: portLabel(p), selected: p.name === port })));
+      const unitSelect = h('select', { 'aria-label': 'What the controller is set to send', disabled: started || !!wbBusy,
+        on: { change: (e) => { mem.wbUnit = e.target.value; drawWideband(); } } },
+        h('option', { value: '', text: 'It sends…', selected: !unitSet }),
+        h('option', { value: 'lambda', text: 'lambda', selected: unit === 'lambda' }),
+        h('option', { value: 'afr', text: 'AFR', selected: unit === 'afr' }));
+      add(wbCard, [
+        h('div', { class: 'row' }, h('h2', { text: 'Wideband controller (AEM 30-0310, serial)' })),
+        h('div', { class: 'row', style: { marginTop: '10px' } }, portSelect, unitSelect,
+          h('button', { text: wbBusy === 'start' ? 'Starting…' : 'Start', disabled: started || !!wbBusy || finding || !port || !unitSet,
+            title: 'Open the port and read what the controller sends. Nothing is sent to it.', on: { click: () => startController(port, unit) } }),
+          h('button', { text: wbBusy === 'stop' ? 'Stopping…' : 'Stop', disabled: !started || !!wbBusy,
+            title: 'Stop reading the controller and close its port.', on: { click: stopController } })),
+        h('p', { class: 'small muted', style: { marginTop: '6px' },
+          text: 'The unit must match how the controller is set: a value in the other unit is rejected, not converted. The program only reads this port: it sends nothing to it.' }),
+        wbTileHost]);
+      paintWideband();
+    }
+
+    // paintWideband paints the tile of the controller from its latest
+    // status. Everything the program says in it is shown as text.
+    function paintWideband() {
+      const w = wbNow();
+      clear(wbTileHost);
+      wbAge = null;
+      if (!w) { ageOfWideband(false); return; }
+      const has = typeof w.value === 'number' && Number.isFinite(w.value);
+      const afr = w.unit === 'afr';
+      const count = (n) => (Number(n) || 0).toLocaleString('en-US');
+      wbAge = h('div', { class: 'small muted' });
+      add(wbTileHost, [
+        h('div', { class: 'tile wb-tile' },
+          h('div', { class: 'lab' }, h('span', { class: 'status' }, icon(WB_ICONS[w.state] || 'info'),
+            h('span', { text: WB_WORDS[w.state] || String(w.state || '') })), h('span', { text: ' · ' + (w.port || '') })),
+          h('div', { class: 'val num' }, h('span', { text: has ? wbValue(w.value, w.unit) : '–' }), h('span', { class: 'u', text: afr ? 'AFR' : 'lambda' })),
+          has && afr && Number.isFinite(w.lambda) ? h('div', { class: 'small num', text: `λ ${w.lambda.toFixed(3)} at 14.65` }) : null,
+          has && w.atEnd ? h('div', { class: 'small status' }, icon('warn'),
+            h('span', { text: 'The value is at the end of its range: the controller may not be reading.' })) : null,
+          wbAge,
+          h('div', { class: 'small muted', text: `Lines taken: ${count(w.accepted)}. Lines rejected: ${count(w.rejected)}.` }),
+          w.rejected > 0 ? h('div', { class: 'small muted' }, h('span', { text: 'Last line rejected: ' }),
+            w.lastRejected ? h('code', { text: w.lastRejected }) : h('span', { text: 'empty, or only control characters' })) : null,
+          w.note ? h('div', { class: 'small wb-note', text: w.note }) : null,
+          // A controller that was stopped and still holds its port; not one
+          // that is started, whatever its status says.
+          controlsFor(w) === 'closing' ? h('div', { class: 'small wb-note', text: `${w.port || ''} is still being opened or closed. Until that has ended, it is not opened for the ECU, and the controller is not started on it again.` }) : null),
+        h('p', { class: 'small muted', style: { marginTop: '6px' },
+          text: 'The controller\'s own reading. This version shows it only: it is not recorded, and it counts as measured lambda nowhere.' })]);
+      paintWidebandAge();
+      ageOfWideband(has);
+    }
+
+    // paintWidebandAge says how long ago the value shown was taken, by the
+    // time the program gave it, painted as the age of the last scan is.
+    function paintWidebandAge() {
+      if (!wbAge) return;
+      const w = wbNow();
+      const at = w && typeof w.at === 'string' ? Date.parse(w.at) : NaN;
+      let text = 'No value taken yet';
+      if (Number.isFinite(at)) {
+        const seconds = Math.floor(Math.max(0, Date.now() - at) / 1000);
+        text = `Value taken ${seconds === 0 ? 'less than 1 s' : fmtDuration(seconds)} ago`;
+      }
+      if (wbAge.textContent !== text) wbAge.textContent = text;
+    }
+
+    // ageOfWideband keeps the age of the value ticking while one is shown.
+    function ageOfWideband(on) {
+      if (on && wbAgeTimer === null && !dead) wbAgeTimer = setInterval(paintWidebandAge, 500);
+      if (!on && wbAgeTimer !== null) { clearInterval(wbAgeTimer); wbAgeTimer = null; }
+    }
+
+    // controllerChanged follows a newer status of the controller, in its own
+    // event or in the answer to Start or Stop. Where it was started or
+    // stopped, is started on another port or unit, or has let go of its
+    // port since it was stopped, the card is drawn again, and so is the
+    // tuner's port list while the link is off; otherwise only the tile is
+    // painted. Whether the ports are listed again is decided apart from
+    // that, as for a status that comes another way (followController).
+    function controllerChanged(redraw = false) {
+      if (redraw || controlsFor(wbNow()) !== wbDrawnFor) {
+        if (!linkUp(st())) drawConnect();
+        drawWideband();
+      } else {
+        paintWideband();
+      }
+      followController();
+    }
+
+    // followController lists the ports again, as "Look again" lists them,
+    // where the status of the controller the page has now differs from the
+    // one the list was last brought up to date with (listFor), in whichever
+    // way that status came: in the controller's own event, in the answer to
+    // Start or Stop, in a status of the link (the first one of a stream
+    // opened again among them), or in a state asked for (setState). Not
+    // where all it says is that a controller was started since, when none
+    // was started before: the page marks that port itself. So the ports are
+    // listed again once a controller that was started is stopped, and again
+    // once one that was stopped lets go of its port (its status no longer
+    // says closing): a note that it held the tuner's port goes, and the
+    // list can choose that port again. A status that changes none of this
+    // (a reading, a Start that was refused) does not list them.
+    function followController() {
+      const was = wbListedFor;
+      const now = listFor(wbNow());
+      wbListedFor = now;
+      if (now !== was && !(wbStarted(wbNow()) && !was.startsWith('started '))) loadPorts();
+    }
+
+    async function startController(port, unit) {
+      wbBusy = 'start';
+      drawWideband();
+      const r = await app.run(() => api.post('/api/live/wideband/start', { port, unit }));
+      wbBusy = '';
+      if (dead) return;
+      if (r) app.wideband = newerWideband(app.wideband, r.wideband);
+      controllerChanged(true);
+    }
+
+    async function stopController() {
+      wbBusy = 'stop';
+      drawWideband();
+      const r = await app.run(() => api.post('/api/live/wideband/stop'));
+      wbBusy = '';
+      if (dead) return;
+      if (r) app.wideband = newerWideband(app.wideband, r.wideband);
+      controllerChanged(true);
+    }
+
     function drawAll() {
       drawConnect();
+      drawWideband();
       drawTiles();
       drawRecord();
       drawCodes();
     }
 
-    add(page, [connectCard, tilesHost, recordCard, savedHistory.panel, codesCard]);
+    add(page, [connectCard, wbCard, tilesHost, recordCard, savedHistory.panel, codesCard]);
+    // The ports are listed now, with the status of the controller the page
+    // has (see followController).
+    wbListedFor = listFor(wbNow());
     drawAll();
     loadPorts();
     loadNamedProfiles();
 
     const off = app.onLive((kind) => {
       if (kind === 'sample') paintTiles();
+      else if (kind === 'wideband') controllerChanged();
       else {
         if (st().state === 'off') mem.codes = null;
         updateSavedHistory();
         drawAll();
+        // A status of the link carries the status of the controller.
+        followController();
       }
     });
 
     return {
-      update() { updateSavedHistory(); if (st().state === 'off') drawConnect(); drawRecord(); },
+      // A state asked for (setState) carries the status of the controller.
+      update() { updateSavedHistory(); if (st().state === 'off') drawConnect(); drawWideband(); drawRecord(); followController(); },
       retheme() { paintTiles(); },
-      destroy() { dead = true; clearInterval(ageTimer); off(); savedHistory.destroy(); },
+      destroy() { dead = true; clearInterval(ageTimer); clearInterval(wbAgeTimer); off(); savedHistory.destroy(); },
     };
   },
 };

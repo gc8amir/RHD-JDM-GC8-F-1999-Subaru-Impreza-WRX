@@ -332,6 +332,11 @@ table.heat td.held { outline: 1px dashed var(--warning); outline-offset: -3px; c
 .tile .val .u { font-size: 13px; font-weight: 400; color: var(--text-2); margin-left: 4px; }
 .tile canvas { display: block; width: 100%; height: 28px; margin-top: 4px; }
 .tile.alert { border-color: var(--warning); }
+.wb-tile { max-width: 440px; margin-top: 10px; display: grid; gap: 2px; }
+.wb-tile .val { font-size: 34px; }
+.wb-tile .status { font-size: 12.5px; }
+.wb-tile code { overflow-wrap: anywhere; white-space: pre-wrap; }
+.wb-tile .wb-note { margin-top: 4px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--axis); }
 .dot.on { background: var(--good); }
 .dot.wait { background: var(--warning); }

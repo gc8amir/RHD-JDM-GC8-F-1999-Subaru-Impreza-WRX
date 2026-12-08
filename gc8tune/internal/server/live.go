@@ -73,7 +73,21 @@ type portInfo struct {
 	// where the records of the port could not be read: a port without a
 	// Bluetooth mark may then be any.
 	Known bool `json:"known,omitempty"`
-	usb   bool
+	// Wideband is set on the port the wideband controller holds (see
+	// wideband.go): it is not the tuner's.
+	Wideband bool `json:"wideband,omitempty"`
+	usb      bool
+	// The vendor and product ids and the serial number of a USB port, as
+	// the list gave them (see usbID).
+	vid, pid, serial string
+}
+
+// usbID is what the list said of a USB port; nothing for any other port.
+func (p portInfo) usbID() usbIdentity {
+	if !p.usb {
+		return usbIdentity{}
+	}
+	return usbIdentity{VID: p.vid, PID: p.pid, Serial: p.serial}
 }
 
 const (
@@ -93,7 +107,11 @@ func (sv *Server) listPorts() []portInfo {
 func (sv *Server) portList() (ports []portInfo, inv btInventory) {
 	inv = sv.btInventory()
 	if sv.cfg.ListPorts != nil {
-		ports = availablePorts(nil, sv.cfg.ListPorts(), inv.ports)
+		var details []*enumerator.PortDetails
+		if sv.cfg.portDetails != nil {
+			details = sv.cfg.portDetails()
+		}
+		ports = availablePorts(details, sv.cfg.ListPorts(), inv.ports)
 	} else {
 		details, detailErr := enumerator.GetDetailedPortsList()
 		var names []string
@@ -105,9 +123,11 @@ func (sv *Server) portList() (ports []portInfo, inv btInventory) {
 		}
 		ports = availablePorts(details, names, inv.ports)
 	}
+	held := sv.live.heldKeys()
 	for i := range ports {
 		if !ports[i].Sim {
 			ports[i].Known = inv.identify(ports[i].Name).known
+			ports[i].Wideband = held[portKey(ports[i].Name)]
 		}
 	}
 	return ports, inv
@@ -147,6 +167,7 @@ func availablePorts(details []*enumerator.PortDetails, names []string, bt map[st
 		p := portInfo{Name: d.Name, Detail: strings.TrimSpace(d.Product), usb: d.IsUSB}
 		if d.IsUSB {
 			p.Detail = strings.TrimSpace(fmt.Sprintf("USB %s:%s %s", d.VID, d.PID, d.Product))
+			p.vid, p.pid, p.serial = strings.TrimSpace(d.VID), strings.TrimSpace(d.PID), strings.TrimSpace(d.SerialNumber)
 		}
 		out = append(out, p)
 		seen[p.Name] = true
@@ -260,6 +281,10 @@ type liveStatus struct {
 	// LineLimit is what the line allows for the values being read: worked
 	// out, not measured (the page says so).
 	LineLimit *lineLimit `json:"lineLimit,omitempty"`
+	// Wideband is the status of the wideband controller on its own port
+	// (see wideband.go); absent until one has been started. It is kept
+	// apart from the link to the ECU and put in here by status().
+	Wideband *widebandStatus `json:"wideband,omitempty"`
 }
 
 // lastRecording is the outcome of a recording.
@@ -372,10 +397,78 @@ type live struct {
 	// restored counts the times the link came back by itself since Connect.
 	restored int
 	ownTune  bool // the open tune belongs to the owner, so simulator recordings are blocked
+	// wb is the wideband controller last started, from its Start on, also
+	// once it has been stopped, until another one is started (see
+	// wideband.go). Its own state is guarded by its own lock, not by mu:
+	// st is replaced whole in many places, and the controller runs apart
+	// from the link to the ECU.
+	wb *wideband
+	// wbHolding is every wideband controller that holds its port: from its
+	// Start until its reading has ended and the port it had open is
+	// closed, also after Stop (see runController).
+	wbHolding map[*wideband]bool
+	// wbSeq numbers the statuses of the controllers (widebandStatus.Seq).
+	wbSeq atomic.Uint64
+	// ecuMu guards ecuOpen. It is taken after mu, never before it.
+	ecuMu sync.Mutex
+	// ecuOpen counts, by port (portKey), the openings of a port for the
+	// ECU that have begun and whose port has not been closed again or
+	// failed to open, also where the link or the search that began them
+	// has gone on without them (see openingForECU). The wideband
+	// controller is not started on such a port.
+	ecuOpen map[string]ecuOpening
 }
 
+// ecuOpening counts the openings of one port for the ECU that have begun
+// and whose port has not been closed again: by a link (Connect, bringing a
+// lost link back) and by "Find the tuner".
+type ecuOpening struct{ link, find int }
+
 func newLive() *live {
-	return &live{st: liveStatus{State: "off"}, subs: map[chan []byte]bool{}}
+	return &live{st: liveStatus{State: "off"}, subs: map[chan []byte]bool{}, wbHolding: map[*wideband]bool{}, ecuOpen: map[string]ecuOpening{}}
+}
+
+// openingForECU notes that an opening of port for the ECU begins, by a
+// link or by "Find the tuner" (find), and returns what ends the note, to
+// be called once the port is closed again or could not be opened; calling
+// it again changes nothing. The wideband controller is not started on the
+// port in between (see startController). It takes ecuMu only.
+func (l *live) openingForECU(port string, find bool) (end func()) {
+	key := portKey(port)
+	count := func(by int) {
+		l.ecuMu.Lock()
+		defer l.ecuMu.Unlock()
+		o := l.ecuOpen[key]
+		if find {
+			o.find += by
+		} else {
+			o.link += by
+		}
+		if o == (ecuOpening{}) {
+			delete(l.ecuOpen, key)
+		} else {
+			l.ecuOpen[key] = o
+		}
+	}
+	count(1)
+	return sync.OnceFunc(func() { count(-1) })
+}
+
+// ecuOpeningOn says what is opening the port with key for the ECU, or has
+// it open, in words that follow "still being opened or closed"; "" when
+// nothing is or has.
+func (l *live) ecuOpeningOn(key string) string {
+	l.ecuMu.Lock()
+	defer l.ecuMu.Unlock()
+	switch o := l.ecuOpen[key]; {
+	case o.link > 0 && o.find > 0:
+		return "for the link to the ECU and by \"Find the tuner\""
+	case o.link > 0:
+		return "for the link to the ECU"
+	case o.find > 0:
+		return "by \"Find the tuner\""
+	}
+	return ""
 }
 
 func (l *live) status() liveStatus {
@@ -400,6 +493,9 @@ func (l *live) status() liveStatus {
 		st.RecSeconds = time.Since(l.rec.start).Seconds()
 	}
 	st.LastRecording = l.lastRec
+	if l.wb != nil {
+		st.Wideband = l.wb.view()
+	}
 	return st
 }
 
@@ -544,12 +640,18 @@ func (sv *Server) connect(req connectRequest) error {
 	}
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
+	l := sv.live
+	// The port a wideband controller holds is not opened for the ECU.
+	if req.Port != SimPort {
+		if refusal := l.connectRefusal(req.Port); refusal != "" {
+			return errors.New(refusal)
+		}
+	}
 	if req.Named != nil {
 		if err := sv.prepareNamedProfile(&req); err != nil {
 			return err
 		}
 	}
-	l := sv.live
 	if req.RecordOnConnect && req.Port == SimPort {
 		l.mu.Lock()
 		blocked := l.ownTune
@@ -633,9 +735,13 @@ func (l *live) noteOpeningIdentity(stop chan struct{}, id portIdentity) {
 // dialed is what opening a port and identifying the ECU gave.
 type dialed struct {
 	port     ssm.Port
-	closeNow func() // closes the port once, whoever comes first
-	client   *ssm.Client
-	info     *ssm.ECUInfo
+	closeNow func() // closes the port once, whoever comes first, and then ends the note of its opening (end)
+	// end ends the note that the port is being opened for the ECU (see
+	// live.openingForECU), once the port is closed again or could not be
+	// opened; nil for the simulated car.
+	end    func()
+	client *ssm.Client
+	info   *ssm.ECUInfo
 }
 
 // dial opens the port of the link and asks the ECU to identify itself, up
@@ -663,16 +769,37 @@ func (sv *Server) dial(req connectRequest, cal *model.Cal, stop chan struct{}, h
 			cal = model.Bind(f)
 		}
 		d.port = ssm.NewSimCar(cal, time.Now().UnixNano())
-	} else if d.port, err = sv.cfg.OpenPort(req.Port); err != nil {
-		d.port = nil
-		return sv.openFailure(req.Port, err), false
+	} else {
+		// The port is noted as being opened for the ECU from before the
+		// opening begins until the port is closed again, or the opening
+		// failed, also where the link goes on without it: the wideband
+		// controller is not started on it meanwhile. A link given up
+		// before this point opens nothing: the controller may have been
+		// started on its port since.
+		l.mu.Lock()
+		if l.stop != stop {
+			l.mu.Unlock()
+			return "", true
+		}
+		d.end = l.openingForECU(req.Port, false)
+		l.mu.Unlock()
+		if d.port, err = sv.cfg.OpenPort(req.Port); err != nil {
+			d.port = nil
+			d.end()
+			return sv.openFailure(req.Port, err), false
+		}
 	}
 	// Opening can take long (a Bluetooth port whose device is not there).
 	// If the link was given up meanwhile, the port is closed again and
 	// nothing is said. Otherwise the link keeps a way to close it, for
 	// Disconnect.
-	port := d.port
-	d.closeNow = sync.OnceFunc(func() { port.Close() })
+	port, end := d.port, d.end
+	d.closeNow = sync.OnceFunc(func() {
+		port.Close()
+		if end != nil {
+			end()
+		}
+	})
 	l.mu.Lock()
 	mine := l.stop == stop
 	// The port of a lost link that opened only after the time for bringing
@@ -821,8 +948,13 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			log.Printf("internal error on the live link: %v\n%s", v, debug.Stack())
 			if d.closeNow != nil {
 				d.closeNow()
-			} else if d.port != nil {
-				d.port.Close()
+			} else {
+				if d.port != nil {
+					d.port.Close()
+				}
+				if d.end != nil {
+					d.end()
+				}
 			}
 			endWith(fmt.Sprintf("The live link stopped because of an internal error (%v). That is a defect in gc8tune; the open tune and draft are not affected.", v))
 		}()
@@ -830,6 +962,9 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 			if hold != nil && !sv.waitToRetry(stop, req, hold) {
 				return
 			}
+			// held says how a wideband controller holds the port of this
+			// attempt to bring the link back; "" when none does.
+			held := ""
 			if hold != nil {
 				// No attempt begins once the time for bringing the link
 				// back has run out.
@@ -853,8 +988,13 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 					return
 				}
 				req.Port, before = port, inv.identify(port)
+				// The port a wideband controller holds is not opened.
+				// That is looked at with the state of the link locked, in
+				// the step that names the port of the attempt: Start of the
+				// controller looks at that port with the same lock held.
 				l.mu.Lock()
 				hold.port = port
+				held = l.heldLocked(port)
 				l.mu.Unlock()
 			} else if req.Port != SimPort {
 				before = sv.btInventory().identify(req.Port)
@@ -872,12 +1012,20 @@ func (sv *Server) startLinkLocked(req connectRequest, hold *holding) {
 				l.noteOpeningIdentity(stop, before)
 			}
 			d = dialed{}
-			msg, givenUp := sv.dial(req, cal, stop, hold, &d)
-			if givenUp {
-				return
-			}
-			if msg == "" {
-				break
+			var msg string
+			if held != "" {
+				// Nothing is opened: the attempt counts as one that failed,
+				// and the next one looks again.
+				msg = fmt.Sprintf("%s %s, so it is not opened for the link to the ECU.", req.Port, held)
+			} else {
+				var givenUp bool
+				msg, givenUp = sv.dial(req, cal, stop, hold, &d)
+				if givenUp {
+					return
+				}
+				if msg == "" {
+					break
+				}
 			}
 			if hold == nil {
 				fail(msg)

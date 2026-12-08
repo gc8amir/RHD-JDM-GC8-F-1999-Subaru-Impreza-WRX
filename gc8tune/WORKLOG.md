@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 17:31 UTC.
+Last updated: 2026-12-08, 21:17 UTC.
 
 ## Progress
 
-**About 67 % (estimate; 361 of 536 points).** The figure is points done out of points in the
+**About 68 % (estimate; 364 of 539 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -67,7 +67,7 @@ is worked out again; the change is noted under the table.
 | 14-6. A second look at the fixes of 14-1 to 14-5 by agents that did not write them, and what that turns up | 4 | a guess until it has run |
 | 15. Tune Lab hand-off, passed on by the owner on 2026-12-06 (23:49 UTC): ChatGPT's comparison of its Tune Lab with this program. Found on the owner's archive: the newer tune files hold `pe_delay` as 1×5 where the definitions expect 1×4, and 16 stored `spark_charge_temp` values do not sit on the step the editor assumes. Also: tie each drive to the tune it was recorded with | 5 | 2 of 5 done: a file that holds `pe_delay` as 1×5 can be worked on, with that one table kept as it is (the definitions of the vendor's two versions were compared: the beta's give the table five values, and every other map of this ECU is defined alike in both). Open: the `spark_charge_temp` step (with line 22d), tying each drive to its tune, and what the fifth entry does in the ECU (issue 6 of the companion repository) |
 | 16a. The owner's rule of 2026-12-06: the program reads and tunes with a narrowband or a wideband oxygen sensor, and from 5000 rpm on only with a wideband. In the rule for timing given back and duty raised | 2 | done (commit `73a55dd`) |
-| 16b. The same rule in the fuelling check and the MAF calibration (the fuelling check kept it already; the MAF calibration took closed-loop fuel trims at any engine speed) | 2 | done with the commit of 17:31 UTC ("Commit by commit") |
+| 16b. The same rule in the fuelling check and the MAF calibration (the fuelling check kept it already; the MAF calibration took closed-loop fuel trims at any engine speed) | 2 | done with `ca5ccf5` |
 | 16c. The AEM 30-0310 wideband the owner has: its analog output from AEM's own manual, the tune's wideband calibration checked against it, and a log of it recorded apart and merged by time | 3 | open; a guess |
 | 17. The staged e-tuning loop asked for in issue 2 of the review repository: the closed-loop cruise revisions end to end, with restart and rollback replay | 8 | open; a guess. Codex's branch `codex/staged-cruise` (draft pull request 5 of the companion repository, `f5f16a0`) records which tune is installed and pairs drives with it; the candidate, its installation and the comparison of a fresh drive are still to be written |
 | 18. Work with Codex as equals (owner, 2026-12-07): an independent review of Codex's branch `codex/oxygen-and-boost` (pull request 4 of the companion repository, `24b395e`: oxygen sources qualified; unsupported duty, timing, fuel and MAF changes held; unknown table shapes for looking only), then one rule made out of its implementation and the one of `73a55dd` | 4 | the merge and the one rule are done (commit `1ff049a`); the review has all four reports in (log import 8 findings, analyses 15, server 9, page 12: 44 in all, each confirmed by a second agent), and what it found is lines 22c and 22h; the review has still to be posted to pull request 4 |
@@ -75,8 +75,9 @@ is worked out again; the change is noted under the table.
 | 19b. Found while testing 19a: at the noise rate of the owner's own logs a damaged answer waited out the whole 1.2 s before it was asked for again (40 readings took about 20 s); a short loss of the link was not a gap in the saved recording; the retry status was changed in place while being written out (race detector) | 1 | done (commit `f3db71b`) |
 | 19c. Line 19, the check: every Bluetooth and logging row of Codex's parity matrix (issue 7) and of the Logging table of the capability map, looked at against the code and its tests by two agents that only read and ran tests (2026-12-07, 17:03 to 17:20 UTC). Result in "Open", item 20 | 1 | done with the commit of 2026-12-07, 17:30 UTC ("Commit by commit") |
 | 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | done with the commit of 2026-12-07, 17:55 UTC ("Commit by commit") |
-| 19e-1. Line 19e, part 1 (the AEM 30-0310 on a second serial port while the link runs; split in four on 2026-12-08 after a study of the code): the controller's port opened only for reading (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), with DTR and RTS off and no way in the code to write to it; a claim table that keeps the ECU side ("Find the tuner", Connect, bringing a lost link back, the remembered port) off the controller's port and the controller off the tuner's; a reader that takes only a plain number in the range of the unit the owner set; its states; the reading shown on Live, not recorded and counted nowhere | 3 | open; built in a scratch tree, being fixed after its review |
-| 19e-2. Line 19e, part 2: the controller's readings as rows of their own in the recording, in time order, with the controller named in the drive details and a file without a controller unchanged; whether the clock is coarse judged on the ECU's rows only in such a file (a burst of the controller's lines read at once would otherwise mark the whole drive's times as estimates); display-only in the analyses | 3 | open |
+| 19e-1. Line 19e, part 1 (the AEM 30-0310 on a second serial port while the link runs; split in four on 2026-12-08 after a study of the code): the controller's port opened only for reading (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), with DTR and RTS off and no way in the code to write to it; a claim table that keeps the ECU side ("Find the tuner", Connect, bringing a lost link back, the remembered port) off the controller's port and the controller off the tuner's; a reader that takes only a plain number in the range of the unit the owner set; its states; the reading shown on Live, not recorded and counted nowhere | 3 | done with the commit of 21:17 UTC ("Commit by commit") |
+| 19e-2a. Line 19e, part 2a (split on 2026-12-08 after a study of the code, entry of 21:17 UTC): the controller's readings recorded as rows of their own, after the ECU's columns under a heading the program fixes (AEM 30-0310 (λ) or AEM 30-0310 (AFR)), only where the controller was started before Record; in time order, through the earliest time each source may still hand over, a row that would go back in time refused and counted, never a storage fault; the controller named in the drive details, which are left as they are without one, so that such a file is byte for byte as before; counts, notes and limits on the ECU's rows; recovery and the saved drives taking the one column more; on import, such a recording split in two: the ECU's part equal to the same file without the controller's rows and column (clock, pauses, warnings, every analysis), and the controller's readings a series that no analysis reads | 2 | open |
+| 19e-2b. Line 19e, part 2b: the controller's series drawn on the Logs page in a panel of its own, at its own times, and named in Drive details | 1 | open |
 | 19e-3. Line 19e, part 3 (P0 territory: it changes what counts as measured lambda): that one column of a live recording can be confirmed as a measured wideband under the oxygen rules; a value at the rich end of the range (lambda 0.55 or AFR 8.0 and below), in the other unit's range, or not a number, is no reading; AFR divided by AEM's 14.65, not 14.7; the confirmation asks what the controller sent on the bench while warming up and with the sensor unplugged, and the part is not shipped if those values cannot be told from readings | 3 | open |
 | 19e-4. Line 19e, part 4, on the car (the owner's part): how often the controller sends, how many lines one read of the port brings, what it sends while warming up and with the sensor unplugged, and its delay against the ECU's readings | 1 | open; needs the car |
 | 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with `4bfdd56` |
@@ -194,7 +195,8 @@ is worked out again; the change is noted under the table.
 | 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cq. Found by the study of line 23f (rows with an empty cell; P1s: a number that is not true, missing warnings, an untrue reason): (a) the fuelling check sizes a closed-loop row whose long-term trim is empty as if the trim were 0, and adds it into the closed-loop trim; (b) its narrowband check starts counting again after a row whose front-sensor voltage is empty, so where the sensor is read on one row in four its Danger warning is never given (goes with line 23ck); (c) the airflow analysis places a row whose MAF voltage is empty by its airflow and counts it as placed by voltage, without the note that the voltage was not logged; (d) it rejects a row whose coolant temperature is empty as "engine not warm"; (e) injector duty peaks and their seconds are worked out only from rows with the pulse width. (a) to (c) are named in Safety and limits as not handled yet. Imported and merged logs can have such rows. Wanted: such a row left out of what needs the value, durations judged from the rows that are left, true reasons, each with a test | 4 | open |
-| **Total** | **536** | **361 done** |
+| 23cr. Found by the study of line 19e-2 (P1s: missing warnings, a number that is not true): the importer builds the clock of a log from all its rows (the typical step, the pauses, the spreading of rows that share a time, the verdict on a coarse clock, the origin), so in a merged log the controller's rows change the times of the ECU's. In probes (not committed): an ECU pause of 2.0 s that the controller's rows fill was bridged, and gave a Danger that the ECU's rows alone do not give; a stall of both of 1.2 s became a pause, and the narrowband Danger, a boost finding and the lean reason that held a wastegate cell were lost; lines of one read that share a time marked the whole drive's times as estimates; an ECU clock coarse on its own was diluted until it was no longer judged coarse; a controller row first in the file moved every ECU time. Where the controller's column is a confirmed wideband, the same clock sets how long a lean stretch lasted; whether that reaches a P0 is to be checked. Wanted: the clock of a merged log taken from the rows with an engine channel alone, the other rows placed by their own times and never a pause, each with a test; line 19e-3 needs the same rule | 3 | open |
+| **Total** | **539** | **364 done** |
 
 Changes to the plan:
 
@@ -681,6 +683,17 @@ Changes to the plan:
   check kept the rule already. 361 of 536 points are done: 67 %. Next:
   line 19e-1, built in a scratch tree and being fixed after its review;
   then 19e-2.
+- 2026-12-08, 21:17 UTC. Line 19e-1 (3 points) is done with this
+  commit: the AEM 30-0310 read on a port of its own, only listened to,
+  and shown on Live. A study of line 19e-2 (read only; probes through
+  overlays, not committed) found that the controller's rows in a
+  recording would change the clock the importer builds for the ECU's
+  rows. Line 19e-2 becomes 19e-2a (2 points: recorded, and split from
+  the ECU's rows on import) and 19e-2b (1 point: drawn on the Logs
+  page), 3 points as before. The same study found new line 23cr (3
+  points): imported merged logs have that clock today. The total went
+  from 536 to 539. 364 of 539 points are done: 68 %. Next: line
+  19e-2a.
 
 ## Flagged for a deeper review
 
@@ -721,11 +734,14 @@ Second: getting a lost link back, and which times count as measured.
 | `848f23a` | no intake temperature reading is taken as the temperature of the air | `logdata/intake.go`; `autotune/project.go`, `knock.go`, `boost.go`, `fuel.go` | changes what the knock and boost findings say |
 | `84e9be7` (line 23am) | a saved drive says why it ended | `server/live_spool.go` (`finishCapture`, `writeEnd`, `inspect`), `live.go` (the ways a recording stops); `logdata/drive_end.go` | changes how the recorder finishes a file and what recovery after an unexpected exit accepts |
 | `4bfdd56` (line 19f) | with "Reconnect by itself", a link on which no reading has come back for 10 s is brought back like one whose port failed | `server/live.go` (the reading loop: `answered`, `quiet`), `live_hold.go` (`quietFor`) | changes what happens with the ignition switched off on the default setting (the link ends if the ignition stays off for the 5 minutes of trying); tested with simulated ports only, never on the owner's adapter |
+| the commit of 2026-12-08, 21:17 UTC (line 19e-1) | a wideband controller read on a second serial port while the link runs, and the claims that keep the link's paths and the controller off each other's ports | `server/wideband.go` (`startController`, `stopController`, `controllerFault`, `runController`, `letGo`, `release`), `wideband_port.go`; `live.go` (`linkOnLocked`, `connectRefusal`, the holds of the ECU side's openings), `live_find.go`, `live_ports.go` | a second serial port, and paths that depend on timing and on a lock order (the link's lock, then the live state, then the controller); tested with stand-in ports only, never with a USB adapter or the controller |
 
 Not flagged so far: `861f74d` (the watched folder), `ee64d06` (a line
 above the heading), `50a51f2` (breaks in the live charts), `8e1bc0f`
-(values not offered named; the start of a recording), commits that
-change only the page, and commits of documents or of this log.
+(values not offered named; the start of a recording), `ca5ccf5` (no
+closed-loop fuel trims from 5000 rpm on in the MAF calibration),
+commits that change only the page, and commits of documents or of
+this log.
 
 ## Commit by commit
 
@@ -735,7 +751,148 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 17:31 UTC. "autotune: closed-loop fuel trims from 5000 rpm on, or on a row without engine speed, size nothing in the MAF calibration
+**2026-12-08, 21:17 UTC. "server, page: the AEM 30-0310 read on a second serial port while the link runs, only listened to and shown on Live, not recorded (line 19e-1)"** (parent `ca5ccf5`).
+- Why: the owner's goal of 2026-12-08 asks to look into the data output
+  of the tuner's link and its limit on how much can be logged at once.
+  The ECU's line carries 480 bytes a second, requests and answers
+  together (the standard set gives 5.9 scans a second). The owner's AEM
+  30-0310 sends its reading on a serial line of its own (AEM's manual
+  10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, the value
+  followed by CR LF), so reading it on its own port costs the ECU's line
+  nothing. Line 19e was split in four on 2026-12-08 (entry of 17:31
+  UTC); this is part 1: the controller read and shown on Live, not
+  recorded, and counted as measured lambda nowhere. Recording it is line
+  19e-2a (19e-2b draws it on the Logs page); letting it count is line
+  19e-3 (P0 territory).
+- What changed:
+  - `server/wideband_port.go` (new): the controller's port is opened at
+    9600 bit/s, 8N1, with DTR and RTS held low (go.bug.st/serial v1.8.0
+    raises both when it is not told how to set them), and held as a type
+    that can only be read, given a read timeout and closed: nothing can
+    be written to it, no break sent on it, and its control lines are not
+    changed after it was opened. Two names of one port are compared
+    without the `\\.\` that Windows puts in front, in capitals.
+  - `server/wideband.go` (new): the reader, a goroutine of its own,
+    started and stopped under the lock that Connect and "Find the tuner"
+    take. A read waits at most 250 ms. Lines are cut at LF, one CR at the
+    end dropped, at most 32 bytes; what arrives before the first line end
+    after each opening is dropped. A line is taken only where it is a
+    plain decimal number (no sign, exponent or comma) within the range of
+    the unit the owner set, lambda 0.55 to 2.00 or AFR 8.0 to 20.0,
+    compared as it is written, not as a float; a reading at an end, or
+    so close to one that it is read as that end, is marked. Every other
+    complete line is counted as rejected, and the last one is shown
+    without its control characters. Every line of one read of the port
+    gets that read's time. States, over the last 2 s: starting, reading,
+    no valid line, quiet, lost, stopped. A lost port is opened again
+    after 2, 5 and 10 s, the last wait repeated, and only where the USB
+    ids and serial number of the port, where known, are those it had at
+    Start. The status goes to the page as the event "wideband" with a
+    sequence number, at most ten times a second for a new reading, at
+    once for a change of state. After Stop, or after a fault in the
+    program, the status says whether the controller still holds its port
+    (closing), and it is sent once more when the controller lets go of
+    the port, unless another controller has been started since. After a
+    fault, the stopped status is sent before the port is closed, takes its
+    number while the live state is locked, and is sent only for the
+    controller the status of the link shows.
+  - The claims on a port (`server/live.go`, `live_find.go`,
+    `live_ports.go`, `wideband.go`): from Start until its reading has
+    ended, the controller holds its port. Connect is refused on it with
+    the reason, "Find the tuner" does not open it and lists it as not
+    asked, a lost link is not brought back on it, and it is not chosen
+    or remembered as the tuner's port. After Stop, or after a fault, the
+    hold lasts until the port the controller had open is closed and an
+    opening of the port that had not come back has come back, the port
+    it opened closed again. The other way round, the controller is not
+    started on the simulated car, on the port of a link to the ECU that
+    is connecting, up or being brought back, on a port still being
+    opened or closed for the ECU, while "Find the tuner" asks the ports
+    (also where the Start came just before the search began), or on a
+    port a stopped controller still holds; one controller at a time.
+  - `server/live_settings.go`: the port, the unit and the USB ids and
+    serial number of the controller last started are remembered in
+    `live-settings.json`. `server/server.go`: Start and Stop, and Close
+    stops the controller.
+  - The page (`web/js/views/live.js`, `app.js`, `app.css`): a card with
+    the controller's port (every port listed except the simulated car
+    and the tuner's), the unit, Start and Stop, and a tile with the
+    value, its unit, lambda at AEM's 14.65 where AFR is set, its age, the
+    state and the rejected lines; it says that the reading is the
+    controller's own, not recorded and counted nowhere. While the
+    controller is started, the tuner's port list marks its port, which
+    cannot be chosen there. While a stopped controller still holds its
+    port, the tile says that the port is still being opened or closed.
+    The tuner's ports are listed again when a status says that the
+    controller was stopped or that it let go of its port, and when a
+    started controller is followed by one started on another port,
+    whichever way the status reaches the page (its own event, the status
+    of the link, a stream opened again, or the state asked for).
+  - Documents: a new section of the user guide, "Wideband controller on
+    a second port"; the sentences on Connect, "Find the tuner", **Look
+    again**, bringing a lost link back and the remembered port (user
+    guide, safety and limits, capability map, README) now say what a
+    port the controller holds does to them; the capability map's
+    auxiliary logger is "Partly: shown, not recorded".
+  - This log: line 16b gets its hash, line 19e-1 is done, line 19e-2 is
+    split in two after a study, and line 23cr is new (note of this time
+    above).
+- Review: an agent that did not write the change reviewed it (read
+  only); it found six defects (F1 to F6: among them an opening begun by
+  Connect or "Find the tuner" that completed on the controller's port,
+  a Stop that gave up and let the port go while the controller's own
+  opening was still pending, and a Start that raced the start of "Find
+  the tuner"), three P1s (a note that stayed after Stop, a port filled
+  in from a list that did not offer it, a sentence of safety and limits
+  that said every line not taken is counted), six P2s and two nits. All
+  were fixed, each with a test that fails without it. Three more checks
+  followed, each by an agent that had not written the fixes it checked:
+  - the second found three more: after a Stop that gave up, or a fault
+    while the port's closing was held up, the page was never told when
+    the port was let go, so the tuner's port list stayed as it was (N1);
+    the hold's words said "being closed" where an opening could still be
+    pending (N2); a message lacked its final period (N3);
+  - the third found four P1s: the page listed the ports again only where
+    the controller's own event brought the status, and three sentences of
+    the user guide said more than the code keeps; and one P2: no test
+    that a started controller's status never says closing. With those
+    fixes, the fault path was put in the order Stop keeps (above);
+  - the fourth found no P0 or P1, one P2 (the States paragraph gave two
+    states for the first 2 seconds after an opening) and one nit (no test
+    held the lock a fault waits for while a change of the status is
+    being sent). Both were fixed for this commit, with a sentence of
+    **Look again** on a port chosen by hand without a Bluetooth device
+    that a controller holds; those last three changes were checked by
+    their tests and two mutants, not by another agent.
+- Tests: new `server/wideband_test.go`, `wideband_claim_test.go` and
+  `page_wideband_test.go` (17, 24 and 5 top-level tests; the page tests
+  run node on the real `app.js` and `live.js`); `live_ports_test.go`
+  follows the change. Every fix was proved with mutants that put the
+  old behaviour back or take the guard out, each caught by a named test,
+  more than 150 over the four rounds. On the code as committed, two are
+  not caught: the let-go status sent before the hold is deleted with no
+  delay at all (a gap of microseconds that no test from outside can see;
+  20 ms and more are caught), and a page mutant that does the same as
+  the code (two calls in the other order). The new and changed tests ran
+  with the race detector: no race. The gate ran the whole suite.
+- On hardware: nothing. Every test stands in for the ports: no Windows
+  serial port, no USB adapter, no AEM 30-0310. How often the controller
+  sends, how many lines one read brings, what it sends while warming up
+  and with the sensor unplugged, and its delay against the ECU's
+  readings are line 19e-4, for the owner on the car.
+- Deeper review: flagged (second table): a second serial port, and a
+  table of claims shared by the link's paths and the controller's, with
+  a lock order (link lock, then the live state, then the controller)
+  that only tests with stand-in ports have exercised.
+- Next for Codex: please replay `ca5ccf5` and this commit; and, of the
+  design questions of 13:52 UTC still open: DTR and RTS low at opening;
+  how many lines one read returns at 9600 bit/s on Windows with a USB
+  serial adapter (or com0com): the lines of one read share its time, in
+  the tile now and in line 19e-2a's rows. The hand-off of this commit on
+  issue 1 asks about line 19e-2a's design and line 23cr as well. Next
+  here: line 19e-2a.
+
+**2026-12-08, 17:31 UTC. `ca5ccf5` "autotune: closed-loop fuel trims from 5000 rpm on, or on a row without engine speed, size nothing in the MAF calibration
 (line 16b); line 19e split in four"** (parent `63ad052`).
 - Why: the owner's rule of 2026-12-06, that tuning at 5000 rpm and above
   needs a wideband. Line 16a put it in the rule for timing given back and
@@ -7429,7 +7586,7 @@ current tune's text exactly.
      a stock narrowband alone cannot establish a rich mixture. The code
      follows the owner's rule. If the owner wants the stricter one, it
      is a change of `wideOnlyRPM`, its tests and the documents.
-   - Done (16b, with the commit of 17:31 UTC): the fuelling check and
+   - Done (16b, with `ca5ccf5`): the fuelling check and
      the MAF calibration. The fuelling check suggested fuel only from a
      wideband already; the MAF calibration took closed-loop trims at any
      engine speed and now takes none from 5000 rpm on or from a row
@@ -7439,7 +7596,10 @@ current tune's text exactly.
      the tune's wideband calibration (`wideband_cal`, used when
      `wideband_enable` is on) is checked against it, and a log of the
      AEM recorded apart (for example through the auxiliary input of the
-     vendor's adapter) is merged by time.
+     vendor's adapter) is merged by time. Its serial output is read on
+     a port of its own by line 19e: shown on Live since the commit of
+     21:17 UTC (19e-1), then recorded (19e-2a, 19e-2b) and counted once
+     confirmed (19e-3).
 8. **Tune Lab hand-off and staged e-tuning** (lines 15 and 17). The
    owner passed on ChatGPT's comparison of its Tune Lab with this
    program (2026-12-06, 23:49 UTC); the review repository
@@ -7964,7 +8124,7 @@ current tune's text exactly.
           proposed curve ends in a step at the first held point. With
           A4/L4 and A12.
         - G6 (P1): the owner's 5000 rpm rule is not applied to the
-          MAF curve. Line 16b, done with the commit of 17:31 UTC.
+          MAF curve. Line 16b, done with `ca5ccf5`.
         - G7 (P1): the two documents contradict each other about real
           projectLAMBDA logs, and the replay the guide speaks of is
           not in the tree. With L7.

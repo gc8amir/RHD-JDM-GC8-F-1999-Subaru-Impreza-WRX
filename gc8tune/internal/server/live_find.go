@@ -32,6 +32,9 @@ type probeResult struct {
 	// Held is set when the search opened the port and had not got it
 	// closed again when it reported.
 	Held bool `json:"held,omitempty"`
+	// Skipped is set for the port of the wideband controller: the search
+	// did not open it.
+	Skipped bool `json:"skipped,omitempty"`
 	// at is what Windows' records said of the port, for a port that
 	// answered, while it was still open on the ECU's answer.
 	at portIdentity
@@ -57,14 +60,22 @@ var errLinkBusy = errors.New("disconnect first: while the live link is connected
 // findTuner asks every serial port of the machine, at the same time, for
 // the ECU's identification: the one request of the protocol that only
 // identifies, the same one Connect begins with. Nothing else is sent. The
-// port an ECU answers on is remembered for next time when it is the only
-// one. The link must be off; Connect waits until the search is over.
+// port a wideband controller holds is not opened: the answer lists it as
+// skipped. The port an ECU answers on is remembered for next time when it
+// is the only one. The link must be off; Connect waits until the search is
+// over, and the start of the wideband controller is refused until then.
 func (sv *Server) findTuner() (findAnswer, error) {
 	sv.linkMu.Lock()
 	defer sv.linkMu.Unlock()
 	if st := sv.live.status().State; st != "off" {
 		return findAnswer{}, errLinkBusy
 	}
+	// The start of the wideband controller is refused from now until the
+	// search is over (see startController): finding is set before the
+	// search is counted.
+	sv.finding.Store(true)
+	sv.searches.Add(1)
+	defer sv.finding.Store(false)
 	var names []string
 	incoming := map[string]bool{}
 	// What Windows' records say of the ports before any is opened. Those of
@@ -72,15 +83,28 @@ func (sv *Server) findTuner() (findAnswer, error) {
 	// open on the answer (see probe and bindIdentity); records read once a
 	// port has been closed again say nothing of the device that answered.
 	listed, inv := sv.portList()
-	for _, p := range listed {
-		if !p.Sim {
-			names = append(names, p.Name)
-			incoming[p.Name] = p.Bluetooth == btIncoming
-		}
-	}
 	out := findAnswer{Results: []probeResult{}}
+	only := ""
+	for _, p := range listed {
+		if p.Sim {
+			continue
+		}
+		if how := sv.live.held(p.Name); how != "" {
+			out.Results = append(out.Results, probeResult{Port: p.Name, Skipped: true,
+				Note: "not asked: it " + how + ", so it was not opened and nothing was sent to it"})
+			only = how
+			continue
+		}
+		names = append(names, p.Name)
+		incoming[p.Name] = p.Bluetooth == btIncoming
+	}
 	if len(names) == 0 {
 		out.Note = "No serial port is listed. Pair the tuner in the Windows Bluetooth settings (with the ignition on and the tuner plugged in), then look again."
+		if len(out.Results) == 1 {
+			out.Note = "No port was asked: the only serial port listed " + only + ". Pair the tuner in the Windows Bluetooth settings (with the ignition on and the tuner plugged in), then look again."
+		} else if len(out.Results) > 1 {
+			out.Note = "No port was asked: every serial port listed is held by a wideband controller. Pair the tuner in the Windows Bluetooth settings (with the ignition on and the tuner plugged in), then look again."
+		}
 		return out, nil
 	}
 	wait := sv.cfg.ProbeWait
@@ -191,8 +215,14 @@ func (sv *Server) probe(name string, wait, closeWait time.Duration, incoming boo
 	gate := &probeGate{}
 	ch := make(chan got, 1)
 	released := make(chan struct{}) // closed when the port is closed again, or could not be opened
+	// The port is noted as being opened for the ECU from here until it is
+	// closed again or could not be opened, also where the search has
+	// reported on it before that: the wideband controller is not started
+	// on it meanwhile (see live.openingForECU).
+	end := sv.live.openingForECU(name, true)
 	go func() {
 		defer close(released)
+		defer end()
 		p, err := sv.cfg.OpenPort(name)
 		if err != nil {
 			ch <- got{err: fmt.Errorf("could not be opened: %s", openReason(err))}

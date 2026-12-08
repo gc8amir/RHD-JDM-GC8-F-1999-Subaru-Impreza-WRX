@@ -23,7 +23,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"go.bug.st/serial/enumerator"
 
 	"gc8tune/internal/autotune"
 	"gc8tune/internal/defs"
@@ -61,14 +64,30 @@ type Config struct {
 	HoldFor        time.Duration                       // how long a lost link is tried before it is given up; 0 for 5 min
 	QuietFor       time.Duration                       // with Reconnect, how long no reading may come back from the ECU before a reading that fails has the link taken as lost; 0 for 10 s
 
+	// OpenController opens the port of a wideband controller (see
+	// wideband_port.go); nil for the real thing. What it returns can only
+	// be read, given a read timeout and closed.
+	OpenController func(name string) (controllerPort, error)
+	// ControllerRetryDelays are the waits before each attempt to open the
+	// port of a wideband controller that was lost, the last one repeated;
+	// nil for 2, 5, 10 s.
+	ControllerRetryDelays []time.Duration
+
 	// btInventory stands in tests for Windows' device records of the
 	// serial ports (see systemBluetoothPorts). Nil reads the machine's own
 	// records, except when ListPorts is set: then Windows cannot be asked.
 	btInventory func() btInventory
+	// portDetails stands in tests, with ListPorts, for what the machine's
+	// list of ports says of each port (its USB ids and serial number).
+	portDetails func() []*enumerator.PortDetails
 	// watchRead stands in tests for the moment a request that changes the
 	// log folder or its switch has looked at the folder and has not yet
 	// taken the session lock again (see hWatchSet).
 	watchRead func()
+	// controllerTick, when set, is called by the clock of the wideband
+	// controller at every tick, before it looks at the time (see
+	// controllerClock). Only tests set it, to make a fault there.
+	controllerTick func()
 }
 
 // Server is the application.
@@ -79,9 +98,14 @@ type Server struct {
 	watch *watcher
 	live  *live
 	// linkMu makes connecting and disconnecting the live link one step at
-	// a time. It is taken before mu and before the link's own lock, never
-	// after them.
+	// a time, and starting and stopping the wideband controller with them.
+	// It is taken before mu and before the link's own lock, never after
+	// them.
 	linkMu sync.Mutex
+	// finding is set while "Find the tuner" asks the ports, and searches
+	// counts the searches begun (see findTuner and startController).
+	finding  atomic.Bool
+	searches atomic.Uint64
 	// readsPending counts, for each folder, the reads of its files that have
 	// not come back from the disk yet. A folder that stopped answering holds
 	// up the reads of that folder only.
@@ -132,6 +156,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.OpenPort == nil {
 		cfg.OpenPort = openSerial
 	}
+	if cfg.OpenController == nil {
+		cfg.OpenController = openController
+	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 3 * time.Second
 	}
@@ -157,7 +184,7 @@ func New(cfg Config) (*Server, error) {
 		log.Printf("column settings not read: %v", err)
 	}
 	if sv.liveSet, err = loadLiveSettings(filepath.Join(cfg.DataDir, liveSettingsFile)); err != nil {
-		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for each ECU) could not be read from the data folder (%v). It starts afresh, and the file is written anew when something is remembered.", err)
+		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for each ECU, the wideband controller's port and unit) could not be read from the data folder (%v). It starts afresh, and the file is written anew when something is remembered.", err)
 		log.Printf("live settings not read: %v", err)
 	}
 	sv.clockPath = filepath.Join(cfg.DataDir, clockListFile)
@@ -171,7 +198,8 @@ func New(cfg Config) (*Server, error) {
 // Token returns the secret the browser has to present.
 func (sv *Server) Token() string { return sv.cfg.Token }
 
-// Close stops background work and releases the serial port.
+// Close stops background work and releases the serial ports: the link's
+// and the wideband controller's.
 func (sv *Server) Close() {
 	select {
 	case <-sv.done:
@@ -179,6 +207,7 @@ func (sv *Server) Close() {
 		close(sv.done)
 	}
 	sv.disconnectFor(logdata.EndClose)
+	sv.stopController()
 }
 
 // Handler returns the HTTP handler, with the access checks applied.
@@ -319,6 +348,8 @@ func (sv *Server) routes() {
 	get("/api/live/history/details", sv.hRecordingDetails)
 	get("/api/live/history/rows", sv.hRecordingRows)
 	get("/api/live/history/sha256", sv.hRecordingSHA256)
+	post("/api/live/wideband/start", sv.hWidebandStart)
+	post("/api/live/wideband/stop", sv.hWidebandStop)
 	get("/api/live/codes", sv.hCodes)
 	get("/api/live/stream", sv.hStream)
 }

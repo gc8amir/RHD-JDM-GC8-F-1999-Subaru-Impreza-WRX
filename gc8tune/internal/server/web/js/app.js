@@ -8,7 +8,7 @@ import logs from './views/logs.js';
 import auto from './views/auto.js';
 import cruise from './views/cruise.js';
 import review from './views/review.js';
-import live from './views/live.js';
+import live, { newerWideband } from './views/live.js';
 
 const VIEWS = [start, maps, logs, auto, cruise, review, live];
 
@@ -18,6 +18,9 @@ export const app = {
   viewId: '',
   arg: '',
   liveSample: null,    // the latest live reading: { t, v, n, rate, rec }
+  // wideband is the latest status of the wideband controller on its own
+  // port (see newerWideband in views/live.js); null until one is started.
+  wideband: null,
   liveHandlers: new Set(),
   memory: {},          // what each view wants to remember between visits
 
@@ -26,6 +29,7 @@ export const app = {
     if (!st) return;
     const prev = this.state;
     this.state = st;
+    if (st.live) this.wideband = newerWideband(this.wideband, st.live.wideband);
     renderTop();
     if (this.view && this.view.update) this.view.update(st, prev);
   },
@@ -181,6 +185,12 @@ function route() {
 // ---- live stream ----
 function openStream() {
   const es = new EventSource(api.streamURL());
+  // The first status a stream brings is what the program holds then: once
+  // the stream has been opened again (the program may have been started
+  // again meanwhile), the status of the wideband controller in it is taken
+  // as it is. After it, an older status of the controller is not taken.
+  let opened = true;
+  es.addEventListener('open', () => { opened = true; });
   es.addEventListener('status', (e) => {
     let s;
     try { s = JSON.parse(e.data); } catch (err) { return; }
@@ -188,6 +198,8 @@ function openStream() {
     const before = app.state.live;
     if (s.state === 'connecting' || s.state === 'off') app.liveSample = null;
     app.state.live = s;
+    app.wideband = opened ? s.wideband || null : newerWideband(app.wideband, s.wideband);
+    opened = false;
     if (!before || before.state !== s.state || before.recording !== s.recording) renderTop();
     for (const fn of app.liveHandlers) fn('status', s);
     // A link that was up and ended by itself (its port failed, or a fault)
@@ -203,6 +215,16 @@ function openStream() {
   es.addEventListener('sample', (e) => {
     try { app.liveSample = JSON.parse(e.data); } catch (err) { return; }
     for (const fn of app.liveHandlers) fn('sample', app.liveSample);
+  });
+  // The status of the wideband controller, sent on every change of its
+  // state and at most ten times a second for a new reading.
+  es.addEventListener('wideband', (e) => {
+    let w;
+    try { w = JSON.parse(e.data); } catch (err) { return; }
+    if (!app.state) return;
+    const before = app.wideband;
+    app.wideband = newerWideband(before, w);
+    if (app.wideband !== before) for (const fn of app.liveHandlers) fn('wideband', app.wideband);
   });
   // What the folder watcher says. It opened a log by itself, it did not
   // open a new file, the folder cannot be read, or the folder or the switch
@@ -253,6 +275,7 @@ async function boot() {
   }
   try {
     app.state = await api.get('/api/state');
+    app.wideband = (app.state.live && app.state.live.wideband) || null;
   } catch (e) {
     add(clear(document.getElementById('main')), [h('div', { class: 'empty' }, h('h2', { text: 'The program is not answering' }), h('p', { text: e.message }))]);
     return;

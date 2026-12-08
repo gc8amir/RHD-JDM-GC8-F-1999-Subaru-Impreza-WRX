@@ -14,7 +14,10 @@ import (
 // (rememberedPort) and a note on it when the tuner's port is not where it
 // was. With port, and device when the page listed that port as the
 // outgoing port of a Bluetooth device, the page asks about the port chosen
-// on it; without, about the port the ECU last answered on.
+// on it; without, about the port the ECU last answered on. The port the
+// wideband controller holds is not chosen: a note says so. The wideband
+// controller last started is given back as well, for the page to fill in
+// its choice.
 func (sv *Server) hPorts(w http.ResponseWriter, r *http.Request) {
 	mem, note := sv.liveMemory()
 	ports, inv := sv.portList()
@@ -26,13 +29,22 @@ func (sv *Server) hPorts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	last, lastNote := rememberedPort(choice, ports, inv)
+	held := false
+	if how := sv.live.held(last); how != "" {
+		held = true
+		last, lastNote = "", fmt.Sprintf("%s %s, so it is not chosen for the tuner.", last, how)
+	}
 	out := map[string]any{"ports": ports, "params": allParams(), "last": last, "lastNote": lastNote, "note": note}
 	// The port and the device for which no port was chosen: the page sends
 	// that device with that port when the port is chosen by hand while the
 	// list cannot say what it is (Codex's review of 20:37 UTC on issue 26:
 	// on a page opened afresh, the remembered device was not sent then).
-	if last == "" && lastNote != "" && choice.device != "" {
+	// Not where the port was passed over because a controller holds it.
+	if !held && last == "" && lastNote != "" && choice.device != "" {
 		out["withheld"] = map[string]string{"port": choice.port, "device": choice.device}
+	}
+	if mem.Wideband != nil {
+		out["wideband"] = mem.Wideband
 	}
 	writeJSON(w, 200, out)
 }
@@ -177,7 +189,7 @@ func (sv *Server) openFailure(port string, err error) string {
 		case serial.PortBusy:
 			return fmt.Sprintf("%s is busy (%s): another program probably has it open, and only one program can hold a serial port at a time. Close projectLAMBDA, or any other program that has the port open, and connect again. If \"Find the tuner\" asked this port a moment ago, wait a few seconds and connect again.", port, errText(err))
 		case serial.PortNotFound:
-			return fmt.Sprintf("%s is not there (%s). Windows may have given the tuner another port number, or the pairing may have been removed. Choose \"Look again\", or \"Find the tuner\", which asks every port listed.", port, errText(err))
+			return fmt.Sprintf("%s is not there (%s). Windows may have given the tuner another port number, or the pairing may have been removed. Choose \"Look again\", or \"Find the tuner\", which asks every port listed that the wideband controller does not hold.", port, errText(err))
 		}
 	}
 	msg := fmt.Sprintf("%s could not be opened: %s.", port, errText(err))

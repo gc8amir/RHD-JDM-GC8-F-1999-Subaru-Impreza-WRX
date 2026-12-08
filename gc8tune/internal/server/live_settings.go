@@ -15,10 +15,11 @@ import (
 )
 
 // liveSettingsFile is the file in the data folder that keeps what the live
-// link remembers between runs: the port the tuner last answered on, and the
-// values chosen for each ECU (by the firmware id it reports). projectLAMBDA
-// keeps "logging profiles" tied to an ECU id in the same spirit; nothing of
-// its files is read or written here.
+// link remembers between runs: the port the tuner last answered on, the
+// values chosen for each ECU (by the firmware id it reports), and the
+// wideband controller last started. projectLAMBDA keeps "logging profiles"
+// tied to an ECU id in the same spirit; nothing of its files is read or
+// written here.
 const liveSettingsFile = "live-settings.json"
 
 // maxProfiles bounds the number of ECUs whose choice is kept. This program
@@ -33,6 +34,53 @@ type liveSettings struct {
 	// rememberPort and rememberedPort).
 	LastDevice string              `json:"lastDevice,omitempty"`
 	Profiles   map[string][]string `json:"profiles,omitempty"` // firmware id → ids of the values asked for (see askedFor)
+	// Wideband is the wideband controller last started (see
+	// rememberController).
+	Wideband *widebandSettings `json:"wideband,omitempty"`
+}
+
+// widebandSettings is the wideband controller the owner last started: its
+// port, the unit it was set to send, and what the port list said of the
+// port then, where it said anything. It is given back to the page to fill
+// in its choice. The controller is started only when the owner starts it.
+type widebandSettings struct {
+	Port string       `json:"port"`
+	Unit string       `json:"unit"`
+	USB  *usbIdentity `json:"usb,omitempty"`
+}
+
+// keptController is what the settings keep of a controller started on port
+// with unit, whose port the list gave usb for.
+func keptController(port, unit string, usb usbIdentity) *widebandSettings {
+	out := &widebandSettings{Port: port, Unit: unit}
+	if usb.known() {
+		out.USB = &usb
+	}
+	return out
+}
+
+// clone is a copy of s that shares nothing with it.
+func (s *widebandSettings) clone() *widebandSettings {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	if s.USB != nil {
+		usb := *s.USB
+		out.USB = &usb
+	}
+	return &out
+}
+
+// equal says whether s and o keep the same.
+func (s *widebandSettings) equal(o *widebandSettings) bool {
+	if s == nil || o == nil {
+		return s == o
+	}
+	if s.Port != o.Port || s.Unit != o.Unit || (s.USB == nil) != (o.USB == nil) {
+		return false
+	}
+	return s.USB == nil || *s.USB == *o.USB
 }
 
 // loadLiveSettings reads what an earlier run kept. A file that is not there
@@ -54,6 +102,18 @@ func loadLiveSettings(path string) (liveSettings, error) {
 	out.LastPort = strings.TrimSpace(disk.LastPort)
 	if out.LastPort != "" && validBluetoothAddress(disk.LastDevice) {
 		out.LastDevice = strings.ToUpper(disk.LastDevice)
+	}
+	// A controller is kept only with a port other than the simulated car
+	// and one of the two units.
+	if wb := disk.Wideband; wb != nil {
+		port := strings.TrimSpace(wb.Port)
+		if port != "" && portKey(port) != portKey(SimPort) && (wb.Unit == unitLambda || wb.Unit == unitAFR) {
+			var usb usbIdentity
+			if wb.USB != nil {
+				usb = *wb.USB
+			}
+			out.Wideband = keptController(port, wb.Unit, usb)
+		}
 	}
 	known := map[string]bool{}
 	for _, p := range ssm.Params {
@@ -123,7 +183,7 @@ func (sv *Server) changeLiveSettings(change func(s *liveSettings) bool) {
 		return
 	}
 	if err := sv.saveLiveSettings(); err != nil {
-		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for this ECU) could not be written to %s (%v). It holds until the program ends.", filepath.Join(sv.cfg.DataDir, liveSettingsFile), err)
+		sv.liveSetNote = fmt.Sprintf("What the live link remembers (the tuner's port, the values chosen for this ECU, the wideband controller's port and unit) could not be written to %s (%v). It holds until the program ends.", filepath.Join(sv.cfg.DataDir, liveSettingsFile), err)
 		log.Printf("live settings not written: %v", err)
 		return
 	}
@@ -135,8 +195,10 @@ func (sv *Server) changeLiveSettings(change func(s *liveSettings) bool) {
 // said it was while the ECU answered there (id, from bindIdentity), not as
 // they say later. Where the records said nothing of the port, the address
 // kept with the same port stays.
+//
+// A port a wideband controller holds is not kept: it is not the tuner's.
 func (sv *Server) rememberPort(port string, id portIdentity) {
-	if port == "" || port == SimPort {
+	if port == "" || port == SimPort || sv.live.controllerHolds(port) {
 		return
 	}
 	device := id.device
@@ -148,6 +210,20 @@ func (sv *Server) rememberPort(port string, id portIdentity) {
 			return false
 		}
 		s.LastPort, s.LastDevice = port, device
+		return true
+	})
+}
+
+// rememberController keeps the wideband controller started on port, with
+// the unit it was set to send and what the port list gave for its port
+// (usb), for the page to fill in its choice next time.
+func (sv *Server) rememberController(port, unit string, usb usbIdentity) {
+	kept := keptController(port, unit, usb)
+	sv.changeLiveSettings(func(s *liveSettings) bool {
+		if s.Wideband.equal(kept) {
+			return false
+		}
+		s.Wideband = kept
 		return true
 	})
 }
@@ -213,7 +289,7 @@ func (sv *Server) rememberChoice(rom string, ids []string) {
 func (sv *Server) liveMemory() (liveSettings, string) {
 	sv.setMu.Lock()
 	defer sv.setMu.Unlock()
-	out := liveSettings{LastPort: sv.liveSet.LastPort, LastDevice: sv.liveSet.LastDevice, Profiles: map[string][]string{}}
+	out := liveSettings{LastPort: sv.liveSet.LastPort, LastDevice: sv.liveSet.LastDevice, Profiles: map[string][]string{}, Wideband: sv.liveSet.Wideband.clone()}
 	for rom, ids := range sv.liveSet.Profiles {
 		out.Profiles[rom] = append([]string(nil), ids...)
 	}

@@ -95,12 +95,12 @@ On Windows the defaults follow the Documents location configured in Windows, inc
 - Drafts: `<data>/drafts/<name>.tune`, each with `<name>.changes.md` beside it. A draft never replaces a file; an existing name is refused.
 - A draft is written and checked as `<name>.tune.part` and gets its name only when the read-back check has passed. A file that fails the check is set aside as `<name>.tune.REJECTED` (`-2`, `-3` and so on when that name is taken); it never has a name that ends in `.tune`.
 - Live recordings: `<data>/logs/live_<date>-<time>.csv`. (A recording of the simulated car is not saved.)
-- What the Live screen remembers (the tuner's port, the values chosen for each ECU): `<data>/live-settings.json`.
+- What the Live screen remembers (the tuner's port, the values chosen for each ECU, and the port, the unit and the USB ids and serial number of the wideband controller last started): `<data>/live-settings.json`.
 - The tune and logs you open are read and never modified.
 
 ## Privacy and network
 
-The program listens on the loopback address only and makes no connections to the internet. The page loads nothing from outside. Requests are accepted only from the page itself, with the access token. The one outside link is the serial port you choose on the Live screen.
+The program listens on the loopback address only and makes no connections to the internet. The page loads nothing from outside. Requests are accepted only from the page itself, with the access token. The outside links are the serial ports you choose on the Live screen: the tuner's, and, where you start one, the port of a wideband controller, which the program only reads.
 
 ## Documentation
 

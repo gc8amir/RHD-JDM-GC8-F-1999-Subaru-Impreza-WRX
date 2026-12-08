@@ -276,7 +276,7 @@ func TestConnectSaysWhyAPortDidNotOpen(t *testing.T) {
 	})
 	for port, want := range map[string][]string{
 		"COM3": {"COM3 is busy (Serial port busy): another program probably has it open", "Close projectLAMBDA"},
-		"COM4": {"COM4 is not there (Serial port not found)", "Look again"},
+		"COM4": {"COM4 is not there (Serial port not found)", "Look again", `"Find the tuner", which asks every port listed that the wideband controller does not hold.`},
 		"COM6": {"COM6 could not be opened: The semaphore timeout period has expired.", "by connecting to the device", "near the car"},
 		"COM9": {"COM9 could not be opened: made-up fault.", "powered and paired"},
 	} {
