@@ -416,10 +416,12 @@ const spellGap = 0.5
 // sample makes of that is its own business: one taken in steady running
 // usually counts whatever the answer.
 //
-// A run ends when its owner says so (end), which it does at a sample that
-// shows the condition is over and at a break in the recording, or when more
-// than spellGap seconds pass without a sample of the run. Samples that say
-// nothing either way are simply not added.
+// A run ends when its owner says so, which it does at a sample that shows
+// the condition is over (endAt) and at a break in the recording (end), or
+// when more than spellGap seconds pass without a sample of the run. Samples
+// that say nothing either way are simply not added: the time they stand
+// for is part of the run where a sample of the run, or the one that ends
+// it, follows them within spellGap seconds.
 type spell struct {
 	last int     // the last sample of the run
 	to   float64 // where the run reaches to: the time of its last sample plus what that sample stands for
@@ -443,6 +445,23 @@ func (s *spell) add(i int, at, dt float64, settle func(long bool)) {
 	s.last, s.to = i, at+dt
 	s.dur += dt
 	s.rows = append(s.rows, settle)
+}
+
+// endAt ends the run, if there is one, at sample i, taken at time at,
+// which shows that the condition is over. Samples between the last one of
+// the run and i said nothing either way: as between two samples of the run
+// (add), a short silence is part of the run and a longer one is not. So
+// how long the run lasted is judged from the samples that are left, as
+// "What the analyses assume" in docs/safety-and-limits.md says of a row
+// with an empty field, also where such a row is the last before the one
+// that ends the run (line 23cl).
+func (s *spell) endAt(i int, at float64) {
+	if len(s.rows) > 0 && i != s.last+1 {
+		if silent := at - s.to; silent > 0 && silent <= spellGap+timeSlack {
+			s.dur += silent
+		}
+	}
+	s.end()
 }
 
 // end closes the run, if there is one, and settles its samples.

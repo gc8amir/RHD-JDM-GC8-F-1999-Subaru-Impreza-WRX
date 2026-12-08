@@ -476,8 +476,8 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				// it holds against taking airflow out (above), so it sizes
 				// nothing either. Where it reads airflow all the same, the
 				// engine speed column is something else.
-				lean.end()
-				lean4.end()
+				lean.endAt(i, l.Time[i])
+				lean4.endAt(i, l.Time[i])
 				if ok && pos.Clamped == 0 && tbl.Z[0][pos.Index] > stoppedAirflow {
 					stoppedAir++
 					stoppedLogs[l.Name]++
@@ -493,9 +493,11 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 			cold := ect == nil || nan(ect[i]) || ect[i] < minECT
 			if known && !inPE {
 				// A sample that is not one of power mode ends a run of lean
-				// power-mode samples. One that says nothing does not.
-				lean.end()
-				lean4.end()
+				// power-mode samples. One that says nothing does not, and
+				// the time it stands for is part of the run where such a
+				// sample ends it soon after (spell.endAt, line 23cl).
+				lean.endAt(i, l.Time[i])
+				lean4.endAt(i, l.Time[i])
 			}
 			// Is there a wideband reading taken near this moment?
 			near := hasWB && !nan(lamHi[i])
@@ -614,7 +616,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 				if haveTgt {
 					// Judged against the commanded mixture and not that far
 					// out: a run of very lean samples ends here.
-					lean.end()
+					lean.endAt(i, l.Time[i])
 				}
 				// A wideband reading says nothing without the mixture the
 				// ECU commanded at that moment, and it cannot be worked out
@@ -630,7 +632,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						if !exceedsPercent((lamHi[i]/tgt-1)*100, leanMin) {
 							// Not lean as measured: a run of lean samples
 							// ends here.
-							lean4.end()
+							lean4.endAt(i, l.Time[i])
 						}
 					}
 					left("power mode, wideband reading that cannot be judged")
@@ -651,7 +653,7 @@ func MAF(cal *model.Cal, logs []*logdata.Log, opt MAFOptions) (*Proposal, error)
 						}
 					})
 				} else {
-					lean4.end()
+					lean4.endAt(i, l.Time[i])
 				}
 				if !steady || onEdge || nan(lamW[i]) || pr.assumed(i) {
 					switch {

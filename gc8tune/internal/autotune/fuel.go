@@ -266,8 +266,8 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			if rpm[i] < 400 {
 				leanRun, oddRun = 0, 0
 				peRun, wasPE = 0, false
-				lean4.end()
-				lean30.end()
+				lean4.endAt(i, l.Time[i])
+				lean30.endAt(i, l.Time[i])
 				p.Samples.reject("engine not running or no reading")
 				continue
 			}
@@ -368,16 +368,21 @@ func fuel(cal *model.Cal, logs []*logdata.Log, opt FuelOptions, seen func(mark))
 			// A run of lean samples ends at a sample that shows otherwise:
 			// one that is known not to be power mode, or one whose reading
 			// was judged and is not lean (or not under load). A sample that
-			// says nothing does not end it.
+			// says nothing does not end it, and the time it stands for is
+			// part of the run where such a sample ends it soon after
+			// (spell.endAt). Nor does a reading compared with the leanest
+			// mixture the ECU can have commanded (byLimit) that is not that
+			// far lean of it: it could not be judged, and may have been lean
+			// of the mixture commanded (line 23cl).
 			if known && !inPE {
-				lean4.end()
-				lean30.end()
+				lean4.endAt(i, l.Time[i])
+				lean30.endAt(i, l.Time[i])
 			}
-			if !nan(m) && !(highLoad && exceedsPercent(m, leanMin)) {
-				lean4.end()
+			if !nan(m) && (!highLoad || !byLimit && !exceedsPercent(m, leanMin)) {
+				lean4.endAt(i, l.Time[i])
 			}
-			if !nan(m) && known && m <= fuelMaxErr {
-				lean30.end()
+			if !nan(m) && known && !byLimit && m <= fuelMaxErr {
+				lean30.endAt(i, l.Time[i])
 			}
 			// Keep the conservative grid veto across the aligned reading range.
 			// Only controller observations count toward the findings and duration.
