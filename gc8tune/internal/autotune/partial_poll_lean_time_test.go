@@ -31,8 +31,9 @@ import (
 // The controller reads lambda 1.00 in cruise, 0.76 in the pull and 1.10 on
 // the ticks lean(tick) gives. poll(tick) says whether a poll in the pull is
 // there with every field ("complete"), with empty engine speed and load
-// fields ("partial") or not at all ("none"). The controller's source is
-// confirmed for the tune, with no delay.
+// fields ("partial"), with an empty engine speed field ("no speed") or load
+// field ("no load") only, or not at all ("none"). The controller's source
+// is confirmed for the tune, with no delay.
 func partialPollDrive(cal *model.Cal, rpm, load float64, throttle func(tick int) float64, poll func(tick int) string, lean func(tick int) bool) *logdata.Log {
 	const hz, every, ticks = 32, 8, 30 * 32
 	l := &logdata.Log{Name: "pull"}
@@ -58,8 +59,13 @@ func partialPollDrive(cal *model.Cal, rpm, load float64, throttle func(tick int)
 			r, ld, tps, manifold, front = rpm, load, throttle(tick), 190, 0.88
 		}
 		duty := cal.WGBaseDuty(r, tps) + 5
-		if kind == "partial" {
+		switch kind {
+		case "partial":
 			r, ld = math.NaN(), math.NaN()
+		case "no speed":
+			r = math.NaN()
+		case "no load":
+			ld = math.NaN()
 		}
 		for k, v := range map[string]float64{
 			logdata.RPM: r, logdata.Load: ld, logdata.TPS: tps, logdata.ECT: 90, logdata.O2Front: front,

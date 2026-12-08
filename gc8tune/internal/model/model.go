@@ -273,24 +273,70 @@ func (c *Cal) PETarget(rpm, load float64) float64 { return c.lookup(PEInitial, r
 // lean whichever of them applied. ok is false where the maps cannot be
 // looked up.
 func (c *Cal) LeanestCommanded(rpm, load float64) (lambda float64, ok bool) {
-	out := 1.0
-	for _, id := range []string{PEInitial, PEFinal, PESafe} {
-		v := c.lookup(id, rpm, load)
-		if math.IsNaN(v) {
-			if c.tables[id] != nil {
-				return 0, false
-			}
-			continue
-		}
-		if v > out {
-			out = v
-		}
-	}
+	return c.leanest(func(t *Table) float64 { return t.At(rpm, load) })
+}
+
+// LeanestCommandedAny is LeanestCommanded for a point of which the engine
+// speed, the load or both are not known: a value that is not a finite
+// number stands for any value. It is the leanest the ECU can have commanded
+// at any engine speed at that load, at any load at that engine speed, or
+// anywhere in the maps.
+func (c *Cal) LeanestCommandedAny(rpm, load float64) (lambda float64, ok bool) {
+	return c.leanest(func(t *Table) float64 { return t.Highest(rpm, load) })
+}
+
+// leanest is stoichiometric or the largest of the power-mode targets look
+// returns, whichever is leaner; ok is false without the first power-mode
+// map, or where look returns NaN for a map of the tune.
+func (c *Cal) leanest(look func(*Table) float64) (float64, bool) {
 	if c.tables[PEInitial] == nil {
 		return 0, false
 	}
+	out := 1.0
+	for _, id := range []string{PEInitial, PEFinal, PESafe} {
+		t := c.tables[id]
+		if t == nil {
+			continue
+		}
+		v := look(t)
+		if math.IsNaN(v) {
+			return 0, false
+		}
+		out = math.Max(out, v)
+	}
 	return out, true
 }
+
+// Highest is the largest value At gives at y and x, where a coordinate that
+// is not a finite number stands for any value of its axis. At interpolates
+// linearly between two breakpoints and holds the value of the last one
+// beyond it, so along an axis it gives no value larger than those at its
+// breakpoints: the largest is at one of them. NaN where a lookup fails or
+// there is none to make.
+func (t *Table) Highest(y, x float64) float64 {
+	ys, xs := []float64{y}, []float64{x}
+	if !finite(y) && t.Y != nil {
+		ys = t.Y
+	}
+	if !finite(x) && t.X != nil {
+		xs = t.X
+	}
+	out := math.NaN()
+	for _, yv := range ys {
+		for _, xv := range xs {
+			v := t.At(yv, xv)
+			if math.IsNaN(v) {
+				return v
+			}
+			if math.IsNaN(out) || v > out {
+				out = v
+			}
+		}
+	}
+	return out
+}
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // PEState says how the power mode entry thresholds compare with an operating
 // point. The map descriptions give a minimum throttle and a minimum load but

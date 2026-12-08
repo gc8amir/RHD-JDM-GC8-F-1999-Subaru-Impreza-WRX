@@ -154,22 +154,6 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 		loadKnown[i] = !nan(at(load, i))
 	}
 	loadEdges := peEdges(l, loaded, loadKnown)
-	// Where RPM is missing between two known points, a measured high-load
-	// excursion can still be compared to the leanest possible command over
-	// the entire calibration. Unknown RPM never supplies a local target.
-	global := 1.0
-	if cal.Table(model.PEInitial) == nil {
-		global = math.NaN()
-	}
-	for _, id := range []string{model.PEInitial, model.PEFinal, model.PESafe} {
-		if t := cal.Table(id); t != nil {
-			for _, row := range t.Z {
-				for _, v := range row {
-					global = math.Max(global, v)
-				}
-			}
-		}
-	}
 	partialUnlogged := func(k int) bool {
 		return nan(at(rpm, k), at(load, k)) && !logdata.ValidLambda(at(target, k))
 	}
@@ -189,9 +173,16 @@ func (f *fuelSourceFindings) inspect(cal *model.Cal, events []logdata.WidebandOb
 		return known[a] != known[b] || pe[a] != pe[b]
 	}
 	splitSourceRuns(events, func(a, b int) bool { return pr.assumed(a) || pr.assumed(b) || l.Gap[b] || operatingStateChanged(a, b) })
+	// A row without the command and without its engine speed, its load or
+	// both still has a leanest command to compare a reading with: the
+	// leanest the ECU can have commanded at any engine speed at its load,
+	// at any load at its engine speed, or anywhere in the maps (line 23cf).
 	reference := func(i int) (float64, bool) {
 		if partialUnlogged(i) {
-			return global, true
+			if ref, ok := cal.LeanestCommandedAny(at(rpm, i), at(load, i)); ok {
+				return ref, true
+			}
+			return math.NaN(), true
 		}
 		return mixtureReference(cal, at(target, i), at(rpm, i), at(load, i))
 	}

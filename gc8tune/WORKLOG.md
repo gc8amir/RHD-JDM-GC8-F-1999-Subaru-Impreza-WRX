@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 09:12 UTC.
+Last updated: 2026-12-08, 09:39 UTC.
 
 ## Progress
 
-**About 66 % (estimate; 336 of 507 points).** The figure is points done out of points in the
+**About 66 % (estimate; 338 of 510 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -178,11 +178,13 @@ is worked out again; the change is noted under the table.
 | 23cb. Found by the review of line 23bx before its commit (finding 1; in the code before it as well): a lean reading that the fuelling check counts but cannot judge against one poll (one judged against no poll, or one between two polls that is lean against one of them only) holds the fuel cells of its polls, but no timing or wastegate duty: next to a reading 12.5 % lean judged against no poll, the ignition analysis gave timing back on the cells of both polls, and the boost analysis added 2.70 more wastegate duty. Line 23by is to make a lean reading between two polls hold what it would hold on each of them. Wanted: these readings too, with tests | 2 | done with `02d971e` ("Commit by commit") |
 | 23cc. Found while writing the tests of line 23ca (in the code before it as well): a line above the heading with as many fields as the heading once a delimiter at the end of the line is dropped (a title followed by delimiters, a line of group names over the columns) is taken for the heading where a row with a number or a clock time in at least half of its fields lies within two lines of it; since line 23ca, also where a row of readings of one source lies there whose readings all sit under filled fields of that line. The columns are then named from that line, and the real heading, directly under it, is set aside, or read as a row of units where it holds a unit the program knows. A file with a line of group names, the heading, then one row of the controller's and a row of the ECU's lost that row before line 23ca and loses every channel since. The user guide asks for such a line to be deleted. Wanted: the heading found under such a line, with tests | 2 | open |
 | 23cd. Found by the tests of line 23bz (in the code of PR 32 and since; a P0: a missing warning, and timing and duty given back): in a log without the commanded mixture, a controller reading that can belong to an ECU poll without engine speed or load is marked as a reading of a moment that says two things, and counts no time in a lean stretch. A stretch of 16 readings of 1.10 at 32 a second, where the ECU can have commanded nothing leaner than 1.00, with such a poll in it, counts 15/32 s instead of half a second: where the throttle is moving it gives no warning, while the same stretch with that poll complete, or without it, gives "Lean under load, commanded mixture not logged" for 0.5 s. In steady running a stretch of 100 such readings is reported as 2.7 s instead of 3.1 s, with 15 readings of unknown dwell. With the setting "Count the front oxygen sensor below 5000 rpm" on, the front oxygen sensor reading rich on boost and no knock read, the timing and duty that the half-second stretch holds with that poll complete are given back and raised: +1.0° on one cell of the spark map and +2.7 to +3.0 % duty on three cells of the wastegate map of the simulated tune. Wanted: such a reading keeps its time in the stretch, with tests | 3 | done with `69c2016` ("Commit by commit") |
-| 23ce. Found by the tests of line 23bz (in the code of PR 32 and since; on the safe side): a controller reading between two ECU polls that each have a reading of their own at their moment changes what the polls are judged by, although neither is judged by it. In the fuelling check, one on a row whose time is an assumption holds the cell ("qualified wideband or logged commanded lambda is missing or implausible") and leaves both polls out as "time of the row assumed, not read from the log": in the test the cell changes +0.00 %, and -3.96 % where that reading's time is read from the log. In the MAF calibration, one whose time is an assumption, two written with the same time that differ, and one of 0 or below each hold the point for the same reason (+0.00 %, and -4.19 % without that reading) and leave both polls out as "power mode, no second wideband reading close by". One that says different things against the two polls (with "Ignore trims beyond" at 10 % and a long-term trim of +8 % at one of them) leaves both polls out for that reason as well. The user guide ("Which logs work") says that such a reading changes nothing for those rows. Wanted: the polls judged by their own readings, with tests | 2 | done with the commit of 2026-12-08, 09:12 UTC ("Commit by commit") |
-| 23cf. Found by the checks of line 23bz (in the code of PR 32 and since; a weaker warning): in a log without the commanded mixture, a reading next to an ECU row without engine speed is compared with the leanest target of the whole tune, also one at another load than the row's. With a tune whose power-mode targets are all richer than stoichiometric but one, 1.10 at 800 rpm and 0.10 g/rev, a reading of 1.06 next to such a row at 2.19 g/rev gives only "Wideband reading at a change of operating state", not "Lean under load, commanded mixture not logged", although no target at that load is leaner than 1.00. The fuel is held either way. Wanted: the bound at the row's load where the log has it, or the documents saying which bound is meant, with tests | 2 | open |
+| 23ce. Found by the tests of line 23bz (in the code of PR 32 and since; on the safe side): a controller reading between two ECU polls that each have a reading of their own at their moment changes what the polls are judged by, although neither is judged by it. In the fuelling check, one on a row whose time is an assumption holds the cell ("qualified wideband or logged commanded lambda is missing or implausible") and leaves both polls out as "time of the row assumed, not read from the log": in the test the cell changes +0.00 %, and -3.96 % where that reading's time is read from the log. In the MAF calibration, one whose time is an assumption, two written with the same time that differ, and one of 0 or below each hold the point for the same reason (+0.00 %, and -4.19 % without that reading) and leave both polls out as "power mode, no second wideband reading close by". One that says different things against the two polls (with "Ignore trims beyond" at 10 % and a long-term trim of +8 % at one of them) leaves both polls out for that reason as well. The user guide ("Which logs work") says that such a reading changes nothing for those rows. Wanted: the polls judged by their own readings, with tests | 2 | done with `6c8bc15` |
+| 23cf. Found by the checks of line 23bz (in the code of PR 32 and since; a weaker warning): in a log without the commanded mixture, a reading next to an ECU row without engine speed is compared with the leanest target of the whole tune, also one at another load than the row's. With a tune whose power-mode targets are all richer than stoichiometric but one, 1.10 at 800 rpm and 0.10 g/rev, a reading of 1.06 next to such a row at 2.19 g/rev gives only "Wideband reading at a change of operating state", not "Lean under load, commanded mixture not logged", although no target at that load is leaner than 1.00. The fuel is held either way. Wanted: the bound at the row's load where the log has it, or the documents saying which bound is meant, with tests | 2 | done with the commit of 2026-12-08, 09:39 UTC ("Commit by commit") |
 | 23cg. Found by the tests and checks of line 23bz: what the code does that the documents do not say, each to be written down or changed, with tests: (a) at a reading between two polls, a row without engine speed or load and without a command is left out of the comparison of power mode, where the list of states, read literally, makes it a change of state; (b) a row without engine speed counts as one at 400 rpm or more; (c) at a poll that does not show whether the ECU is in power mode, the first and last 0.3 s of power mode are told from the stretch at 1.2 g/rev or more (fuelling check and MAF calibration); (d) whether a reading judged against neither poll ends a lean stretch: in the MAF calibration, with a tune without the power-mode targets (`pe_initial`), a lean stretch across a poll without a command is named where no reading lies next to that poll, and not where two readings on target, judged against neither poll, do; (e) how a row marked `I` counts; (f) two different readings written with the same time between two polls, neither poll judged by them: the cell is held and both polls are left out as an implausible reading (settled with line 23ce: neither poll is set aside now); (g) a reading judged against the nearer poll keeps the fuel of the farther poll's cell too | 3 | open |
 | 23ch. Found by the checks of line 23bz (in the code of PR 32 and since; a missing warning and an untrue reason, the airflow kept either way): in the MAF calibration, (a) a lean stretch on the ECU polls keeps a point from losing airflow without a word where readings of the controller between those polls read on target: on a half-second burst of power mode read 8 % lean on point 44, after a pull that asks for 5 % less airflow there, two readings on target between two of its polls leave point 44 at +0.00 % with no hold reason and no warning or note, while the same burst without them gives "Wideband read lean in power mode for a while" and counts the point among those kept. The user guide says "The result names it, as a warning where that kept a point from losing airflow". (b) A point kept because a reading between two polls is leaner than "Ignore trims beyond" allows (lambda 1.20 against 0.80 commanded) gives as its hold reason "qualified wideband or logged commanded lambda is missing or implausible", though both are logged; the serious warning counts the point. (c) Found with the tests of line 23ce: a poll whose own reading has a time that is an assumption, marked `I`, or whose readings at one time differ, is left out of the MAF calibration as "power mode, no second wideband reading close by", though a reading lies at its moment; the fuelling check leaves the first out as "time of the row assumed, not read from the log" and the second as "implausible reading". Wanted: the result names each point a lean stretch kept, and each hold and each sample left out gives its own reason, with tests | 4 | open |
-| **Total** | **507** | **336 done** |
+| 23ci. Found with the tests of line 23cf (in the code of PR 32 and since; a missing warning, the fuel held either way): in a log without the commanded mixture, a reading that cannot be judged against one ECU poll is compared with no command at a poll without the commanded mixture and without its load or its engine speed, where it is counted under "Wideband reading at a change of operating state" or "Wideband reading judged against no ECU poll". In a probe, cruise at 2500 rpm and 0.80 g/rev with the throttle at 15 % and 9 controller readings of 1.10 around a poll without its load, which does not show whether the ECU is in power mode, gives no warning, though 1.10 is more than 4 % leaner than anything the ECU can have commanded at that engine speed; compared with that, the readings are counted under "Wideband reading at a change of operating state". The user guide ("Fuelling check") counts a reading that is "more than 4 % leaner than the command of a poll at 400 rpm or more that is in power mode, or does not show whether it is". Wanted: such a poll compared with the leanest command at what it shows, as line 23cf does for the verdict, or the documents saying it is not, with tests | 2 | open |
+| 23cj. Found with the tests of line 23cf (on `6c8bc15` as well; a duration in a note): in a log without the commanded mixture, the note "Wideband reading without the commanded mixture" gives 19.8 s for 20 s of power mode where one poll of the pull lacks its engine speed, its load or both, and 20.0 s where that poll is complete or left out. Safety and limits ("What the analyses assume"): "how long something lasted is then judged from the rows that are left". Wanted: the duration of the drive with that poll left out, with tests | 1 | open |
+| **Total** | **510** | **338 done** |
 
 Changes to the plan:
 
@@ -606,6 +608,9 @@ Changes to the plan:
 - 2026-12-08, 09:12 UTC. Line 23ch has a third item, (c), found with the
   tests of line 23ce: 1 point more, so the total went from 506 to 507.
   With line 23ce done, 336 of 507 points are done: 66 %. Next: line 23cf.
+- 2026-12-08, 09:39 UTC. Two lines are new, found with the tests of line
+  23cf: 23ci (2) and 23cj (1), so the total went from 507 to 510. With
+  line 23cf done, 338 of 510 points are done: 66 %. Next: line 23ci.
 
 ## Flagged for a deeper review
 
@@ -630,7 +635,7 @@ First: the safety of a suggestion, or what is sent to the ECU.
 | `02d971e` (lines 23by, 23cb) | a lean reading between two ECU polls, or one the fuelling check counts but cannot judge against one poll, holds timing and duty at the place of each poll it can belong to | `autotune/against.go` (`places`, `onDuty`, `onCells`, `what`), `fuel_observations.go` (the two marks, `unjudged`) | decides when advance or wastegate duty may be added next to a lean reading |
 | `52d9faa` (line 23bw) | a lean reading between two polls keeps holding the MAF points where the long-term trim hides the polls' own | `autotune/maf.go` (the condition under which a poll's own reading takes the place of a reading between two polls) | decides when airflow may be taken out of the MAF curve next to a lean reading |
 | `69c2016` (line 23cd) | a poll without engine speed or load takes no time out of a lean stretch | `autotune/fuel_observations.go` (`inspect`: the readings next to such a poll) | decides how long a lean stretch lasted, and with it whether a lean warning is given and whether timing and duty are held next to it |
-| the commit of 2026-12-08, 09:12 UTC (line 23ce) | a reading between two polls that neither is judged by changes nothing for them | `logdata/log.go` (`shifted`, `WidebandAlignment`, `RestsOn`); `autotune/fuel_observations.go` (`inspect`), `maf.go` (the loop over the controller's instants), `types.go` (`restsOn`) | decides which polls size a fuel or airflow reduction and which a doubtful reading sets aside |
+| `6c8bc15` (line 23ce) | a reading between two polls that neither is judged by changes nothing for them | `logdata/log.go` (`shifted`, `WidebandAlignment`, `RestsOn`); `autotune/fuel_observations.go` (`inspect`), `maf.go` (the loop over the controller's instants), `types.go` (`restsOn`) | decides which polls size a fuel or airflow reduction and which a doubtful reading sets aside |
 
 Second: getting a lost link back, and which times count as measured.
 
@@ -653,7 +658,112 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 09:12 UTC. "autotune, logdata: a reading between two polls that neither is judged by changes nothing for them
+**2026-12-08, 09:39 UTC. "autotune, model: a reading next to a poll without engine speed or load is compared with the leanest command at what that poll shows
+(line 23cf)"** (parent `6c8bc15`).
+- Why: line 23cf (found by the checks of line 23bz; in the code of PR 32,
+  `193717e`, and since; a weaker warning). In a log without the commanded
+  mixture, a controller reading next to an ECU poll without engine speed,
+  without load, or without either was compared with the leanest
+  power-mode target anywhere in the tune. Where one target leaner than
+  stoichiometric lies at another engine speed and load than the poll's,
+  such a reading was not lean against that bound, though it is leaner than
+  anything the ECU can have commanded at the poll's load, or at its engine
+  speed. In the test, the simulated tune holds one target of 1.10 (1.0987
+  on the map's grid) at the lowest engine speed and load of `pe_initial`,
+  and a steady pull at 4000 rpm and 2.19 g/rev reads lambda 1.10 for
+  3.1 s. With the poll at 20 s without its engine speed, or without its
+  load, "Lean under load, commanded mixture not logged" gave 2.7 s and 85
+  readings, not 3.1 s and 100, and 15 readings were counted under
+  "Wideband reading at a change of operating state" instead. The same
+  cells were held either way: "Fuel changes held under load" counts 16
+  before and after, and in a probe the cells of timing and duty held next
+  to the lean readings are the same, on that pull and on one with the
+  throttle closing. On the second, the reason given for those holds was
+  that of a reading that cannot be judged against one poll; it is now that
+  of the drive with the poll complete.
+- What changed:
+  - `internal/model/model.go`: `LeanestCommandedAny` (new) is
+    `LeanestCommanded` for a point whose engine speed, load or both are
+    not known (a value that is not a finite number stands for any value):
+    the leanest the ECU can have commanded at any engine speed at that
+    load, at any load at that engine speed, or anywhere in the maps.
+    `Table.Highest` (new) gives the largest value `At` gives there: `At`
+    interpolates linearly between two breakpoints and holds the last
+    one's value beyond it, so the largest lies at a breakpoint of the
+    unknown axis. The two share `leanest` (stoichiometric or the leanest
+    of the three power-mode maps, whichever is leaner; no value without
+    `pe_initial` or where a lookup fails), and `LeanestCommanded` gives
+    what it gave.
+  - `internal/autotune/fuel_observations.go` (`inspect`): a poll without
+    the commanded mixture and without its engine speed, its load or both
+    is compared with `LeanestCommandedAny` at what it shows; the bound
+    over the whole tune (`global`) is gone. For a poll without either,
+    the two are the same.
+  - `docs/user-guide.md` and `docs/safety-and-limits.md` ("Fuelling
+    check"): which bound a reading without the commanded mixture is
+    compared with: the leanest at the engine speed and load of the poll
+    it is compared with; for a poll without its engine speed, at its load
+    at any engine speed; without its load, at its engine speed at any
+    load; without either, anywhere in the maps.
+- Tests: `autotune/lean_bound_test.go` (new): the tune described above,
+  in which every other target is stoichiometric or richer, and the
+  leanest command at the pull's load at any engine speed, and at its
+  engine speed at any load, is 1.00. With the poll at 20 s without its
+  engine speed, or without its load, the lean finding is that of the
+  drive with that poll complete. And the other side: with that poll
+  without either, the readings next to it are compared with the whole
+  tune (1.0987) and counted under "Wideband reading at a change of
+  operating state". `partial_poll_lean_time_test.go`: the drive can leave
+  out a poll's engine speed only, or its load only. `model/model_test.go`:
+  `TestLeanestCommandedAny` (known points; any engine speed at the load
+  of the lean target, at another load and between two load breakpoints;
+  any load; anywhere; infinities; `LeanestCommanded` takes no unknown
+  coordinate; a lean target in `pe_final` or `pe_safe` counts; a tune of
+  another calibration, without the maps, gives no value) and
+  `TestTableHighest` (a hand-made table, a one-row table, a single value,
+  a table holding NaN, one without columns). On the code before this
+  change, the first autotune test fails for both kinds of poll; the
+  second guards the bound where both are missing.
+- Mutations: 15 of 16 caught (on the model tests, and on the tests above
+  for the fuelling check): in `Highest`, any engine speed or any load not
+  taken, an infinity taken as a value, the lowest in place of the
+  highest, a failed lookup passed over, and no lookup giving minus
+  infinity; in `leanest`, no stoichiometric floor, no check for
+  `pe_initial`, a failed lookup passed over, and `pe_initial` alone (no
+  test caught this one at first: the cases of `pe_final` and `pe_safe`
+  were written for it); `LeanestCommanded` taking an unknown coordinate
+  as any value; in the fuelling check, the bound at the poll's own point
+  (none for a poll without engine speed or load), stoichiometric alone,
+  such a poll not told apart, and the whole tune for every such poll. Not
+  caught: a poll without a bound, as in a tune without `pe_initial`,
+  compared with stoichiometric in its place; no tune of the tests lacks
+  that map, and the whole autotune suite passes with it.
+- Left as it is: two new lines, found with the tests of this line. 23ci:
+  a reading that cannot be judged against one poll is still compared with
+  no command at a poll without the commanded mixture and without its load
+  or engine speed, where it is counted under "Wideband reading at a change
+  of operating state" or "Wideband reading judged against no ECU poll": in
+  a probe, cruise at 2500 rpm with 9 readings of 1.10 around a poll
+  without its load gives no warning. 23cj: the note "Wideband reading
+  without the commanded mixture" gives 19.8 s for 20 s of power mode where
+  one poll lacks its engine speed, its load or both, and 20.0 s where that
+  poll is complete or left out. A poll without its engine speed still
+  counts as one at 400 rpm or more (line 23cg (b)).
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: no wideband log of this car exists; the readings were made
+  in tests. Whether the owner's base maps hold a power-mode target leaner
+  than stoichiometric is not known here (they stay unopened); where none
+  does, the bound is stoichiometric whatever a poll lacks, and this change
+  makes no difference.
+- Deeper review: not flagged: the cells held for fuel, timing and duty
+  are the same as before in every case tried, and the lookup that
+  `LeanestCommanded` now shares with the new bound gives what it gave (its
+  mutations caught). It changes which finding names the lean readings next
+  to such a poll, and how long the lean stretch is said to last.
+- Next for Codex: please replay `6c8bc15` and this commit. Next here: line
+  23ci, then 23cj, 23cc, 23cg, 23ch, 19f, 19g, 19h, 23v and 22d.
+
+**2026-12-08, 09:12 UTC. `6c8bc15` "autotune, logdata: a reading between two polls that neither is judged by changes nothing for them
 (line 23ce)"** (parent `69c2016`).
 - Why: line 23ce (found by the tests of line 23bz; in the code of PR 32,
   `193717e`, and since; on the safe side). A controller reading between two

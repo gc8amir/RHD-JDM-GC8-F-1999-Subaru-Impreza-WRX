@@ -426,3 +426,130 @@ func TestScalarAndFlag(t *testing.T) {
 		t.Error("a missing switch must read as off")
 	}
 }
+
+// LeanestCommandedAny is LeanestCommanded for a point of which the engine
+// speed, the load or both are not known: a value that is not a finite
+// number stands for any value of its axis (line 23cf).
+func TestLeanestCommandedAny(t *testing.T) {
+	f, c := synth(t)
+	pe := c.Table(model.PEInitial)
+	ny, nx := len(pe.Y), len(pe.X)
+	nan, inf := math.NaN(), math.Inf(1)
+	// No power-mode target of the simulated tune is leaner than
+	// stoichiometric.
+	for _, y := range []float64{pe.Y[0], pe.Y[ny-1], nan} {
+		for _, x := range []float64{pe.X[0], pe.X[nx-1], nan} {
+			if v, ok := c.LeanestCommandedAny(y, x); !ok || v != 1 {
+				t.Errorf("simulated tune: LeanestCommandedAny(%v, %v) = %v, %v; want 1", y, x, v, ok)
+			}
+		}
+	}
+	// One target leaner than stoichiometric, at the lowest engine speed and
+	// load of the first power-mode map.
+	c = set(t, f, model.PEInitial, 0, 0, 1.10)
+	pe = c.Table(model.PEInitial)
+	lean, next := pe.Z[0][0], pe.Z[0][1]
+	if !near(lean, 1.10, .002) || next > 1 {
+		t.Fatalf("pe_initial[0][0] = %v, [0][1] = %v", lean, next)
+	}
+	for _, k := range []struct {
+		why             string
+		rpm, load, want float64
+	}{
+		{"at the lean target", pe.Y[0], pe.X[0], lean},
+		{"at another point", pe.Y[ny-1], pe.X[nx-1], 1},
+		{"any engine speed at the load of the lean target", nan, pe.X[0], lean},
+		{"any engine speed at another load", nan, pe.X[nx-1], 1},
+		{"any engine speed between two load breakpoints", nan, (pe.X[0] + pe.X[1]) / 2, max(1, (lean+next)/2)},
+		{"any load at the engine speed of the lean target", pe.Y[0], nan, lean},
+		{"any load at another engine speed", pe.Y[ny-1], nan, 1},
+		{"anywhere in the maps", nan, nan, lean},
+		{"an infinite engine speed stands for any", inf, pe.X[0], lean},
+		{"an infinite load stands for any", pe.Y[ny-1], -inf, 1},
+		{"both infinite", -inf, inf, lean},
+	} {
+		if v, ok := c.LeanestCommandedAny(k.rpm, k.load); !ok || !near(v, k.want, 1e-9) {
+			t.Errorf("%s: LeanestCommandedAny(%v, %v) = %v, %v; want %v", k.why, k.rpm, k.load, v, ok, k.want)
+		}
+	}
+	// LeanestCommanded takes no unknown coordinate, and a known point gives
+	// the same as LeanestCommandedAny.
+	for _, k := range [][2]float64{{nan, pe.X[0]}, {pe.Y[0], nan}, {nan, nan}} {
+		if v, ok := c.LeanestCommanded(k[0], k[1]); ok {
+			t.Errorf("LeanestCommanded(%v, %v) = %v, want no value", k[0], k[1], v)
+		}
+	}
+	if v, ok := c.LeanestCommanded(pe.Y[0], pe.X[0]); !ok || v != lean {
+		t.Errorf("LeanestCommanded at the lean target = %v, %v; want %v", v, ok, lean)
+	}
+	// The other two power-mode maps count as well.
+	for _, id := range []string{model.PEFinal, model.PESafe} {
+		g, _ := synth(t)
+		c := set(t, g, id, 0, 0, 1.10)
+		tb := c.Table(id)
+		lean := tb.Z[0][0]
+		if !near(lean, 1.10, .002) {
+			t.Fatalf("%s[0][0] = %v", id, lean)
+		}
+		if v, ok := c.LeanestCommandedAny(nan, nan); !ok || v != lean {
+			t.Errorf("a lean target in %s: LeanestCommandedAny anywhere = %v, %v; want %v", id, v, ok, lean)
+		}
+		if v, ok := c.LeanestCommanded(tb.Y[0], tb.X[0]); !ok || v != lean {
+			t.Errorf("a lean target in %s: LeanestCommanded there = %v, %v; want %v", id, v, ok, lean)
+		}
+	}
+	// Without the power-mode maps there is no leanest command.
+	other := bytes.Replace(sim.Tune(sim.TuneOptions{}), []byte(`".cal_id": "AE481"`), []byte(`".cal_id": "AE999"`), 1)
+	g, err := tune.Parse(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := model.Bind(g).LeanestCommandedAny(nan, nan); ok {
+		t.Errorf("a tune without power-mode maps: LeanestCommandedAny = %v, want no value", v)
+	}
+}
+
+// Highest is the largest value At gives at a point, where a coordinate that
+// is not a finite number stands for any value of its axis (line 23cf).
+func TestTableHighest(t *testing.T) {
+	nan, inf := math.NaN(), math.Inf(1)
+	tb := &model.Table{
+		X: []float64{0, 10, 20},
+		Y: []float64{1000, 2000},
+		Z: [][]float64{{0, 10, 50}, {100, 110, 20}},
+	}
+	for _, c := range []struct{ y, x, want float64 }{
+		{1500, 5, 55},   // a known point: as At
+		{nan, 5, 105},   // any row: the larger of 5 and 105
+		{nan, 15, 65},   // between two columns: the larger of 30 and 65
+		{nan, 99, 50},   // beyond the last column: held there, 50 and 20
+		{1000, nan, 50}, // any column of the first row
+		{1500, nan, 60}, // between two rows: 50, 60 and 35
+		{nan, nan, 110}, // anywhere
+		{inf, 20, 50},   // an infinity stands for any value too
+		{1000, -inf, 50},
+	} {
+		if got := tb.Highest(c.y, c.x); !near(got, c.want, 1e-9) {
+			t.Errorf("Highest(%v, %v) = %v, want %v", c.y, c.x, got, c.want)
+		}
+	}
+	row := &model.Table{X: []float64{1, 2, 4}, Z: [][]float64{{10, 20, 40}}}
+	if got := row.Highest(nan, 3); !near(got, 30, 1e-9) {
+		t.Errorf("one-row table: Highest(NaN, 3) = %v, want 30 (the row axis is ignored)", got)
+	}
+	if got := row.Highest(12345, nan); got != 40 {
+		t.Errorf("one-row table: Highest(_, NaN) = %v, want 40", got)
+	}
+	if got := (&model.Table{Z: [][]float64{{7}}}).Highest(nan, nan); got != 7 {
+		t.Errorf("single value: got %v", got)
+	}
+	// A lookup that fails, or none to make, gives no value.
+	bad := &model.Table{X: []float64{0, 10}, Y: []float64{1000, 2000}, Z: [][]float64{{0, nan}, {100, 110}}}
+	if got := bad.Highest(nan, nan); !math.IsNaN(got) {
+		t.Errorf("a table holding NaN: Highest = %v, want NaN", got)
+	}
+	empty := &model.Table{X: []float64{}, Y: []float64{1000}, Z: [][]float64{{}}}
+	if got := empty.Highest(1000, nan); !math.IsNaN(got) {
+		t.Errorf("a table without columns: Highest = %v, want NaN", got)
+	}
+}
