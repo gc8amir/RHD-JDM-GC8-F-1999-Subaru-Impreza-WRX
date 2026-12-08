@@ -134,7 +134,9 @@ func TestDriveDetailsRecordIntentAndSurviveRestart(t *testing.T) {
 		{second, "1234567890", "saved", []string{"rpm", "maf_v", "batt"}, []string{"maf_v"}, []string{"Time (s)", "MAF sensor voltage (V)"}, []string{"2"}},
 		{third, "1234567890", "saved-fallback-standard", []string{"rpm", "maf_v", "batt"}, []string{"ect"}, []string{"Time (s)", "Coolant temperature (°C)"}, []string{"-40"}},
 		{fourth, "0102030405", "all-supported", []string{"rpm", "batt"}, []string{"rpm", "batt"}, []string{"Time (s)", "Engine speed (rpm)", "Battery voltage (V)"}, []string{"2000", "12"}},
-		{fifth, "0102030405", "standard", []string{"rpm"}, []string{"rpm"}, []string{"Time (s)", "Engine speed (rpm)"}, []string{"2000"}},
+		// The standard set is what was asked for: the values of it that
+		// the ECU did not offer are named as asked for and not recorded.
+		{fifth, "0102030405", "standard", strings.Split(coreIDs(), ","), []string{"rpm"}, []string{"Time (s)", "Engine speed (rpm)"}, []string{"2000"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.mode, func(t *testing.T) {

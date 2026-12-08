@@ -226,7 +226,7 @@ type liveChoice struct {
 	params    []ssm.Param
 	note      string
 	omitted   []omittedLiveParam
-	leftOut   []string // remembered values the ECU did not offer, named in note
+	leftOut   []string // values asked for that the ECU did not offer, named in note
 }
 
 // notAdvertised is why a value asked for by id is not read when the ECU
@@ -382,8 +382,31 @@ func chooseValues(req connectRequest, avail []ssm.Param, kept []string) (choice 
 			choice.params = append(choice.params, p)
 		}
 	}
+	// A value of the standard set that the ECU does not offer is left out,
+	// and named: in the note, and, where the standard set was asked for,
+	// among the values asked for and not recorded in the details of a
+	// recording.
+	var standard, notOffered []string
+	for _, p := range ssm.Params {
+		if !p.Core {
+			continue
+		}
+		standard = append(standard, p.ID)
+		if _, offered := byID[p.ID]; !offered {
+			notOffered = append(notOffered, p.ID)
+		}
+	}
 	if choice.mode == "standard" {
-		choice.requested = paramIDs(choice.params)
+		choice.requested = standard
+	}
+	if len(notOffered) > 0 {
+		n := len(notOffered)
+		choice.note = strings.TrimSpace(choice.note + " " + fmt.Sprintf("%d of the standard values %s not offered when this link started and %s left out: %s.", n, plural3(n, "was", "were"), plural3(n, "is", "are"), names(notOffered)))
+		for _, id := range notOffered {
+			if !slices.Contains(choice.leftOut, id) {
+				choice.leftOut = append(choice.leftOut, id)
+			}
+		}
 	}
 	return choice
 }

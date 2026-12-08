@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 const driveDetailsPrefix = "# gc8tune drive:"
@@ -23,6 +24,11 @@ type DriveDetails struct {
 	Selection string   `json:"selection"`
 	Requested []string `json:"requested"`
 	Recorded  []string `json:"recorded"` // parameter IDs in physical CSV column order
+	// StartedAt is when the recording started, by the clock of the
+	// computer that made it, with the offset of its time zone from UTC
+	// (RFC 3339): the moment its time column counts from. Recordings made
+	// before it was kept have none.
+	StartedAt string `json:"startedAt,omitempty"`
 }
 
 func (d *DriveDetails) validate(channelCount int) error {
@@ -36,6 +42,11 @@ func (d *DriveDetails) validate(channelCount int) error {
 	}
 	if d.Selection == "" || len(d.Requested) == 0 {
 		return errors.New("missing parameter selection in drive details")
+	}
+	if d.StartedAt != "" {
+		if _, err := time.Parse(time.RFC3339, d.StartedAt); err != nil {
+			return errors.New("invalid start time in drive details")
+		}
 	}
 	if len(d.Recorded) == 0 || len(d.Recorded) != channelCount {
 		return errors.New("recorded parameter count disagrees with the CSV heading")

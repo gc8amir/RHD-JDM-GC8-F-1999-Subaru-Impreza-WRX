@@ -8,6 +8,15 @@ const selectionNames = {
   'all-supported': 'All available channels',
 };
 
+// startedText writes the start of a recording (RFC 3339, as its drive
+// details keep it) as the date and time by the clock of the computer that
+// made it, with that clock's offset from UTC.
+export function startedText(at) {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:\d{2})$/i.exec(at);
+  if (!m) return at;
+  return `${m[1]} ${m[2]} (UTC${m[3].toUpperCase() === 'Z' ? '' : m[3]})`;
+}
+
 export function driveDetailsView(details) {
   if (!details) {
     return h('p', { class: 'small muted', text: 'This recording has no saved ECU or parameter-selection details.' });
@@ -17,6 +26,7 @@ export function driveDetailsView(details) {
   const ids = (values) => h('dd', null, values.map((id, i) =>
     [i ? ', ' : '', h('code', { text: id || '(empty ID)' })]));
   return h('dl', { class: 'kv small' },
+    details.startedAt ? [h('dt', { text: 'Started (computer clock)' }), h('dd', { text: startedText(details.startedAt) })] : null,
     h('dt', { text: 'ECU firmware ID' }), h('dd', null, h('code', { text: details.romId })),
     h('dt', { text: 'SSM system ID' }), h('dd', null, h('code', { text: details.ssmId })),
     h('dt', { text: 'Selection' }), h('dd', { text: Object.hasOwn(selectionNames, details.selection) ? selectionNames[details.selection] : details.selection }),

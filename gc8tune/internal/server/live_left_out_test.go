@@ -1,6 +1,9 @@
 package server
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +28,30 @@ var (
 	engineSpeedOnly = []byte{1}
 	everyValue      = ssm.NewSimECU().Caps
 )
+
+// standardNames lists the names of the values of the standard set, but
+// for those with the ids given, in the order of ssm.Params.
+func standardNames(but ...string) string {
+	var out []string
+	for _, p := range ssm.Params {
+		if p.Core && !slices.Contains(but, p.ID) {
+			out = append(out, p.Name)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// standardLeftOut is the note on the values of the standard set that an
+// ECU offering only the values with the ids given does not offer.
+func standardLeftOut(offered ...string) string {
+	n := 0
+	for _, p := range ssm.Params {
+		if p.Core && !slices.Contains(offered, p.ID) {
+			n++
+		}
+	}
+	return fmt.Sprintf("%d of the standard values were not offered when this link started and are left out: %s.", n, standardNames(offered...))
+}
 
 // bringBack loses the link and lets it come back to an ECU that offers
 // caps, and returns the status once it is back for the n-th time.
@@ -86,7 +113,12 @@ func TestRememberedValuesLeftOutAreSaidToBeOfferedOnceTheLinkComesBackToAnECUTha
 		back       string // added to the note while an ECU that offers every value is read
 	}{
 		{"one of two", []string{"rpm", "maf_v"}, engineSpeedOnly, chosen + "1 of them was not offered when this link started and is left out: MAF sensor voltage" + why, voltage},
-		{"none", []string{"maf_v"}, engineSpeedOnly, "None of the values chosen for this ECU last time was offered when this link started (MAF sensor voltage), so the standard set is read.", voltage},
+		// The standard set read instead names the values of it that the
+		// ECU does not offer (line 19h), and they are said to be offered
+		// once the link comes back to an ECU that offers them, the MAF
+		// sensor voltage once.
+		{"none", []string{"maf_v"}, engineSpeedOnly, "None of the values chosen for this ECU last time was offered when this link started (MAF sensor voltage), so the standard set is read. " + standardLeftOut("rpm"),
+			" The ECU offers MAF sensor voltage, " + standardNames("rpm", "maf_v") + " now: connect again to read them."},
 		// Offered by the ECU, but unconfirmed values are switched off: it
 		// is not offered now either.
 		{"unconfirmed", []string{"rpm", "iam"}, everyValue, chosen + "1 of them was not offered when this link started and is left out: " + iam.Name + why, ""},

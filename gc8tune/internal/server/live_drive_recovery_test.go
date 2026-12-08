@@ -20,9 +20,18 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 	for _, mode := range []string{"stopped", "crash", "storage-fault"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
-			s, err := newCaptureSpoolWithDetails(dir, time.Now(), []ssm.Param{rpm}, true, details)
+			start := time.Now()
+			s, err := newCaptureSpoolWithDetails(dir, start, []ssm.Param{rpm}, true, details)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// The file keeps the details of the link with the start of
+			// this recording; the link's own details are left as they
+			// are, for the next recording on it.
+			want := *details
+			want.StartedAt = start.Format(startedAtLayout)
+			if details.StartedAt != "" {
+				t.Fatalf("starting a recording changed the details of its link: %+v", details)
 			}
 			for i := 0; i < 3; i++ {
 				if err := s.append(float64(i), []float64{float64(1000 + i)}, i == 1, i == 2, logdata.PortChange{}); err != nil {
@@ -60,7 +69,7 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if mode == "stopped" && (entry == nil || !reflect.DeepEqual(entry.Log.DriveDetails, details)) {
+				if mode == "stopped" && (entry == nil || !reflect.DeepEqual(entry.Log.DriveDetails, &want)) {
 					t.Fatal("auto-opened drive lost the snapshot")
 				}
 				if mode == "storage-fault" && (entry != nil || !strings.HasSuffix(saved, "-interrupted.csv")) {
@@ -72,7 +81,7 @@ func TestDriveDetailsSurviveInterruptedJournalAndNormalSave(t *testing.T) {
 				t.Fatalf("saved bytes differ from the complete prefix: %v", err)
 			}
 			reopened, err := logdata.ReadDriveDetails(bytes.NewReader(got))
-			if err != nil || !reflect.DeepEqual(reopened, details) {
+			if err != nil || !reflect.DeepEqual(reopened, &want) {
 				t.Fatalf("saved metadata %+v, err %v", reopened, err)
 			}
 			parsed, err := logdata.ParseCSV("drive.csv", got, logdata.Options{})

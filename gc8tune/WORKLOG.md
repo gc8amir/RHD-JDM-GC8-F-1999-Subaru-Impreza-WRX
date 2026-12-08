@@ -5,11 +5,11 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-08, 12:37 UTC.
+Last updated: 2026-12-08, 13:04 UTC.
 
 ## Progress
 
-**About 68 % (estimate; 355 of 525 points).** The figure is points done out of points in the
+**About 68 % (estimate; 357 of 525 points).** The figure is points done out of points in the
 plan. The points are an estimate of effort, not a measurement. When a review
 turns up more work than its line allows for, the total grows and the figure
 is worked out again; the change is noted under the table.
@@ -77,8 +77,8 @@ is worked out again; the change is noted under the table.
 | 19d. Line 19 (from the check): the tuner's two Bluetooth ports told apart on Windows (outgoing or incoming, and the address of the device an outgoing port connects to, from the port's device instance id); the tuner found again by that address when Windows has given it another COM number, and a number now given to another device not offered for it; a port in use by another program, a port that is not there, a device out of reach and an ECU that does not answer each said as what they are | 2 | done with the commit of 2026-12-07, 17:55 UTC ("Commit by commit") |
 | 19e. Line 19: the AEM 30-0310 read on a second serial port while the link runs (AEM's manual 10-0310: 9600 bit/s, 8 data bits, no parity, 1 stop bit, a value and CR LF), each reading kept with its age in the recording, gaps marked, nothing sent to that port; a reading taken as measured lambda only as the oxygen rules allow | 3 | open; a guess |
 | 19f. Line 19 (from the check): a Bluetooth link that drops without an error (the port goes quiet) is waited for until Disconnect, also with "Reconnect by itself" ticked. Wanted: with the tick, a link that stays quiet is brought back like one whose port failed | 2 | done with `4bfdd56` |
-| 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | done with the commit of 2026-12-08, 12:37 UTC ("Commit by commit") |
-| 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | open |
+| 19g. Line 19 (from the check): after a lost link is back, the graphs on Live join the readings before the break to those after it | 1 | done with `50a51f2` |
+| 19h. Line 19 (from the check): values of the standard set that the ECU does not offer are left out without being named; a recording keeps its start only as the local time in its file name | 2 | done with the commit of 2026-12-08, 13:04 UTC ("Commit by commit") |
 | 19i. Line 19 (from the check): four sentences of the capability map that the code does not keep: "tested with ... a virtual serial link" (that replay was Codex's, outside this repository), "the standard diagnostic values only" (an unconfirmed advance-multiplier address can be ticked), a wideband column "recognised and used" (used only once it is confirmed), and the 58 archived originals (Codex's replay) | 1 | open |
 | 19j. Line 19: a direct Bluetooth socket connection as projectLAMBDA's own logs show it using, and the comparison against beta 1.7.3.6: not built or done here; said plainly in the capability map | 1 | open |
 | 20. Two independent final reviews together with Codex (owner, 2026-12-07): each one a review here by agents that did not write the code, the same commit handed to Codex, and what both turn up fixed | 6 | open; a guess |
@@ -190,7 +190,7 @@ is worked out again; the change is noted under the table.
 | 23cn. Found with the tests of line 23cl (a P0): in the airflow analysis a reading more than 4 % leaner than commanded on a poll without its long-term trim does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings, though one that is not lean ends it. The fuelling check counts it, and the documents define a lean reading by the commanded mixture alone. Half a second of readings 8 % lean at the start of power mode, whose first poll lies on another MAF point and lacks its long-term trim, counted 0.375 s: the analysis took 3.37 % out of the point, which the drive with that poll complete keeps. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23co. Found with the tests of line 23cl (a P0): in the pass over the ECU's polls the airflow analysis judges whether a sample is lean for a stretch by the value read between the two readings around its moment, not by the leaner of them, as the fuelling check, the very-lean check and Safety and limits do ("by the leanest of the readings around a sample's moment"). Five rows of power mode, all in its first or last 0.3 s: three read 8 % lean, the fourth has no wideband reading, the fifth reads rich. The fourth is read across as 1.5 % lean, ends the stretch at 0.375 s, and the analysis takes 3.37 % out of the point, which judging by the leaner reading keeps. Wanted: the leaner reading, with tests | 2 | done with `8162651` ("Commit by commit") |
 | 23cp. Found while fixing lines 23cn and 23co (a P0): in the airflow analysis a reading on a poll without the commanded mixture that is more than 4 % leaner than the leanest mixture the ECU can have commanded there does not count towards a lean stretch, in the pass over the ECU's polls nor in the pass over the controller's readings. The fuelling check counts it, and Safety and limits ("Fuelling check") reports such a reading as lean. Half a second of readings 8 % leaner than commanded at the start of power mode, whose first poll lies on another MAF point, lacks its commanded mixture and reads 8 % leaner than the leanest command there, counted 0.375 s: the analysis took 3.37 % out of the point and gave no "Wideband read lean in power mode for a while", where the drive with every poll complete keeps the point and gives the warning. Wanted: such a reading counted as lean, with tests | 2 | done with `8162651` ("Commit by commit") |
-| **Total** | **525** | **355 done** |
+| **Total** | **525** | **357 done** |
 
 Changes to the plan:
 
@@ -655,6 +655,10 @@ Changes to the plan:
 - 2026-12-08, 12:37 UTC. Line 19g (1 point) is done with this commit: the
   live charts leave a break where readings failed or the link was lost.
   355 of 525 points are done: 68 %. Next: lines 19h and 23f.
+- 2026-12-08, 13:04 UTC. Line 19h (2 points) is done with this commit: the
+  standard set names the values the ECU does not offer, and a recording
+  keeps when it started, with the time zone. 357 of 525 points are done:
+  68 %. Next: line 23f.
 
 ## Flagged for a deeper review
 
@@ -697,9 +701,9 @@ Second: getting a lost link back, and which times count as measured.
 | `4bfdd56` (line 19f) | with "Reconnect by itself", a link on which no reading has come back for 10 s is brought back like one whose port failed | `server/live.go` (the reading loop: `answered`, `quiet`), `live_hold.go` (`quietFor`) | changes what happens with the ignition switched off on the default setting (the link ends if the ignition stays off for the 5 minutes of trying); tested with simulated ports only, never on the owner's adapter |
 
 Not flagged so far: `861f74d` (the watched folder), `ee64d06` (a line
-above the heading), the commit of line 19g (breaks in the live charts),
-commits that change only the page, and commits of documents or of this
-log.
+above the heading), `50a51f2` (breaks in the live charts), the commit of
+line 19h (values not offered named; the start of a recording), commits
+that change only the page, and commits of documents or of this log.
 
 ## Commit by commit
 
@@ -709,7 +713,119 @@ came out, what is still open on hardware, and what the other side
 (Codex) is asked to do next. A commit cannot name its own hash; its
 entry gives the subject, and the hash is added by the next commit.
 
-**2026-12-08, 12:37 UTC. "server, page: the live charts leave a break where readings failed or the link was lost
+**2026-12-08, 13:04 UTC. "server, page: the standard set names the values the ECU does not offer; a recording keeps when it started, with
+the time zone (line 19h)"** (parent `50a51f2`).
+- Why: line 19h (from the check of line 19). (a) Where the standard set
+  was read, a value of it that the ECU did not offer was left out without
+  a word: the card listed what was read, and the details of a recording
+  listed only the offered values as the ones asked for, so nothing showed
+  that one was missing. The guide's sentence that a value left out when
+  the link started is named once a link brought back offers it held only
+  for remembered values. (b) A recording kept its start only in its file
+  name, as local time to the second, without the time zone: recordings
+  on either side of a change to or from summer time cannot be put in
+  order by it, nor matched to the second with a log of another device.
+- What changed:
+  - `internal/server/live_settings.go` (`chooseValues`): where the
+    standard set is read (Standard channels, and the fallback when none
+    of the remembered values is offered), each value of it that the ECU
+    does not offer is named in the note ("13 of the standard values were
+    not offered when this link started and are left out: ...") and kept
+    among the values left out, so a link brought back to an ECU that
+    offers it now says so (the sentence that was there for remembered
+    values). With Standard channels, the values asked for are the whole
+    standard set, so the details of a recording list a missing one under
+    Requested but unavailable. All ECU-advertised standard channels is
+    unchanged.
+  - `internal/logdata/drive_details.go`: `startedAt` in the
+    `# gc8tune drive:` line, RFC 3339; a file with another value there
+    is read without its details, with the warning the details already
+    had ("invalid start time in drive details"). Left out where empty,
+    so files written before read as before.
+  - `internal/server/live_spool.go`: each recording writes the moment it
+    started (the moment its time column counts from and its file name is
+    made from) by the computer's clock, to the millisecond, with the
+    offset of its time zone. The link's details are copied, not changed,
+    so each recording on one link keeps its own start.
+  - `internal/server/web/js/drive-details.js`: Drive details shows
+    **Started (computer clock)** first, for example "2026-12-08
+    07:34:56.123 (UTC-05:00)"; a value it cannot take apart is shown as
+    the file has it.
+  - `internal/server/live_hold.go`: a comment.
+  - `docs/user-guide.md` (what is read; Drive details; Selection) and
+    `docs/capabilities.md` (logging profiles; recording history).
+- What changes for the owner: with the standard set on an ECU that does
+  not offer all of it, the card names what is missing, and Drive details
+  lists it under Requested but unavailable. Drive details of a new
+  recording says when it started, with the time zone. The CSV has one
+  field more in its `# gc8tune drive:` line; its rows are unchanged.
+  Recordings made before have no start there, and for Standard channels
+  their Requested parameters hold only the values the ECU offered.
+- Rests on: the clock and time zone of the computer when a recording
+  starts.
+- Tests:
+  - `logdata/drive_started_test.go` (new): the start written and read
+    back in three zones; nothing written without one; a start that is
+    not RFC 3339 refused on writing and on reading, and a file with one
+    opened with a warning and without its details.
+  - `server/live_drive_started_test.go` (new): recordings with the
+    computer at UTC-5, UTC+9 and UTC keep their start in that zone, to
+    the millisecond; the file name has local time; the link's details
+    stay without a start. Two recordings on one link each keep their
+    own start, the second later than the first, also as
+    `/api/live/history/details` gives them.
+  - `server/live_standard_left_out_test.go` (new): the standard set on
+    an ECU that offers engine speed only names the 13 others at Connect;
+    back to an ECU that offers them all, the card also says that it
+    offers them now; back to one that offers engine speed only, it says
+    no more; a new Connect to one that offers them all reads the 14 and
+    says nothing. Called directly, the choice of values names one value
+    not offered in the singular, and All ECU-advertised standard
+    channels names nothing.
+  - `server/page_drive_started_test.go` (new, needs node): Started comes
+    first, with the offset in five forms (-05:00, +09:00, Z, z, +00:00);
+    a start the page cannot take apart is shown as the file has it; no
+    such line without a start; the standard set with two values missing
+    lists them under Requested but unavailable.
+  - Changed: `drive_recording_details_test.go` (the standard set asked
+    for whole), `live_left_out_test.go` (the fallback's note names the
+    standard values not offered), `live_drive_recovery_test.go` (the
+    recovered and the saved file keep the start).
+  - The new server and page tests and the changed ones fail on the code
+    before the change; the logdata test and the start tests do not build
+    there (the field is new).
+- Mutations: all 27 caught; the four identities, checks of the runners,
+  were not. One, (7), was not caught at first; the direct test of the
+  choice of values was added for it. Server: (1) only the offered values
+  asked for with Standard channels; (2) the whole standard set asked for
+  in the fallback too; (3) nothing named; (4) named in the note but not
+  kept as left out; (5) a value left out twice; (6) every value counted
+  as standard; (7) the plural for one value; (8) All ECU-advertised
+  standard channels taken as the standard set; (9) no start written;
+  (10) the start without milliseconds; (11) with trailing zeros cut;
+  (12) in UTC; (13) the time the heading is written instead of the
+  start; (14) the link's details changed in place; (15) the first start
+  kept for every recording on a link. Logdata: (16) any start taken;
+  (17) an empty start written; (18) the start not kept. Page, changed in
+  place in a scratch tree: (19) nothing shown where the start cannot be
+  taken apart; (20) "Z" shown as it is; (21) a lowercase "z" not taken
+  as UTC; (22) the fraction dropped; (23) the pattern case-sensitive;
+  (24) not anchored at its end; (25) the line last; (26) the raw text;
+  (27) the line shown without a start.
+- Checks: gofmt and vet clean; the whole suite clean (11 packages).
+- Not checked: in a browser; on the owner's computer (the time zone as
+  Windows gives it to the program).
+- Deeper review: not flagged: it changes what the card says, adds one
+  field to the heading of a recording and one line to Drive details;
+  nothing sent to the ECU and no suggestion changes; a file with the new
+  field is recovered and read like one without (tested).
+- Next for Codex: please replay `4bfdd56` (flagged), `50a51f2` and this
+  commit. Next here: line 23f (readings split into a fast and a slow
+  group, so that the values that change fast are read more often within
+  the 480 bytes a second of the line), then 23cm, 23ck, 23cg, 23ch, 23v
+  and 22d.
+
+**2026-12-08, 12:37 UTC. `50a51f2` "server, page: the live charts leave a break where readings failed or the link was lost
 (line 19g)"** (parent `4bfdd56`).
 - Why: line 19g (from the check of line 19). The small charts on Live
   draw the latest readings one after the other. After a lost link came

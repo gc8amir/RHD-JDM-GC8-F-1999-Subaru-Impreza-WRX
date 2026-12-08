@@ -69,6 +69,11 @@ func captureDir(dir string) error {
 	return nil
 }
 
+// startedAtLayout is how the start of a recording is written in its drive
+// details: RFC 3339 to the millisecond, with the offset of the computer's
+// time zone.
+const startedAtLayout = "2006-01-02T15:04:05.000Z07:00"
+
 // newCaptureSpool starts the file of a recording. With gapColumn its rows
 // end in the column logdata.GapColumn: a recording of a link that
 // reconnects by itself can lose readings in its middle, and the heading
@@ -116,7 +121,14 @@ func newCaptureSpoolWithDetails(root string, start time.Time, params []ssm.Param
 	}
 	var header bytes.Buffer
 	layout := captureLayout(params)
-	layout.DriveDetails = details
+	if details != nil {
+		// The details of the link, with the moment this recording started
+		// by the computer's clock: the file name has it only as local
+		// time, without the time zone.
+		d := *details
+		d.StartedAt = start.Format(startedAtLayout)
+		layout.DriveDetails = &d
+	}
 	if err = logdata.WriteCSVHeading(&header, layout, gapColumn); err == nil {
 		_, err = s.file.Write(header.Bytes())
 	}
