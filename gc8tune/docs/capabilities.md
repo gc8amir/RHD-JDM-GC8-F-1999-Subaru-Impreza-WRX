@@ -4,7 +4,7 @@ The aim was a program with the capabilities of projectLAMBDA, plus automatic tun
 
 The short version:
 
-- **Everything that works on tune files and logs is here**, and more: all of projectLAMBDA's editing commands, plus overlays, analyses, checks and verified draft writing.
+- **The supported AE481 tune-file and log workflows are implemented**: editing, overlays, analyses, checks and verified draft writing. The table below identifies unsupported formats and definition gaps; this is not complete parity with every vendor function or later definition.
 - **Everything that changes the ECU is left to projectLAMBDA**: reading and writing the ECU's memory, live tuning, resetting the ECU, the licence and the tuner's own settings and firmware. This program never writes to the ECU. That is a deliberate departure from "all capabilities"; the reasons are under [Why the ECU functions were left out](#why-the-ecu-functions-were-left-out).
 - **Live data is here in a reduced form**: standard diagnostic values through the tuner's serial port, read-only, untested on the real device.
 
@@ -18,7 +18,7 @@ The list of projectLAMBDA's functions comes from its menus and dialogs, which ar
 | File → New (a stock calibration from the built-in collection) | No | The collection is the vendor's data and is not in this program. Create the stock tune in projectLAMBDA, save it, and open it here as the reference |
 | File → Save, Save As | Different on purpose | A draft is always written as a new file, then read back and verified. Nothing is overwritten |
 | Encrypted tunes (`.tunex`) | No | |
-| Native ECU ROM images (`.bin`) | No | No firmware reconstruction, native address or checksum mapping, or ECU-write path |
+| Native ECU ROM images (`.bin`) | No application workflow | External research has recovered and checked a subset of native AE481 definitions. This application still supplies no native-ROM construction, checksum handling or ECU-write path. See the [11 December evidence review](reviews/2026-12-11-ae481-msi/README.md) |
 | External table editors | Editor-workspace round trip | Converter exports a synthetic `.bin` with RomRaider/EcuFlash XML and returns reviewed edits to the source Lambda tune. The intermediate image is not flashable. See [converter.md](converter.md) |
 | Several tunes open in tabs | Two slots (current, reference) and the draft | |
 | Tune made by reading the ECU | Through projectLAMBDA | Read the ECU there, save the file, open it here |

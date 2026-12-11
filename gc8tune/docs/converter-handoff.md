@@ -15,6 +15,7 @@ feature branch. This handoff adds documentation only; the packaged gc8tune
 - `AGENTS.md` and `AUDIT.md` in the gc8tune folder.
 - [Converter guide](converter.md).
 - [Independent verification and RomRaider probe](reviews/2026-12-10-converter/README.md).
+- [11 December AE481 MSI and native-definition rescan](reviews/2026-12-11-ae481-msi/README.md). This updates the research state; the synthetic converter's behavior is unchanged.
 - The converter section in [safety and limits](safety-and-limits.md).
 
 ## What exists
@@ -68,12 +69,16 @@ not committed. Reproducible tests use invented fixture values.
   that either program accepts or can flash the workspace.
 - [ ] Open and save a returned file in projectLAMBDA, then compare every map
   with the converter output. Record rounding, rejection or replacement.
-- [ ] Resolve the later AE481 definition gaps before unlocking them: the four
-  `fuel_accel_*` maps, `wg_secondary_enable`, and the 1x5 `pe_delay` variant
-  versus the existing 1x4 definition. Preserve them unchanged meanwhile.
-- [ ] Keep any future native-image work separate until a complete identified
-  ROM and validated native mappings, encodings and checksum behavior exist.
-  Adapter compatibility alone does not supply those missing inputs.
+- [ ] Complete validation of the later AE481 definitions before unlocking
+  them. Their metadata has now been recovered externally from beta 1.7.3.6;
+  the five newer entries still lack the necessary original-export comparison,
+  and the 1x5 `pe_delay` variant still conflicts with the supported 1x4 export.
+  Preserve them unchanged meanwhile. See the dated rescan for the exact scope.
+- [ ] Keep native-image work separate. An external stock reference and a
+  validated subset of native mappings now exist, but current patched-image
+  identity, complete coverage, native GUI/save behavior and programming have
+  not been established. Neither the 149-entry native research XML nor adapter
+  compatibility converts this synthetic workspace into a native ROM.
 
 The existing project rules prohibit ECU writes. A new hardware interface or
 future programming feature needs its own scope and review; it must not be
@@ -94,3 +99,16 @@ introduced as a side effect of file conversion.
 Review reports should distinguish confirmed file-format behavior, behavior
 observed in an actual external application, and untested hardware/native-ROM
 assumptions. A successful conversion is not a calibration suitability judgment.
+
+## 11 December research checkpoint
+
+The external native-definition work accepted 149 visible entries in a pinned
+FastECU C++ normalization/codec harness. That is a different definition from
+the 177-table synthetic workspace tested with RomRaider above. The FastECU and
+EcuFlash acceptance checkbox for this converter therefore remains open.
+
+The rescan records two current map-description issues for the next coding
+pass: PE delay inherits an unsupported engine-speed band label, and the
+initial PE-target description asserts long-term-trim behavior that the
+analysis documents explicitly leave unresolved. No runtime map definitions
+or tuning behavior were changed during this review.

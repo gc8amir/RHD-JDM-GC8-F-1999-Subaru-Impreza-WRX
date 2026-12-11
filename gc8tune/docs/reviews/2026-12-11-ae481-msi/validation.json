@@ -1,0 +1,39 @@
+{
+  "schema": "gc8.ae481.repository_review_validation.v1",
+  "date": "2026-12-11",
+  "repository": "gc8amir/RHD-JDM-GC8-F-1999-Subaru-Impreza-WRX",
+  "checked_commit": "135c12068b2fc9ddfe0dc0be2475c6bba550cb35",
+  "go_version": "go1.25.14",
+  "runtime_or_definition_source_changed": false,
+  "commands": [
+    {
+      "command": "gofmt -l .",
+      "outcome": "PASS",
+      "output": ""
+    },
+    {
+      "command": "go vet ./...",
+      "outcome": "PASS",
+      "exit_code": 0
+    },
+    {
+      "command": "go test ./... -count=1",
+      "outcome": "PASS",
+      "exit_code": 0,
+      "packages_with_tests": 12
+    },
+    {
+      "command": "git diff --check",
+      "outcome": "PASS",
+      "exit_code": 0
+    }
+  ],
+  "external_native_validation_repeated_this_review": false,
+  "not_exercised": [
+    "Full external-editor GUI/save",
+    "Windows application execution",
+    "Physical adapter/ECU",
+    "ECU programming"
+  ],
+  "scope": "Existing suite at the pinned converter head. This review updates documentation and independently authored evidence only."
+}

@@ -227,7 +227,11 @@ validated native table mappings, encodings, byte order and checksum rules.
 The Lambda JSON tune holds calibration values but does not contain all of
 that firmware. The workspace deliberately supplies no substitute firmware
 and no native flash metadata. Acquiring those missing inputs is a separate
-project from this implemented file round trip.
+project from this implemented file round trip. The [11 December evidence
+review](reviews/2026-12-11-ae481-msi/README.md) records newly recovered native
+metadata and external stock-reference validation. Those results do not change
+this converter's accepted input, synthetic layout, preservation rules or
+returned Lambda file format.
 
 ## External format references
 
