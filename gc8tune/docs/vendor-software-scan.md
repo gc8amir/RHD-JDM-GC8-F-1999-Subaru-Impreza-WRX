@@ -170,3 +170,13 @@ What follows from that:
 ## Tools
 
 ClamAV 1.5.4, msitools 0.103, 7-Zip 23.01, osslsigncode 2.8, OpenSSL 3.0.13, UPX 4.2.2 (decompression only), YARA 4.5.0 with rules written for this review, GNU binutils 2.42 for reading headers, and small read-only Python scripts. Python that read vendor files ran in isolated mode with paths passed as arguments.
+
+
+## Addendum — 11 December 2026
+
+A later static-resource review covered beta **1.7.3.6**, independently of the
+1.7.2.1 installer studied above. The [AE481 MSI and native-definition rescan](reviews/2026-12-11-ae481-msi/README.md)
+records the newly recovered native metadata, limited conversion validation and
+remaining application checks. This addendum does not extend the older
+installer hash, signature, scanner or runtime observations to the newer file.
+The packed application was not fully decompiled.

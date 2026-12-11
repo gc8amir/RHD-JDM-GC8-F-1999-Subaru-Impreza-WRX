@@ -35,7 +35,7 @@ import (
 )
 
 // Version of the application.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 //go:embed web
 var webFS embed.FS
@@ -248,6 +248,9 @@ func (sv *Server) routes() {
 	post("/api/draft/write", sv.hWrite)
 	get("/api/draft/download", sv.hDownload)
 	post("/api/roundtrip", sv.hRoundTrip)
+	post("/api/convert/export", sv.hConvertExport)
+	post("/api/convert/inspect", sv.hConvertInspect)
+	post("/api/convert/import", sv.hConvertImport)
 	get("/api/watch", sv.hWatchGet)
 	post("/api/watch", sv.hWatchSet)
 	post("/api/watch/import", sv.hWatchImport)

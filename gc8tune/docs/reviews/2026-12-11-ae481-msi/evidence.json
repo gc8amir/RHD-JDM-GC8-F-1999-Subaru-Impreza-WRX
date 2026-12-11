@@ -1,0 +1,269 @@
+{
+  "schema": "gc8.ae481.interoperability_evidence.v1",
+  "review_date": "2026-12-11",
+  "artifact_kind": "independently_authored_provenance_and_capability_summary",
+  "status": "work_in_progress",
+  "repository_change_scope": "Documentation and evidence references only; no change to the synthetic NONFLASH converter or its accepted formats.",
+  "publication_boundary": {
+    "included": [
+      "Independent aggregate findings",
+      "Cryptographic hashes",
+      "External artifact references",
+      "Capability limits and regression assertions"
+    ],
+    "excluded": [
+      "Vendor installers and executables",
+      "Vendor extracted resources or per-entry metadata",
+      "Native definition XML derived from vendor resources",
+      "ROM bytes or calibration cell values",
+      "Native table addresses, coefficients or masks",
+      "Firmware patches, kernels or adapter firmware",
+      "Compiled validator binaries",
+      "Owner tune files and logs"
+    ],
+    "basis": "gc8tune/AGENTS.md and AUDIT.md exclude vendor files, extracted contents and calibration values from this repository."
+  },
+  "target": {
+    "vehicle": "1999 JDM Subaru Impreza WRX GC8F48D",
+    "engine": "EJ207 non-AVCS",
+    "ecu_family": "JECS",
+    "calibration": "AE481",
+    "ecu_rom_id": "1604680405",
+    "system_id": "A1100D",
+    "identity_basis": "Existing owner project identity; nearby revision and related STi identities are not interchangeable."
+  },
+  "external_artifacts": [
+    {
+      "filename": "GC8_AE481_FastECU_Conversion_WIP_2026-12-11.zip",
+      "sha256": "b392d28ff874e592e26e30c0a83fc1ac6d175a1e511024f7290650ef3e32c4f0",
+      "bytes": 229369,
+      "access": "owner-controlled external artifact; not included in repository"
+    },
+    {
+      "filename": "AE481_1604680405_FastECU_Expanded_WIP.xml",
+      "sha256": "a8b8e286c15d70f44541015a065610ee5ba46e6a00247cbe84e2a00b2326b012",
+      "bytes": 166979,
+      "access": "owner-controlled external artifact; not included in repository"
+    },
+    {
+      "filename": "GC8_AE481_FastECU_Conversion_Report_2026-12-11.md",
+      "sha256": "3307c0d24d6f5dc94bcdc49065f091b25964aa60b9ec0eeda6e4818aa8c530fd",
+      "bytes": 13062,
+      "access": "owner-controlled external artifact; not included in repository"
+    }
+  ],
+  "reference_evidence": {
+    "reference_kind": "vendor_embedded_stock_AE481_reference",
+    "reference_is_current_vehicle_readback": false,
+    "reference_bytes": 131072,
+    "reference_sha256": "67734587f0523b08d5441e6fb063c31570ffd2adfbd2e7442f596f0ca228bcbc",
+    "native_definition_sha256": "a8b8e286c15d70f44541015a065610ee5ba46e6a00247cbe84e2a00b2326b012",
+    "native_definition_bytes": 166979,
+    "extracted_metadata_sha256": "e0a9e7e95a1ae9a0ba443639069fb5f9508d4cc97bf94122791a48263c1765dd",
+    "owner_original_tune_sha256": "5ba7c99461e9e58f3cada1003a51ff72a45465b44241385ccd373782db0b4c48",
+    "parameter_metadata_sha256": "f431df3eb85e5a35a24b379eb024046198e9813283c7970dc5898fb6b74d21b3"
+  },
+  "coverage": {
+    "source_declarations": 188,
+    "source_non_axis_entries": 170,
+    "source_native_axes": 18,
+    "included_declarations": 130,
+    "included_non_axis_entries": 116,
+    "included_native_axes": 14,
+    "visible_editor_entries": 149,
+    "source_static_y_tables_split": 17,
+    "resulting_named_row_curves": 50,
+    "deferred_declarations": 58,
+    "masked_declarations_deferred": 32,
+    "unique_native_values_checked": 4425,
+    "unique_native_bytes_checked": 4771,
+    "deferred_primary_reasons": [
+      {
+        "reason": "masked fields needing verified preservation of other bits",
+        "count": 32
+      },
+      {
+        "reason": "stock-reference versus original-export numerical mismatch",
+        "count": 15
+      },
+      {
+        "reason": "newer unmasked declarations without original-stock comparison",
+        "count": 4
+      },
+      {
+        "reason": "remaining geometry/version conflicts",
+        "count": 2
+      },
+      {
+        "reason": "parents of unresolved native axes",
+        "count": 3
+      },
+      {
+        "reason": "reciprocal-zero sentinel handling",
+        "count": 2
+      }
+    ],
+    "count_note": "149 is the visible editor-entry count after row splitting, not 149 distinct source declarations or engine maps."
+  },
+  "recorded_external_validation": {
+    "run_date": "2026-12-11",
+    "public_repository": "https://github.com/miikasyvanen/FastECU",
+    "public_source_commit": "355d614d99e1563cc312eed93db2511331611a64",
+    "implementation": "Original public Qt/C++ definition resolver, main/inspector normalizers and numeric codec; Python provides XML Node inputs.",
+    "production_core": {
+      "status": "PASS",
+      "main_editor_entries_accepted": 149,
+      "inspector_entries_accepted": 149,
+      "stored_value_instances": 4717,
+      "finite_raw_pattern_roundtrips": 990463,
+      "singular_patterns_rejected": 1,
+      "storage_bounds_and_nonfinite_checks": 132,
+      "past_end_map_rejections": 2,
+      "source_image_unchanged": true,
+      "exact_id_accepted": true,
+      "adjacent_revision_rejected": true,
+      "wrong_identity_offset_rejected": true
+    },
+    "independent_check": {
+      "status": "PASS",
+      "exact_rational_scaling_cases": 7504,
+      "native_values_match_source_and_original_export_precision": true,
+      "unrounded_native_roundtrips_preserve_bytes": true,
+      "maximum_exact_inverse_error": "0"
+    },
+    "summary_is_not_a_new_repository_test_run": true
+  },
+  "numeric_limits": {
+    "original_export_entries_examined": 183,
+    "entries_matching_all_printed_values": 168,
+    "original_export_values_examined": 4900,
+    "matching_values": 4761,
+    "mismatching_values": 139,
+    "rounded_export_inverse_changes_nearest_even": 245,
+    "non_tie_inverse_changes": 229,
+    "rounding_observation_scope": "External exact-rational diagnostic; not a claim about Lambda host save behavior or existing synthetic converter correctness.",
+    "future_native_import_rule": "Retain original bytes for unchanged native cells; do not reconstruct an entire image from rounded exported display strings."
+  },
+  "file_kinds": [
+    {
+      "kind": "lambda_tune_export",
+      "representation": "JSON map export",
+      "is_native_rom": false,
+      "is_definition": false,
+      "existing_synthetic_workflow": "Existing supported input; keep current identity and schema checks."
+    },
+    {
+      "kind": "synthetic_nonflash_workspace",
+      "representation": "Project-defined interchange workspace",
+      "is_native_rom": false,
+      "is_definition": false,
+      "programming_supported": false
+    },
+    {
+      "kind": "native_definition_xml",
+      "representation": "EcuFlash-style map-location/scaling descriptor for FastECU",
+      "is_native_rom": false,
+      "is_definition": true,
+      "published_here": false,
+      "convertible_by_existing_synthetic_workflow": false
+    },
+    {
+      "kind": "native_reference_rom",
+      "representation": "Complete native image with independently checked size, identity and hash",
+      "is_native_rom": true,
+      "published_here": false,
+      "programming_supported": false
+    },
+    {
+      "kind": "uncharacterized_memory_export",
+      "representation": "Owner-supplied 10,240-byte ecumemory file",
+      "is_verified_complete_native_rom": false,
+      "programming_supported": false
+    }
+  ],
+  "capability_gates": {
+    "native_gui_open_save_tested": false,
+    "native_xml_tested_in_stock_romraider_application": false,
+    "native_xml_tested_in_stock_ecuflash_application": false,
+    "current_tuned_or_patched_image_validated": false,
+    "lambda_bluetooth_interoperability_established": false,
+    "surface_pro_x_end_to_end_tested": false,
+    "ecu_programming_verified": false,
+    "no_firmware_or_checksum_implementation_added": true,
+    "definition_identity_alone_proves_full_hash_length_or_patch_state": false,
+    "newer_fastecu_desktop_observed_status": {
+      "observed_date": "2026-12-11",
+      "unisia_jecs_real_ecu_programming_validation_recorded": false,
+      "normal_mode_write_enabled_for_unisia_jecs": false,
+      "source": "https://www.fastecu.fi/docs/connecting/reading-and-writing-roms",
+      "scope_note": "This documentation describes the newer desktop application; it must not be conflated with the pinned public Qt/C++ parser test."
+    }
+  },
+  "source_provenance": [
+    {
+      "role": "External extraction source",
+      "url": "https://lambdatuning.com/downloads/tuner_beta_setup.msi",
+      "program_version": "1.7.3.6",
+      "installer_sha256": "291755ff76179ed904f1ff22be378bc456d4a912a44b93b8183d7c4234790605",
+      "content_in_repository": false
+    },
+    {
+      "role": "Public definition schema implementation",
+      "url": "https://github.com/miikasyvanen/FastECU/tree/355d614d99e1563cc312eed93db2511331611a64",
+      "content_in_this_proposal": false
+    },
+    {
+      "role": "Custom XML definitions documentation",
+      "url": "https://www.fastecu.fi/docs/tuning/definitions"
+    },
+    {
+      "role": "Public catalog observation",
+      "url": "https://www.fastecu.fi/definitions",
+      "observed_date": "2026-12-11",
+      "unisia_jecs_listings_seen": 7,
+      "exact_target_filter_matches": 0,
+      "paid_definition_contents_inspected": false
+    },
+    {
+      "role": "Original and newer application distinction",
+      "url": "https://www.fastecu.fi/docs/help/faq"
+    }
+  ],
+  "reproduction": {
+    "public_repository_can_repeat_full_native_reference_validation_without_external_inputs": false,
+    "builder": "Relocatable via --workspace and --output; expects the documented extracted-input workspace layout.",
+    "independent_verifier": "Derives workspace root from script location and expects metadata, original export, parameter definitions, generic resource reader and vendor executable outside the repo.",
+    "production_core_verifier": "Accepts --xml; expects pinned public C++ sources, g++ with C++17, generic static resource reader and external vendor executable.",
+    "ci_claim_limit": "A public consistency or boundary test does not rerun external native-value validation."
+  },
+  "recommended_regression_assertions": [
+    {
+      "id": "file_kind_boundary",
+      "assertion": "Native ROMs and native-definition XML cannot be accepted as synthetic NONFLASH workspaces merely because an ECU ID or filename matches."
+    },
+    {
+      "id": "synthetic_contract_unchanged",
+      "assertion": "Existing supported synthetic export/import retains no-edit exact restoration and rejects an invalid workspace signature before any import action."
+    },
+    {
+      "id": "id_revision_boundary",
+      "assertion": "A nearby or related ROM revision cannot satisfy exact target identity validation through a shared marketing/calibration label."
+    },
+    {
+      "id": "evidence_no_programming_enable",
+      "assertion": "Reading or importing this evidence summary cannot enable a write/flash operation or bypass an existing unsupported-format gate."
+    },
+    {
+      "id": "aggregate_accounting",
+      "assertion": "170+18=188;116+14=130;130+58=188;116-17+50=149;primary exclusions sum58."
+    },
+    {
+      "id": "validation_scope",
+      "assertion": "Native GUI/save, current patched-image and physical-programming fields remain false until new dated evidence explicitly supersedes them."
+    },
+    {
+      "id": "publication_boundary",
+      "assertion": "Changes under this evidence package contain no recovered definition payloads, per-entry addresses/scalings, vendor binary/ROM/patch files, or owner tune/log values."
+    }
+  ]
+}

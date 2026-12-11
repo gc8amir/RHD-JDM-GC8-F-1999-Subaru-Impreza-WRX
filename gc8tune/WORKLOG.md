@@ -5,7 +5,40 @@ updated with every push, so that work can be picked up after a break without
 anything being dropped. The commit history (`git log`) has the detail of each
 step.
 
-Last updated: 2026-12-06, 23:26 UTC.
+Last updated: 2026-12-10 (America/New_York).
+
+## 2026-12-10 — External-editor converter
+
+Added the independent `internal/convert` package, `gc8convert` command, and a
+Converter screen in application version 0.2.0. An AE481 Lambda tune exports
+to a synthetic editor binary with RomRaider and EcuFlash XML, its exact
+source, a deterministic manifest and instructions. Returning an edited copy
+reports every cell, precision change and existing static map finding, then
+reconstructs only those source tokens. The browser return is bound to the
+reviewed content digest. The CLI stages, reads back and publishes new files
+without replacing existing names.
+
+All workspace addresses and float storage are synthetic. No native firmware,
+native checksum implementation or ECU operation was added. Unknown or
+incompatible definitions and security/sentinel maps remain locked and
+preserved. The existing current/reference/draft/live workflow is separate.
+
+Validation: `gofmt -l .` and `git diff --check` are clean; `go vet ./...` and
+`go test ./... -count=1` pass. A private check of 32 distinct actual AE481
+files (two with 183 maps and thirty with 188) returned every unchanged source
+byte-identically. The real API and the actual UI modules passed 14 lifecycle
+checks with DOM doubles. The real-browser script is included but could not
+run because this host lacks a working Chromium runtime and its download
+failed; rendering is not claimed as tested.
+
+RomRaider 1.2.0 DEC09's loader/model accepted all 177 stock-derived editable
+tables, read 5,583 table/axis cells correctly and saved an unchanged image
+byte-identically. An invented fixture passed a real cell edit/save/import
+round trip. Two display-only headless guards and the precise verification
+scope are documented in [the reproducible check](docs/reviews/2026-12-10-converter/README.md).
+Windows x64 and ARM64 executables cross-compile. Windows execution, full
+external-editor GUIs, EcuFlash/FastECU runtime use, Lambda acceptance and real
+hardware operations remain untested. [Converter guide](docs/converter.md).
 
 ## Progress
 
