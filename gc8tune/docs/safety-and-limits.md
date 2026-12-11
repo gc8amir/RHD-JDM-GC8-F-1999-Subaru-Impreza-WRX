@@ -75,6 +75,49 @@ Short version:
 - A draft with a serious warning from the checks is written only after you confirm that you have read the warnings. The confirmation counts for the draft it was given for, compared with the current tune and the reference that were open at that moment. If one cell of the draft changes afterwards, or another reference is opened, or the reference is closed, the tick is cleared and the write is refused until you confirm again. That holds even when the warnings read exactly as before: a draft can be made worse without one sentence of its warnings changing.
 - A draft whose axis breakpoints are out of order, where the current tune has them in order, is not written at all. The program refuses every edit that would cause this, so it should not arise; the writer checks it all the same.
 
+**External-editor conversion**
+
+- The Converter uses the exact supported calibration, ROM and car identities;
+  it refuses other identities and the built-in demonstration tune. Source
+  tunes are bounded to 4 MiB, original workspace ZIPs to 16 MiB and edited
+  images to the exact synthetic length of 1,048,833 bytes.
+- The workspace binary contains engineering values, not native ECU firmware
+  or native calibration encodings. Its XML offsets describe that workspace
+  only. It is not flashable and does not provide an ECU backup or add an ECU
+  operation to the program.
+- Import reconstructs all six original workspace members from the embedded
+  source and the current definitions, and checks them byte for byte. It
+  accepts no changed header, identity, padding, fixed axis or locked cell.
+  ZIP member names, types, counts and expanded sizes are checked in memory;
+  supplied paths are never extracted to disk.
+- Known maps require matching dimensions and units. Unknown or unsupported
+  maps, security-related maps and any whole map containing a non-finite
+  sentinel are preserved but locked. Unavailable physical axes are shown as
+  explicit ordinal positions with a warning. Shared editable axes refer to
+  one storage span. Edited axes must retain their original strict ordering,
+  flags must be 0 or 1, and edited values must satisfy any explicit definition
+  minimum or maximum.
+- Untouched values retain their exact original text. An edit is rounded only
+  to that source token's decimal precision, and both the requested value and
+  returned text are reported. An edit that disappears at that precision is
+  refused. Inferred native value steps are not silently imposed. The returned
+  file is parsed again, its cell differences are compared with the report,
+  and reversing just those reported edits must reproduce every source byte.
+- Static draft checks run with the source as both current tune and reference.
+  They do not read driving logs, validate a native encoding or establish engine
+  suitability. The browser preview names every changed cell and displays the
+  findings. Download requires confirmation and the matching review digest;
+  the server recomputes that digest from the actual inputs. A changed input
+  clears the preview and confirmation.
+- A browser result is a ZIP download containing the returned tune, report
+  and instructions. It is separate from the draft writer and does not alter
+  the current tune, reference or draft. The standalone CLI refuses existing
+  output/report names, stages and reads back its files, and uses an atomic
+  hard link to publish them. It refuses a filesystem without that capability.
+  These checks do not certify how an external editor or projectLAMBDA will
+  interpret a file; perform the open/save comparison described in
+  [the converter guide](converter.md).
+
 **The live link**
 
 - The program sends two kinds of request: identify, and read addresses. The code has no request that writes memory, clears codes or starts a flash.

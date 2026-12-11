@@ -18,7 +18,8 @@ The list of projectLAMBDA's functions comes from its menus and dialogs, which ar
 | File → New (a stock calibration from the built-in collection) | No | The collection is the vendor's data and is not in this program. Create the stock tune in projectLAMBDA, save it, and open it here as the reference |
 | File → Save, Save As | Different on purpose | A draft is always written as a new file, then read back and verified. Nothing is overwritten |
 | Encrypted tunes (`.tunex`) | No | |
-| ROM images (`.bin`) | No | |
+| Native ECU ROM images (`.bin`) | No | No firmware reconstruction, native address or checksum mapping, or ECU-write path |
+| External table editors | Editor-workspace round trip | Converter exports a synthetic `.bin` with RomRaider/EcuFlash XML and returns reviewed edits to the source Lambda tune. The intermediate image is not flashable. See [converter.md](converter.md) |
 | Several tunes open in tabs | Two slots (current, reference) and the draft | |
 | Tune made by reading the ECU | Through projectLAMBDA | Read the ECU there, save the file, open it here |
 

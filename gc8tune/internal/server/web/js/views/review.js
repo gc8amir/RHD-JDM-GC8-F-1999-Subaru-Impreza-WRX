@@ -1,5 +1,5 @@
 // Review & write: everything the draft changes in one place, the checks,
-// and the only button in the program that writes a tune file.
+// and the button that writes the current draft as a tune file.
 import * as api from '../api.js';
 import { h, clear, add, icon, findingRow, TUNES, tuneKey, seriesKey, signed, plural, fmtSig } from '../util.js';
 import { statsTable, PROJECTION_NOTE } from './logs.js';

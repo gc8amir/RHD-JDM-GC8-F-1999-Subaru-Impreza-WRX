@@ -99,6 +99,14 @@ One thing to expect in a round trip: in the published base maps the comment line
 
 ## Where the facts come from
 
+The [editor-workspace converter](converter.md) uses this same preserving
+parser and serializer. It assigns synthetic offsets and stores engineering
+values as float32 solely for external editing; these are not AE481 native
+addresses or encodings. Returning an unchanged workspace reproduces the
+original bytes, and returning an edit changes only the reviewed numeric
+tokens. The workspace's definitions and manifest are validated against an
+independent reconstruction from its embedded source before edits are used.
+
 | What | Source |
 |---|---|
 | Structure, layout, map ids, sizes, units, decimals | The two published base maps for this car, read as text. The layout was checked against 26 published base maps for other cars as well |

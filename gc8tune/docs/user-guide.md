@@ -9,6 +9,7 @@ All pictures show the built-in demonstration data: a made-up tune and simulated 
 - [Logs](#logs)
 - [Auto-tune](#auto-tune)
 - [Review & write](#review--write)
+- [Converter](#converter)
 - [Live](#live)
 - [Keyboard](#keyboard)
 
@@ -33,9 +34,9 @@ The draft is kept by the running program, not by the browser tab: you can close 
 
 The page can be open in more than one window or tab. They all show the one draft the program keeps. A window that was not touched while the draft was changed in another one is out of date, and the first step in it that would change or write the draft is refused: nothing is changed, the window is drawn again with the draft as it is, and a message says so. Opening another current tune or loading the demonstration in one window counts as such a change. Look at what it shows, and repeat the step if it is still what you want.
 
-Nothing on the page is saved until you write a draft or record a log. If you close the program, open tunes, logs and the unwritten draft are gone; written drafts and recordings stay in the data folder.
+Open tunes, logs and the unwritten draft are not saved when the program closes. Written drafts and recordings stay in the data folder. The Converter has its own file inputs and browser downloads; those downloads remain where the browser saved them, and the inputs and preview do not become part of the open draft.
 
-The bar at the top shows the six screens, **Undo** and **Redo**, a summary of the draft, and the theme switch (light, dark, or following the system).
+The bar at the top shows the seven screens, **Undo** and **Redo**, a summary of the draft, and the theme switch (light, dark, or following the system).
 
 ## Start
 
@@ -285,6 +286,35 @@ The file name, the note, the replaced comment text and the tick are forgotten af
 5. On the first drive, log and watch knock correction, the ignition advance multiplier, fuel trims and boost before using full throttle.
 
 **Links to a written draft.** **Save a copy…** and the round-trip check name the draft by the SHA-256 of its file. The list of written drafts starts again when another current tune is opened, or the same one again. A page that was drawn before that, in a second tab for example, then holds links to drafts that are no longer listed: such a link gives nothing and says so, and its round-trip check compares with nothing. It is never answered with another draft. The files themselves stay in the `drafts` folder.
+
+## Converter
+
+The **Converter** screen creates an external-editor workspace from an AE481
+Lambda tune and returns edits to that same source format. Its files and
+preview are separate from the current tune, reference, draft and live link.
+It does not need an adapter connection.
+
+Export your `.tune`, keep the downloaded workspace ZIP unchanged, and extract
+a copy. Register the generated XML in the external editor, open the synthetic
+`workspace.bin`, and save an edited copy. Return here with the original ZIP
+and edited binary to preview every changed cell, rounding and static map
+finding. The original source is both current and reference for these checks;
+no drive-log analysis is run. The page numbers rows and columns from 1, and
+the JSON report numbers them from 0. Confirm the reviewed changes and findings
+to download `converted.tune` and its report in a ZIP. Changing either input
+clears the preview. The server recomputes it and refuses a different review
+digest when a result is requested.
+
+Source files are limited to 4 MiB, workspace ZIPs to 16 MiB, and the edited
+image must retain its exact synthetic length of 1,048,833 bytes. Unknown,
+ambiguous and security-related maps and maps containing non-finite sentinels
+are preserved and locked. The manifest lists each reason.
+
+**The workspace binary is not a native ROM and must never be flashed.** The
+returned Lambda tune still needs an open/save comparison in projectLAMBDA;
+the converter does not establish native encoding, adapter or ECU-flashing
+compatibility. The [complete converter guide](converter.md) covers each file,
+external editors, command-line use and how to compare the result.
 
 ## Live
 

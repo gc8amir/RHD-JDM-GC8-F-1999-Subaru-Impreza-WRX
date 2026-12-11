@@ -8,8 +8,9 @@ import logs from './views/logs.js';
 import auto from './views/auto.js';
 import review from './views/review.js';
 import live from './views/live.js';
+import convert from './views/convert.js';
 
-const VIEWS = [start, maps, logs, auto, review, live];
+const VIEWS = [start, maps, logs, auto, review, live, convert];
 
 export const app = {
   state: null,
