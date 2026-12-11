@@ -16,6 +16,10 @@ It opens the `.tune` files projectLAMBDA saves and the logs it records, suggests
 - **Converter.** Exports an AE481 Lambda tune as a synthetic editor workspace with RomRaider and EcuFlash XML definitions. Previews edits to that workspace, runs static map checks, and returns just those edits to a new Lambda tune. The workspace binary is not an ECU ROM and must never be flashed. [Converter guide](docs/converter.md).
 - **Live.** Reads live values and trouble codes from the ECU through the projectLAMBDA Bluetooth tuner's serial port, shows where the engine is on the open map, and records a log.
 
+The converter is a **work in progress awaiting Codex/Claude review and desktop
+acceptance checks**. Its completed evidence and remaining tasks are recorded
+in the [converter handoff](docs/converter-handoff.md).
+
 ## What it does not do
 
 - **It never writes to the ECU.** Reading, flashing and verifying the ECU, live tuning, test writes, recovery, clearing trouble codes, the licence, the adapter's settings and firmware all stay in projectLAMBDA. The live link has no code for anything but "identify" and "read these addresses".
